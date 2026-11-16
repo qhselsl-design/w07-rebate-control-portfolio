@@ -1,0 +1,11 @@
+# Python 실행 시 자동 생성되는 임시 파일
+__pycache__/
+*.pyc
+
+# 실행 중 생성되는 상태 DB (초기화 스크립트로 언제든 다시 만듦)
+*.db
+*.sqlite
+
+# 비밀 정보 (Claude API 키 등) — 절대 저장소에 올리지 않음
+.env
+.streamlit/secrets.toml
