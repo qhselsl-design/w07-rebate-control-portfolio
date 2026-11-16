@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Optional
 
 from .models import (
-    SOURCE_MOCK,
     SOURCE_ORIGINAL,
     Agency,
     Deposit,
+    Event,
     Rebate,
     Receivable,
 )
@@ -113,8 +113,48 @@ def load_original(data_dir: Optional[Path] = None) -> Dataset:
     return Dataset(agencies, rebates, deposits, receivables)
 
 
-def load_mock_agency_versions(path: Path) -> tuple[Agency, ...]:
-    """모의 마스터 정정 파일. 원본 컬럼 + valid_from(적용 시작일)."""
-    return tuple(
-        _agency_from_row(r, date.fromisoformat(r["valid_from"]), SOURCE_MOCK) for r in _read(Path(path))
+EVENT_COLUMNS = ("event_id", "event_type", "occurred_at", "received_at", "effective_from",
+                 "source", "original_ref", "reason")
+EVENT_PAYLOAD_SKIP = set(EVENT_COLUMNS)
+
+
+def _event_from_row(row: dict) -> Event:
+    return Event(
+        event_id=row["event_id"],
+        event_type=row["event_type"],
+        occurred_at=date.fromisoformat(row["occurred_at"]),
+        received_at=date.fromisoformat(row["received_at"]),
+        effective_from=date.fromisoformat(row["effective_from"]),
+        source=row["source"],
+        original_ref=row["original_ref"],
+        reason=row["reason"],
+        payload={k: v for k, v in row.items() if k not in EVENT_PAYLOAD_SKIP},
     )
+
+
+def load_mock_events(path: Path) -> tuple[Event, ...]:
+    """모의 입력 파일(설계 v2.0 §4.6 표준 형식)을 사건으로 읽는다.
+
+    공통 열 8개가 없으면 오류를 낸다. 원본과 구분되지 않는 추가 행을 막기 위해서다(A05 §6).
+    """
+    rows = _read(Path(path))
+    if rows:
+        missing = [c for c in EVENT_COLUMNS if c not in rows[0]]
+        if missing:
+            raise ValueError(f"{Path(path).name}: 모의 입력 표준 열이 없습니다: {', '.join(missing)}")
+    events = tuple(_event_from_row(r) for r in rows)
+    for e in events:
+        if not (e.occurred_at <= e.received_at):
+            raise ValueError(f"{e.event_id}: 발생일({e.occurred_at})이 접수일({e.received_at})보다 늦습니다")
+    return events
+
+
+def load_mock_agency_versions(path: Path) -> tuple[Agency, ...]:
+    """마스터 정정 사건을 대리점의 새 버전으로 바꾼다. 적용일(effective_from)이 버전의 시작일이 된다."""
+    versions = []
+    for e in load_mock_events(path):
+        if e.event_type != "마스터정정":
+            continue
+        a = _agency_from_row(e.payload, e.effective_from, e.source)
+        versions.append(Agency(**{**a.__dict__, "event_id": e.event_id}))
+    return tuple(versions)

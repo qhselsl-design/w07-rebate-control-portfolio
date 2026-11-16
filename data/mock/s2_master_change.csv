@@ -1,2 +1,2 @@
-agency_id|agency_name|representative_name|business_reg_no|address|bank_account_no|rebate_eligible|registered_date|valid_from|note
-D-037|대륙상사37|박상현|735-56-72118|성남시 번영로 77|국민 555-00-000037|True|2022-08-12|2026-06-20|[모의] S2 변경 사례: 정산계좌 변경 신청(2026-06-20 접수). 계좌번호는 합성값
+event_id|event_type|occurred_at|received_at|effective_from|source|original_ref|reason|agency_id|agency_name|representative_name|business_reg_no|address|bank_account_no|rebate_eligible
+EV-20260620-001|마스터정정|2026-06-15|2026-06-20|2026-06-20|모의|m_agency_cv.csv#D-037|S2 변경 사례: 관련자 그룹 구성원이 정산계좌를 바꿀 때 그룹 이탈(통제 우회)과 R9 보류가 작동하는지 검증. 새 계좌번호는 합성값|D-037|대륙상사37|박상현|735-56-72118|성남시 번영로 77|국민 555-00-000037|True

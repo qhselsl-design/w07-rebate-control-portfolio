@@ -2,7 +2,8 @@
 
 사용 예:
     python run_report.py                       # 원본 기준 판정 결과
-    python run_report.py --scenario s2         # S2 변경 사례(D-037 계좌 정정) 전후 비교
+    python run_report.py --scenario s2         # S2 변경 사례(D-037 계좌 정정) 전후 비교 — R9로 D-037 보류
+    python run_report.py --scenario s2 --cleared D-037   # 소명 확인 후: D-037이 그룹에서 빠짐
     python run_report.py --basis current       # 판정 기준 시점을 '현재 마스터'로 바꿔 비교
     python run_report.py --out output/report.md
 """
@@ -14,7 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from w07 import engine
-from w07.loader import load_mock_agency_versions, load_original
+from w07.loader import load_mock_agency_versions, load_mock_events, load_original
 
 APP_DIR = Path(__file__).resolve().parent
 MOCK_S2 = APP_DIR / "data" / "mock" / "s2_master_change.csv"
@@ -33,7 +34,10 @@ def section_groups(res, out):
     for g in groups:
         out.append(f"- **{g.group_id}** = {', '.join(g.members)}")
         for l in g.links:
-            out.append(f"  - {l.a} ↔ {l.b}: {' + '.join(l.matched)} 일치 → 연결")
+            if l.matched == (engine.R9_LINK_LABEL,):
+                out.append(f"  - {l.a} ↔ {l.b}: 식별정보 변경으로 일치는 줄었지만 소명 전까지 연결 유지 (R9)")
+            else:
+                out.append(f"  - {l.a} ↔ {l.b}: {' + '.join(l.matched)} 일치 → 연결")
     near = res.near_misses_by_period[last]
     if near:
         out.append("\n식별정보 1개만 일치해 연결하지 않은 쌍:")
@@ -120,7 +124,7 @@ def section_diff(before, after, out, title):
             fmt = (lambda v: ", ".join(v)) if isinstance(b, tuple) else (lambda v: f"{v:,}" if isinstance(v, int) else str(v))
             parts.append(f"{f}: {fmt(b)} → {fmt(a)}")
         out.append(f"| {ch['rebate_id']} | {ch['agency_id']} | {ch['period_ym']} | {ch['status']} | "
-                   f"{'<br>'.join(parts)} | {ch['action']} |")
+                   f"{'<br>'.join(parts)} | {', '.join(ch['actions'])} |")
     out.append("")
 
 
@@ -129,11 +133,15 @@ def main(argv=None) -> int:
     ap.add_argument("--data", type=Path, help="04_원본데이터 폴더 경로 (생략 시 자동 탐색)")
     ap.add_argument("--basis", choices=[engine.BASIS_PERIOD_END, engine.BASIS_CURRENT], default=engine.BASIS_PERIOD_END)
     ap.add_argument("--scenario", choices=["s2"], help="s2: D-037 정산계좌 정정(모의) 반영 전후 비교")
+    ap.add_argument("--cleared", default="", help="정보 변경 소명이 확인된 대리점 ID (쉼표 구분, 예: D-037) → R9 보류 해제")
+    ap.add_argument("--sum-by", choices=[engine.SUM_BY_PERIOD, engine.SUM_BY_PAYMENT], default=engine.SUM_BY_PERIOD,
+                    help="합산 월 기준: period(귀속월, 기본) / payment(지급월)")
     ap.add_argument("--out", type=Path, help="결과를 UTF-8 마크다운 파일로 저장")
     args = ap.parse_args(argv)
+    cleared = [c.strip() for c in args.cleared.split(",") if c.strip()]
 
     ds = load_original(args.data)
-    res = engine.evaluate(ds, basis=args.basis)
+    res = engine.evaluate(ds, basis=args.basis, sum_by=args.sum_by)
 
     out = ["# W07 관련자·판매장려금 판정 리포트", "",
            f"- 데이터: 원본 장려금 {len(ds.rebates)}건, 대리점 {len({a.agency_id for a in ds.agencies})}곳, "
@@ -149,9 +157,15 @@ def main(argv=None) -> int:
 
     if args.scenario == "s2":
         mock = load_mock_agency_versions(MOCK_S2)
-        after = engine.evaluate(ds, basis=args.basis, extra_agency_versions=mock)
+        ev = load_mock_events(MOCK_S2)[0]
+        after = engine.evaluate(ds, basis=args.basis, extra_agency_versions=mock, cleared=cleared, sum_by=args.sum_by)
         out.append("---\n")
-        out.append(f"# S2 변경 사례: {mock[0].agency_id} 정산계좌 정정 [모의], 적용일 {mock[0].valid_from}\n")
+        out.append(f"# S2 변경 사례: {mock[0].agency_id} 정산계좌 정정 [{ev.source}]\n")
+        out.append(f"- 사건 {ev.event_id} ({ev.event_type}): 발생일 {ev.occurred_at} / 접수일 {ev.received_at} / "
+                   f"적용일 {ev.effective_from}")
+        out.append(f"- 원본 연결: {ev.original_ref}")
+        out.append(f"- 생성 이유: {ev.reason}")
+        out.append(f"- 소명 확인(R9 해제): {', '.join(cleared) if cleared else '없음 → 정보 변경 건은 보류'}\n")
         section_groups(after, out)
         section_evidence(after, out)
         section_diff(res, after, out, "7. 변경 전후 판정 차이")

@@ -24,8 +24,30 @@ class Agency:
     address: str
     bank_account: str
     rebate_eligible: bool
-    valid_from: date  # 이 버전이 적용되기 시작한 날 (원본은 registered_date)
+    valid_from: date  # 적용일: 이 버전이 판정에 반영되기 시작한 날 (원본은 registered_date)
     source: str = SOURCE_ORIGINAL
+    event_id: Optional[str] = None  # 이 버전을 만든 사건 (원본은 None)
+
+
+@dataclass(frozen=True)
+class Event:
+    """모든 입력(원본 적재·정정·회신·결정)을 사건으로 기록한다.
+
+    날짜 3가지를 구분한다 (A05 §2, 설계 v2.0 §4.5)
+    - occurred_at: 발생일 — 사실이 실제로 생긴 날 (감사 추적용)
+    - received_at: 접수일 — 회사가 알게 된 날 (처리 순서·기한 계산용)
+    - effective_from: 적용일 — 판정에 반영하기 시작하는 날 (R8)
+    """
+
+    event_id: str
+    event_type: str
+    occurred_at: date
+    received_at: date
+    effective_from: date
+    source: str
+    original_ref: str  # 연결된 원본 파일과 행 (예: m_agency_cv.csv#D-037)
+    reason: str  # 생성 이유
+    payload: dict = field(default_factory=dict, compare=False, hash=False)
 
 
 @dataclass(frozen=True)

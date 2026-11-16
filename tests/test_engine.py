@@ -2,13 +2,15 @@
 
 실행: python -m unittest discover -s tests -t .
 """
+import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 from w07 import engine
-from w07.loader import load_mock_agency_versions, load_original
-from w07.models import Agency, Link
+from w07.loader import load_mock_agency_versions, load_mock_events, load_original
+from w07.models import Agency, Link, PartyGroup, Rebate
 
 APP_DIR = Path(__file__).resolve().parents[1]
 DS = load_original()
@@ -116,39 +118,113 @@ class TestEvaluation(unittest.TestCase):
                 self.assertEqual(c.group_sum, 0)
 
 
+class TestMockEventFormat(unittest.TestCase):
+    """설계 v2.0 §4.6: 모의 입력은 사건 ID·날짜 3가지·원본 연결·생성 이유를 갖는다."""
+
+    def test_s2_event_has_three_dates_and_trace(self):
+        ev = load_mock_events(APP_DIR / "data" / "mock" / "s2_master_change.csv")[0]
+        self.assertEqual(ev.event_id, "EV-20260620-001")
+        self.assertEqual((ev.occurred_at, ev.received_at, ev.effective_from),
+                         (date(2026, 6, 15), date(2026, 6, 20), date(2026, 6, 20)))
+        self.assertEqual(ev.original_ref, "m_agency_cv.csv#D-037")
+        self.assertTrue(ev.reason)
+        self.assertEqual(MOCK_S2[0].event_id, "EV-20260620-001")
+        self.assertEqual(MOCK_S2[0].valid_from, date(2026, 6, 20))
+
+    def test_missing_standard_columns_rejected(self):
+        bad = Path(tempfile.mkdtemp()) / "bad.csv"
+        bad.write_text("agency_id|valid_from\nD-037|2026-06-20\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_mock_events(bad)
+
+
+class TestStableGroupId(unittest.TestCase):
+    def test_same_group_keeps_id_when_members_change(self):
+        reg = engine.GroupRegistry()
+        g1 = reg.assign([PartyGroup("tmp", ("A", "B", "C"), ())])
+        g2 = reg.assign([PartyGroup("tmp", ("X", "Y"), ()), PartyGroup("tmp", ("A", "B"), ())])
+        self.assertEqual(g1[0].group_id, "G-01")
+        self.assertEqual({g.members: g.group_id for g in g2}, {("A", "B"): "G-01", ("X", "Y"): "G-02"})
+
+
+class TestNewRules(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.res = engine.evaluate(DS)
+
+    def test_r7_applies_only_to_pending(self):
+        """채권 연체는 7/1 스냅샷이므로 지금 결정하는 6월 미지급 건에만 적용한다."""
+        jan = self.res.claim("RB-00049")
+        jun = self.res.claim("RB-00054")
+        self.assertNotIn(engine.FLAG_AR, jan.flags)
+        self.assertEqual(jan.overdue_ar_amount, 0)
+        self.assertIn(engine.FLAG_AR, jun.flags)
+
+    def test_ineligible_agency_flagged(self):
+        extra = Rebate("RB-TEST1", "D-005", "2026-06", 5_000_000, 500_000, "미지급", None, None)
+        ds = replace(DS, rebates=DS.rebates + (extra,))
+        c = engine.evaluate(ds, periods=["2026-06"]).claim("RB-TEST1")
+        self.assertIn(engine.FLAG_INELIGIBLE, c.flags)
+
+    def test_sum_by_payment_month_gives_same_conclusion(self):
+        """합산을 지급월 기준으로 바꿔도 (매월 일괄 지급이라) 판정 결과는 같다 → 귀속월 가정의 영향 없음."""
+        pay = engine.evaluate(DS, sum_by=engine.SUM_BY_PAYMENT)
+        self.assertEqual(sum(c.authority_gap for c in pay.claims), 15)
+        self.assertEqual(pay.claim("RB-00054").group_sum, 3_888_097)
+
+
 class TestScenarioS2(unittest.TestCase):
-    """S2: D-037 정산계좌 정정(모의, 2026-06-20 적용)."""
+    """S2: D-037 정산계좌 정정(모의, 발생 6/15·접수 6/20·적용 6/20)."""
 
     @classmethod
     def setUpClass(cls):
         cls.before = engine.evaluate(DS)
-        cls.after = engine.evaluate(DS, extra_agency_versions=MOCK_S2)
+        cls.held = engine.evaluate(DS, extra_agency_versions=MOCK_S2)
+        cls.cleared = engine.evaluate(DS, extra_agency_versions=MOCK_S2, cleared=["D-037"])
 
-    def test_master_change_does_not_rewrite_past_periods(self):
-        """귀속월 말일 기준: 1~5월 판정은 그대로, 6월만 다시 판정한다."""
-        changes = engine.diff(self.before, self.after)
-        self.assertEqual({c["period_ym"] for c in changes}, {"2026-06"})
-        self.assertEqual(sum(c.authority_gap for c in self.after.claims), 15)
+    def test_r9_keeps_d037_in_group_and_holds(self):
+        """소명 전: 계좌를 바꿔도 그룹·합산·승인권자는 유지되고, D-037 건은 보류 + 소명 요청."""
+        d037 = self.held.claim("RB-00180")
+        self.assertEqual(d037.group_members, ("D-011", "D-024", "D-037"))
+        self.assertEqual(d037.required_approver, engine.APPROVER_HIGH)
+        self.assertIn(engine.FLAG_HOLD, d037.flags)
+        changes = {c["rebate_id"]: c for c in engine.diff(self.before, self.held)}
+        self.assertEqual(set(changes), {"RB-00180"})
+        self.assertEqual(changes["RB-00180"]["actions"], [engine.ACTION_INQUIRY_CHANGE])
 
-    def test_june_regrouping_and_actions(self):
-        changes = {c["rebate_id"]: c for c in engine.diff(self.before, self.after)}
+    def test_after_clearance_d037_leaves_and_reapproval(self):
+        """소명 확인 후: D-037은 그룹에서 빠지고, 6월 3건 모두 재승인 필요. 그룹 ID는 G-01 유지."""
+        changes = {c["rebate_id"]: c for c in engine.diff(self.before, self.cleared)}
         self.assertEqual(set(changes), {"RB-00054", "RB-00120", "RB-00180"})
-        self.assertTrue(all(c["action"] == engine.ACTION_REAPPROVE for c in changes.values()))
-        d037 = self.after.claim("RB-00180")
+        self.assertTrue(all(engine.ACTION_REAPPROVE in c["actions"] for c in changes.values()))
+        d037 = self.cleared.claim("RB-00180")
         self.assertEqual(d037.group_members, ("D-037",))
         self.assertEqual(d037.required_approver, engine.APPROVER_LOW)
-        self.assertEqual(self.after.claim("RB-00054").group_sum, 2_562_561)  # D-011+D-024 여전히 초과
+        d011 = self.cleared.claim("RB-00054")
+        self.assertEqual(d011.group_sum, 2_562_561)  # D-011+D-024 여전히 초과
+        self.assertEqual(d011.group_id, "G-01")
+
+    def test_master_change_does_not_rewrite_past_periods(self):
+        """귀속월 말일 기준(R8): 소명 후에도 1~5월 판정은 그대로, 6월만 다시 판정한다."""
+        changes = engine.diff(self.before, self.cleared)
+        self.assertEqual({c["period_ym"] for c in changes}, {"2026-06"})
+        self.assertEqual(sum(c.authority_gap for c in self.cleared.claims), 15)
 
     def test_old_account_deposit_still_flags_d037(self):
         """계좌를 바꿔도 과거 입금(DP-00020)이 D-011 계좌에서 나간 정황은 남는다 → 소명 대상."""
-        ev = self.after.evidence_by_period["2026-06"]
+        ev = self.cleared.evidence_by_period["2026-06"]
         self.assertIn("DP-00020", {e.deposit_id for e in ev})
-        self.assertIn(engine.FLAG_DEPOSIT, self.after.claim("RB-00180").flags)
+        self.assertIn(engine.FLAG_DEPOSIT, self.cleared.claim("RB-00180").flags)
 
     def test_current_basis_would_rewrite_history(self):
-        """'현재 마스터' 기준이면 과거 판정까지 바뀌어 권한 미달 건이 줄어든다 → 기준 시점 결정의 근거."""
-        cur = engine.evaluate(DS, basis=engine.BASIS_CURRENT, extra_agency_versions=MOCK_S2)
+        """'현재 마스터' 기준이면 소명 후 과거 판정까지 바뀌어 권한 미달 건이 15 → 10건 → 기준 시점 결정의 근거."""
+        cur = engine.evaluate(DS, basis=engine.BASIS_CURRENT, extra_agency_versions=MOCK_S2, cleared=["D-037"])
         self.assertEqual(sum(c.authority_gap for c in cur.claims), 10)
+
+    def test_current_basis_with_r9_still_protected(self):
+        """현재 기준이라도 소명 전에는 R9가 그룹을 유지해 과거 판정이 흔들리지 않는다."""
+        cur = engine.evaluate(DS, basis=engine.BASIS_CURRENT, extra_agency_versions=MOCK_S2)
+        self.assertEqual(sum(c.authority_gap for c in cur.claims), 15)
 
 
 if __name__ == "__main__":
