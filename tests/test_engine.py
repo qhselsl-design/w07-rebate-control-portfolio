@@ -221,6 +221,26 @@ class TestScenarioS2(unittest.TestCase):
         cur = engine.evaluate(DS, basis=engine.BASIS_CURRENT, extra_agency_versions=MOCK_S2, cleared=["D-037"])
         self.assertEqual(sum(c.authority_gap for c in cur.claims), 10)
 
+    def test_second_correction_cannot_bypass_r9(self):
+        """T19: 계좌 정정(6/20) 뒤 주소 정정(6/25)을 하나 더 넣어도 보류·영업임원 결재가 유지된다."""
+        second = replace(MOCK_S2[0], address="성남시 새주소로 1", valid_from=date(2026, 6, 25), event_id="EV-TEST-002")
+        res = engine.evaluate(DS, extra_agency_versions=MOCK_S2 + (second,))
+        c = res.claim("RB-00180")
+        self.assertEqual(c.group_members, ("D-011", "D-024", "D-037"))
+        self.assertEqual(c.required_approver, engine.APPROVER_HIGH)
+        self.assertIn(engine.FLAG_HOLD, c.flags)
+
+    def test_clearance_is_per_correction_event(self):
+        """소명 해제는 정정 사건 단위다. 그룹 이탈을 일으킨 정정(6/20)이 소명되지 않았으면
+        뒤 정정(6/25)만 확인해도 보류가 남고, 6/20 정정이 확인되어야 정상적으로 그룹에서 빠진다."""
+        second = replace(MOCK_S2[0], address="성남시 새주소로 1", valid_from=date(2026, 6, 25), event_id="EV-TEST-002")
+        versions = MOCK_S2 + (second,)
+        only_second = engine.evaluate(DS, extra_agency_versions=versions, cleared=["EV-TEST-002"])
+        self.assertIn(engine.FLAG_HOLD, only_second.claim("RB-00180").flags)
+        first = engine.evaluate(DS, extra_agency_versions=versions, cleared=["EV-20260620-001"])
+        self.assertNotIn(engine.FLAG_HOLD, first.claim("RB-00180").flags)
+        self.assertEqual(first.claim("RB-00180").group_members, ("D-037",))
+
     def test_current_basis_with_r9_still_protected(self):
         """현재 기준이라도 소명 전에는 R9가 그룹을 유지해 과거 판정이 흔들리지 않는다."""
         cur = engine.evaluate(DS, basis=engine.BASIS_CURRENT, extra_agency_versions=MOCK_S2)

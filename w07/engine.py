@@ -207,28 +207,36 @@ def held_after_change(
 ) -> tuple[list[Link], set[str]]:
     """식별정보가 바뀌어 그룹에서 빠지게 된 대리점을 찾아, 변경 전 그룹에 묶어 두는 연결을 만든다.
 
-    - 대상: 지금 버전이 그 대리점의 첫 버전이 아닌 경우(정정이 있었던 경우)
-    - 변경 직전(적용일 하루 전) 마스터로 그룹을 계산해, 그때 속했던 그룹 구성원이 지금 그룹에 모두 있지 않으면 보류
-    - cleared(소명 확인된 대리점)는 제외 → 정상적으로 그룹에서 빠진다
+    - 대상: 그 대리점의 정정 버전(첫 버전 이후 버전) 중 지금 시점까지 적용된 것 전부
+    - 정정마다 직전(적용일 하루 전) 마스터로 그룹을 계산해 그때의 구성원을 모두 모은다.
+      모은 구성원이 지금 그룹에 모두 있지 않으면 보류한다.
+      (11/17 수정: 바로 앞 버전과만 비교하면 두 번째 정정으로 보류가 풀리는 우회가 있었다. 시행착오 T19)
+    - cleared: 소명이 확인된 대리점 ID(그 대리점의 모든 정정 해제) 또는 정정 사건 ID(그 정정만 해제).
+      사건 단위로 해제하면 소명 뒤에 들어온 새 정정은 다시 보류된다.
     """
-    first_valid: dict[str, date] = {}
+    versions_of: dict[str, list[Agency]] = defaultdict(list)
     for v in all_versions:
-        if v.agency_id not in first_valid or v.valid_from < first_valid[v.agency_id]:
-            first_valid[v.agency_id] = v.valid_from
+        versions_of[v.agency_id].append(v)
 
     group_now_of = {m: set(g.members) for g in groups_now for m in g.members}
     sticky: list[Link] = []
     held: set[str] = set()
     for aid, cur in sorted(master.items()):
-        if aid in cleared or cur.valid_from == first_valid.get(aid):
+        if aid in cleared:
             continue
-        prev_master = master_as_of(all_versions, cur.valid_from - timedelta(days=1))
-        prev_links, _ = build_links(prev_master)
-        prev_group = next((set(g.members) for g in build_groups(prev_master, prev_links) if aid in g.members), None)
-        if not prev_group or prev_group <= group_now_of.get(aid, {aid}):
+        ordered = sorted((v for v in versions_of[aid] if v.valid_from <= cur.valid_from), key=lambda v: v.valid_from)
+        prior_members: set[str] = set()
+        for v in ordered[1:]:
+            if v.event_id and v.event_id in cleared:
+                continue
+            prev_master = master_as_of(all_versions, v.valid_from - timedelta(days=1))
+            prev_links, _ = build_links(prev_master)
+            prev_group = next((set(g.members) for g in build_groups(prev_master, prev_links) if aid in g.members), set())
+            prior_members |= prev_group - {aid}
+        if not prior_members or prior_members <= group_now_of.get(aid, {aid}):
             continue
         held.add(aid)
-        for other in sorted(prev_group - {aid}):
+        for other in sorted(prior_members):
             if other in master:
                 sticky.append(Link(min(aid, other), max(aid, other), (R9_LINK_LABEL,)))
     return sticky, held
