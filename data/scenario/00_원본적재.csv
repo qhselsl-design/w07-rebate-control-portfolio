@@ -1,0 +1,2 @@
+event_id|event_type|occurred_at|received_at|effective_from|source|original_ref|reason|periods
+EV-20260701-001|원본적재|2026-06-30|2026-07-01|2026-07-01|원본|m_agency_cv.csv; sales_rebate_payment_cv.csv; fin_collection_history_cv.csv; fin_ar_aging_cv.csv|원본 4개 파일 적재와 6월분 미지급 장려금 40건 접수. 원본에는 접수일이 없어 기준일 2026-07-01로 간주(결정목록 T7 가정)|2026-06

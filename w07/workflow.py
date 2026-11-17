@@ -1,0 +1,640 @@
+"""사건 처리기: 사건 → 엔진 판정 → 작업 생성·종료 → 상태 계산 → 이력.
+
+원칙 (판단사항 §13 ⑪ P1~P6)
+- 사건은 접수일 → 같은 날은 사건 번호 순으로 처리한다(P2). 이른 접수일이 뒤에 오면 거부한다.
+- 업무일('오늘')은 날짜진행 사건으로만 바뀐다. 컴퓨터 시계는 쓰지 않는다.
+- 장려금 상태는 사람이 직접 바꾸지 않는다. 열린 작업에서 시스템이 계산한다(P5 ②).
+- 지급예정 = 열린 작업 0 + 현재 판정에 대한 승인 1개 이상(P5 ③).
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from collections import defaultdict
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Iterable, Optional
+
+from . import ai, config, engine
+from .enums import (
+    DECISIONS_BY_KIND,
+    OPEN_WORK,
+    Actor,
+    ClaimStatus,
+    Decision,
+    EventType,
+    ItemResult,
+    WorkKind,
+    WorkStatus,
+)
+from .loader import Dataset, load_mock_events, load_original
+from .models import Agency, Deposit, Event
+from .store import Store, StoreError
+
+PAID = {ClaimStatus.지급완료, ClaimStatus.사후검토필요}
+CLOSED_CLAIM = PAID | {ClaimStatus.반려}
+COMPARED = ("group_id", "group_members", "group_sum", "required_approver", "flags")
+STATUS_BY_KIND = [  # 표시 우선순위: 소명 > 채권 > 조건 > 승인 (처리 순서가 아님, P5 ②)
+    (WorkKind.소명요청, ClaimStatus.소명대기),
+    (WorkKind.채권협의, ClaimStatus.채권협의대기),
+    (WorkKind.조건이행, ClaimStatus.조건이행대기),
+    (WorkKind.승인, ClaimStatus.승인대기),
+]
+AGENCY_FIELDS = {  # 사건 내용 열 → Agency 속성
+    "agency_name": "name", "representative_name": "representative", "business_reg_no": "business_reg_no",
+    "address": "address", "bank_account_no": "bank_account", "rebate_eligible": "rebate_eligible",
+}
+
+
+class WorkflowError(ValueError):
+    pass
+
+
+def add_bdays(d: date, n: int) -> date:
+    """영업일 더하기. 당일 미포함, 월~금, config.HOLIDAYS 제외 (T4)."""
+    while n > 0:
+        d += timedelta(days=1)
+        if d.weekday() < 5 and d not in config.HOLIDAYS:
+            n -= 1
+    return d
+
+
+def code_version() -> str:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=config.APP_DIR, capture_output=True,
+                             text=True, timeout=5)
+        return out.stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+# ------------------------------------------------------------------ 사건 읽기
+
+def load_event_file(path: Path) -> list[Event]:
+    """표준 형식(설계초안 §4.6) 사건 파일. 세션 파일은 내용을 payload 열(JSON) 하나에 담는다."""
+    events = []
+    for e in load_mock_events(path):
+        if "payload" in e.payload:
+            e = replace(e, payload=json.loads(e.payload["payload"] or "{}"))
+        events.append(e)
+    return events
+
+
+def scenario_events(scenario_dir: Path = config.SCENARIO_DIR, session_file: Optional[Path] = config.SESSION_FILE) -> list[Event]:
+    events = []
+    for p in sorted(Path(scenario_dir).glob("*.csv")):
+        events.extend(load_event_file(p))
+    if session_file and Path(session_file).exists():
+        events.extend(load_event_file(Path(session_file)))
+    return events
+
+
+def order_events(events: Iterable[Event]) -> list[Event]:
+    events = list(events)
+    ids = [e.event_id for e in events]
+    dup = {i for i in ids if ids.count(i) > 1}
+    if dup:
+        raise WorkflowError(f"사건 ID 중복: {', '.join(sorted(dup))}")
+    for e in events:
+        if e.event_id[3:11] != e.received_at.strftime("%Y%m%d"):
+            raise WorkflowError(f"{e.event_id}: 사건 ID의 날짜와 접수일({e.received_at})이 다릅니다 (P1)")
+    return sorted(events, key=lambda e: (e.received_at, e.event_id))
+
+
+# ------------------------------------------------------------------ 처리기
+
+class Processor:
+    def __init__(self, store: Store, ds: Dataset, version: str = "unknown") -> None:
+        self.s, self.ds, self.version = store, ds, version
+        self.corrections: list[Agency] = []
+        self.deposits: list[Deposit] = list(ds.deposits)
+        self.cleared: set[str] = set()
+        self.result: Optional[engine.EvaluationResult] = None
+        self.today: Optional[date] = None
+        self.loaded = False
+        self.reapprove_reason: dict[str, str] = {}
+
+    # ------------------------------------------------------------ 진입점
+    def run(self, events: Iterable[Event]) -> None:
+        for e in order_events(events):
+            self.process(e)
+
+    def process(self, ev: Event) -> None:
+        et = EventType(ev.event_type)
+        if self.today and ev.received_at < self.today:
+            raise WorkflowError(f"{ev.event_id}: 접수일 {ev.received_at}이 오늘({self.today})보다 이릅니다. "
+                                f"과거 사실은 '오늘 접수 + 과거 발생일'로 입력하세요 (P2)")
+        if not self.loaded and et != EventType.원본적재:
+            raise WorkflowError(f"{ev.event_id}: 원본적재 사건이 먼저 있어야 합니다")
+        if et == EventType.날짜진행:
+            if ev.received_at <= self.today:
+                raise WorkflowError(f"{ev.event_id}: 날짜진행은 오늘({self.today})보다 뒤여야 합니다")
+        elif et != EventType.원본적재 and ev.received_at != self.today:
+            raise WorkflowError(f"{ev.event_id}: 접수일 {ev.received_at}이 오늘({self.today})과 다릅니다. "
+                                f"먼저 날짜진행 사건을 넣으세요 (P2 ③)")
+        self.today = ev.received_at
+        self.s.begin_event(ev.event_id, self.today)
+        try:
+            self.s.x("INSERT INTO event (event_id, event_type, occurred_at, received_at, effective_from, source,"
+                     " original_ref, reason, payload) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (ev.event_id, ev.event_type, ev.occurred_at.isoformat(), ev.received_at.isoformat(),
+                      ev.effective_from.isoformat(), ev.source, ev.original_ref, ev.reason,
+                      json.dumps(ev.payload, ensure_ascii=False, sort_keys=True)))
+            self.s.audit(Actor.시스템, "시스템", f"사건 접수: {ev.event_type}", "사건", ev.event_id, None, None, "",
+                         ev.reason)
+            handler = {
+                EventType.원본적재: self._load_original,
+                EventType.마스터정정: self._master_change,
+                EventType.입금: self._deposit,
+                EventType.소명회신: self._reply,
+                EventType.작업결정: self._decide,
+                EventType.은행회신: self._bank,
+                EventType.날짜진행: self._advance,
+            }[et]
+            handler(ev)
+            self._ensure_routing()
+            self._refresh_status()
+            self.s.commit()
+        except Exception:
+            self.s.rollback()
+            raise
+
+    # ------------------------------------------------------------ 판정 실행 (S4)
+    def _evaluate(self, ev: Event) -> list[dict]:
+        ds = replace(self.ds, deposits=tuple(self.deposits))
+        res = engine.evaluate(ds, basis=config.BASIS, as_of=self.today, extra_agency_versions=self.corrections,
+                              cleared=self.cleared)
+        run_id = self.s.next_id("RUN", "eval_run", "run_id", 3)
+        changed = 0
+        for c in res.claims:
+            self.s.x("INSERT INTO claim_eval VALUES (?,?,?,?,?,?,?,?,?)",
+                     (run_id, c.rebate_id, c.group_id, ", ".join(c.group_members), c.group_sum, c.required_approver,
+                      int(c.authority_gap), c.overdue_ar_amount, ", ".join(c.flags)))
+            row = self.s.claim(c.rebate_id)
+            prev = self.s.claim_eval(c.rebate_id, row["judged_run_id"]) if row["judged_run_id"] else None
+            now = self.s.claim_eval(c.rebate_id, run_id)
+            same = prev is not None and all(prev[f] == now[f] for f in COMPARED)
+            judged = row["judged_run_id"] if same else run_id
+            changed += 0 if same else 1
+            self.s.x("UPDATE claim SET judged_run_id=?, last_run_id=? WHERE rebate_id=?", (judged, run_id, c.rebate_id))
+        self.s.x("INSERT INTO eval_run VALUES (?,?,?,?,?,?,?)",
+                 (run_id, ev.event_id, self.today.isoformat(), config.BASIS, self.version,
+                  ", ".join(sorted(self.cleared)), changed))
+        changes = engine.diff(self.result, res) if self.result else []
+        self.s.audit(Actor.시스템, "시스템", "판정 실행", "판정", run_id, None, None, "R1~R9",
+                     f"전체 {len(res.claims)}건 판정, 직전과 달라진 건 {len(changes) if self.result else changed}건")
+        self.result = res
+        return changes
+
+    # ------------------------------------------------------------ 사건별 처리
+    def _load_original(self, ev: Event) -> None:
+        if self.loaded:
+            raise WorkflowError("원본적재는 한 번만 할 수 있습니다")
+        self.loaded = True
+        for a in self.ds.agencies:
+            self._insert_agency(a)
+        for r in sorted(self.ds.rebates, key=lambda r: r.rebate_id):
+            # 원본 상태 매핑 (검증기록 C-2): 승인+지급일 → 지급완료, 반려 → 반려, 미지급 → 접수
+            if r.status == engine.STATUS_APPROVED:
+                st = ClaimStatus.지급완료 if r.payment_date else ClaimStatus.지급예정
+                why = f"원본 승인({r.approver}), 지급일 {r.payment_date}"
+            elif r.status == engine.STATUS_REJECTED:
+                st, why = ClaimStatus.반려, "원본 반려"
+            else:
+                st, why = ClaimStatus.접수, f"원본 미지급 → 접수 (접수일 {self.today}로 간주, T7)"
+            self.s.x("INSERT INTO claim VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                     (r.rebate_id, r.agency_id, r.period_ym, r.sales, r.amount, r.status, r.approver,
+                      r.payment_date.isoformat() if r.payment_date else None, str(st), None, None))
+            self.s.audit(Actor.시스템, "시스템", "원본 적재", "장려금", r.rebate_id, None, st, "원본 상태 매핑", why)
+        self._evaluate(ev)
+        intake = [r["rebate_id"] for r in self.s.q("SELECT rebate_id FROM claim WHERE status=? ORDER BY rebate_id",
+                                                   (str(ClaimStatus.접수),))]
+        for rid in intake:
+            self.s.set_claim_status(rid, ClaimStatus.관련자검토중, Actor.시스템, "시스템", "R1~R4",
+                                    "관련자 그룹·합산·승인권자 판정")
+        self._route_flags(intake, initial=True)
+
+    def _master_change(self, ev: Event) -> None:
+        p = ev.payload
+        aid = p.get("agency_id", "")
+        base = [a for a in list(self.ds.agencies) + self.corrections if a.agency_id == aid]
+        if not base:
+            raise WorkflowError(f"{ev.event_id}: 대리점 {aid}이(가) 없습니다")
+        cur = max(base, key=lambda a: a.valid_from)
+        changes = {}
+        for col, attr in AGENCY_FIELDS.items():
+            v = p.get(col, "")
+            if v == "":
+                continue
+            v = (v == "True") if attr == "rebate_eligible" else v
+            if getattr(cur, attr) != v:
+                changes[attr] = v
+        if not changes:
+            raise WorkflowError(f"{ev.event_id}: 바뀐 값이 없습니다")
+        new = replace(cur, **changes, valid_from=ev.effective_from, source=ev.source, event_id=ev.event_id)
+        self.corrections.append(new)
+        self._insert_agency(new)
+        self.s.audit(Actor.사람, "영업지원팀", "마스터 정정", "대리점", aid, None, None, "R8",
+                     f"{', '.join(f'{k}: {getattr(cur, k)} → {v}' for k, v in changes.items())} "
+                     f"(발생 {ev.occurred_at}, 적용 {ev.effective_from})")
+        self._apply_changes(self._evaluate(ev))
+
+    def _deposit(self, ev: Event) -> None:
+        p = ev.payload
+        d = Deposit(p["deposit_id"], p["agency_id"], date.fromisoformat(p["deposit_date"]), int(p["amount_krw"]),
+                    p["bank_account_no"], p.get("matched_ar_id", ""), source=ev.source)
+        self.deposits.append(d)
+        self.s.audit(Actor.시스템, "시스템", "입금 반영", "대리점", d.agency_id, None, None, "R3",
+                     f"{d.deposit_id} {d.amount:,}원 계좌 {d.bank_account}")
+        self._apply_changes(self._evaluate(ev))
+
+    def _reply(self, ev: Event) -> None:
+        p = ev.payload
+        w = self.s.work(p.get("work_id", ""))
+        if w["kind"] != WorkKind.소명요청 or WorkStatus(w["status"]) not in OPEN_WORK:
+            raise WorkflowError(f"{w['work_id']}: 열린 소명요청 작업이 아닙니다")
+        late = date.fromisoformat(w["due_date"]) < self.today
+        attachments = [a for a in p.get("attachments", "").split(";") if a.strip()]
+        d = self.s.detail(w["work_id"])
+        replies = d.get("replies", []) + [{"event_id": ev.event_id, "date": self.today.isoformat(), "text": p.get("text", ""),
+                                           "attachments": attachments, "late": late}]
+        self.s.update_work_detail(w["work_id"], replies=replies)
+        self.s.audit(Actor.사람, d.get("agency", "대리점"), "소명 회신 접수", "작업", w["work_id"], None, None, "P4",
+                     ("기한 후 회신 · " if late else "") + f"증빙 {len(attachments)}건")
+        self.s.set_work_status(w["work_id"], WorkStatus.검토중, Actor.시스템, "시스템", "P4", "회신 접수 → 담당자 검토")
+        self.s.set_due(w["work_id"], add_bdays(self.today, config.REVIEW_DAYS), "회신 후 회사 검토 기한 (T4)")
+        self._ai(w["work_id"], ai.review_reply(p.get("text", ""), attachments))
+
+    def _bank(self, ev: Event) -> None:
+        p = ev.payload
+        result = p.get("result", "")
+        if result not in ("성공", "실패"):
+            raise WorkflowError(f"{ev.event_id}: 은행회신 result는 성공/실패만 됩니다")
+        for rid in [x.strip() for x in p.get("rebate_ids", "").split(";") if x.strip()]:
+            c = self.s.claim(rid)
+            if c["status"] != ClaimStatus.지급예정:
+                raise WorkflowError(f"{rid}: 지급예정 상태가 아닙니다({c['status']})")
+            if not self._valid_approval(rid):  # 지급 직전 재검사 (S3)
+                raise WorkflowError(f"{rid}: 지급 직전 재검사 실패 — 현재 판정에 대한 승인이 없습니다")
+            acct = engine.master_as_of(list(self.ds.agencies) + self.corrections, self.today)[c["agency_id"]].bank_account
+            pid = self.s.next_id("PM", "payment", "payment_id")
+            self.s.x("INSERT INTO payment VALUES (?,?,?,?,?,?,?)",
+                     (pid, rid, c["amount"], acct, result, ev.event_id, self.today.isoformat()))
+            new = ClaimStatus.지급완료 if result == "성공" else ClaimStatus.지급실패
+            self.s.set_claim_status(rid, new, Actor.사람, "회계팀", "P5 ③", f"{pid} 은행회신 {result} · 계좌 {acct}")
+            if result == "실패":
+                self._open_inquiry(c["agency_id"], "계좌확인", [rid], f"지급 실패({pid}) — 정산계좌 확인 요청")
+
+    def _advance(self, ev: Event) -> None:
+        """그날 아침 기한 경과를 먼저 점검한다(P2 ③). 기한경과도 열린 작업이며 지급 보류는 유지된다(P5 ⑤)."""
+        for w in self.s.open_works():
+            if w["due_date"] and date.fromisoformat(w["due_date"]) < self.today and w["status"] != WorkStatus.기한경과:
+                self.s.set_work_status(w["work_id"], WorkStatus.기한경과, Actor.시스템, "시스템", "J6",
+                                       f"기한 {w['due_date']} 경과")
+                if w["kind"] == WorkKind.에스컬레이션:
+                    continue
+                to = config.ESCALATE_TO.get(w["assignee"], "내부통제담당")
+                lines = [(l["rebate_id"], l["run_id"]) for l in self.s.active_lines(w["work_id"])]
+                self.s.create_work(WorkKind.에스컬레이션, f"{w['work_id']} 기한 경과 — {w['title']}", to, lines,
+                                   due_date=add_bdays(self.today, config.REVIEW_DAYS), parent_work_id=w["work_id"],
+                                   detail={"reason": f"{w['work_id']}({w['assignee']}) 기한 {w['due_date']} 경과",
+                                           "options": ["기한 연장", "독촉", "기한 후 회신 수용", "반려 상신"]},
+                                   rule="J6")
+
+    # ------------------------------------------------------------ 작업결정 (P6)
+    def _decide(self, ev: Event) -> None:
+        p = ev.payload
+        w = self.s.work(p.get("work_id", ""))
+        wid, kind = w["work_id"], WorkKind(w["kind"])
+        if WorkStatus(w["status"]) not in OPEN_WORK:
+            raise WorkflowError(f"{wid}: 이미 닫힌 작업입니다({w['status']})")
+        try:
+            decision = Decision(p.get("decision", ""))
+        except ValueError:
+            raise WorkflowError(f"{wid}: 알 수 없는 결정 '{p.get('decision')}'") from None
+        if decision not in DECISIONS_BY_KIND[kind]:
+            ok = " / ".join(d.value for d in DECISIONS_BY_KIND[kind])
+            raise WorkflowError(f"{wid}: {kind} 작업에는 '{decision}' 결정을 할 수 없습니다 (가능: {ok})")
+        by = p.get("decided_by", "")
+        if by != w["assignee"]:
+            raise WorkflowError(f"{wid}: 결정자 '{by}'는 담당 '{w['assignee']}'와 다릅니다 (권한 확인)")
+        note = p.get("note", "").strip() or None
+        condition = p.get("condition", "").strip() or None
+        lines = self.s.active_lines(wid)
+        results: dict[str, ItemResult] = {}
+        if kind in (WorkKind.승인, WorkKind.채권협의):
+            results = self._parse_items(wid, p.get("items", ""), [l["rebate_id"] for l in lines], decision)
+            vals = set(results.values())
+            if kind == WorkKind.채권협의 and ItemResult.반려 in vals:
+                raise WorkflowError(f"{wid}: 채권협의는 장려금을 반려할 수 없습니다(통과/보류만). 반려는 승인권자가 합니다")
+            if decision == Decision.반려 and vals != {ItemResult.반려}:
+                raise WorkflowError(f"{wid}: 반려 결정이면 모든 건이 반려여야 합니다 (P6 검사 ②)")
+            if decision != Decision.반려 and ItemResult.통과 not in vals:
+                raise WorkflowError(f"{wid}: {decision} 결정에는 통과 건이 1건 이상 있어야 합니다 (P6 검사 ②)")
+            if vals & {ItemResult.보류, ItemResult.반려} and not note:
+                raise WorkflowError(f"{wid}: 보류·반려 건이 있으면 사유(note)가 필요합니다 (P6 검사 ③)")
+        if decision in (Decision.반려, Decision.인정, Decision.불인정, Decision.미이행) and not note:
+            raise WorkflowError(f"{wid}: '{decision}' 결정에는 사유(note)가 필요합니다 (P6 검사 ③)")
+        if decision == Decision.조건부승인 and not condition:
+            raise WorkflowError(f"{wid}: 조건부 승인에는 조건(condition)이 필요합니다 (P6 검사 ④)")
+        if kind == WorkKind.승인:
+            self._recheck_before_approval(w, [r for r, v in results.items() if v == ItemResult.통과])
+
+        self.s.record_decision(wid, decision.value, by, condition, note, results)
+
+        if kind == WorkKind.승인:
+            for rid, v in results.items():
+                if v == ItemResult.반려:
+                    self._reject_claim(rid, by, f"{wid} 반려: {note}")
+            held = defaultdict(list)
+            for rid, v in results.items():
+                if v == ItemResult.보류:
+                    held[self.s.claim(rid)["agency_id"]].append(rid)
+            for aid, rids in sorted(held.items()):
+                self._open_inquiry(aid, "건별보류", rids, f"{wid} 건별 보류: {note}", parent=wid)
+            if decision == Decision.조건부승인:
+                passed = [(l["rebate_id"], l["run_id"]) for l in lines if results.get(l["rebate_id"]) == ItemResult.통과]
+                self.s.create_work(WorkKind.조건이행, f"{wid} 조건 이행 확인: {condition}", config.TEAM_SALES_SUPPORT,
+                                   passed, due_date=add_bdays(self.today, config.CONDITION_DAYS), parent_work_id=wid,
+                                   condition=condition, detail={"reason": f"{wid} 조건부 승인"}, rule="R10")
+        elif kind == WorkKind.소명요청:
+            d = self.s.detail(wid)
+            if decision == Decision.인정 and d.get("correction_events"):
+                self.cleared |= set(d["correction_events"])
+                self.s.audit(Actor.사람, by, "R9 보류 해제", "대리점", d.get("agency", ""), None, None, "R9",
+                             f"정정 사건 {', '.join(d['correction_events'])} 소명 인정")
+                self._apply_changes(self._evaluate(ev))
+            elif decision == Decision.추가자료요청:
+                self._open_inquiry(d.get("agency", ""), d.get("type", "추가자료"), [l["rebate_id"] for l in lines],
+                                   f"추가자료 요청: {note or ''}".strip(), parent=wid,
+                                   correction_events=d.get("correction_events"))
+        elif kind == WorkKind.채권협의:
+            held = [(l["rebate_id"], l["run_id"]) for l in lines if results.get(l["rebate_id"]) == ItemResult.보류]
+            if held:
+                self.s.create_work(WorkKind.채권협의, f"{wid} 보류 건 재협의", config.TEAM_AR, held,
+                                   due_date=add_bdays(self.today, config.AR_DAYS), parent_work_id=wid,
+                                   detail={"offset": self.s.detail(wid)["offset"], "reason": note}, rule="R7")
+        elif kind == WorkKind.에스컬레이션 and p.get("extend_to"):
+            parent = w["parent_work_id"]
+            self.s.set_due(parent, date.fromisoformat(p["extend_to"]), f"{wid} 결정: 기한 연장")
+            self.s.set_work_status(parent, WorkStatus.열림, Actor.사람, by, "J6", "기한 연장으로 재개")
+
+    def _parse_items(self, wid: str, items: str, rebate_ids: list[str], decision: Decision) -> dict[str, ItemResult]:
+        if "|" in items:
+            raise WorkflowError("items에 '|'를 쓸 수 없습니다")
+        default = ItemResult.반려 if decision == Decision.반려 else ItemResult.통과
+        spec: dict[str, ItemResult] = {}
+        star: Optional[ItemResult] = None
+        for tok in [t.strip() for t in items.split(";") if t.strip()]:
+            if "=" not in tok:
+                raise WorkflowError(f"{wid}: items 형식은 '장려금ID=통과|보류|반려' 입니다: {tok}")
+            k, v = (x.strip() for x in tok.split("=", 1))
+            try:
+                res = ItemResult(v)
+            except ValueError:
+                raise WorkflowError(f"{wid}: 건별 결과는 통과/보류/반려만 됩니다: {v}") from None
+            if res == ItemResult.제외:
+                raise WorkflowError(f"{wid}: '제외'는 시스템만 씁니다")
+            if k == "*":
+                star = res
+            elif k not in rebate_ids:
+                raise WorkflowError(f"{wid}: {k}은(는) 이 작업에 연결된 건이 아닙니다")
+            else:
+                spec[k] = res
+        fill = star or (default if not items.strip() else None)
+        out = {}
+        for rid in rebate_ids:
+            if rid in spec:
+                out[rid] = spec[rid]
+            elif fill:
+                out[rid] = fill
+            else:
+                raise WorkflowError(f"{wid}: {rid}의 결과가 없습니다 (P6 검사 ①, 나머지는 '*=결과')")
+        return out
+
+    def _recheck_before_approval(self, w, passed: list[str]) -> None:
+        """승인 직전 재검사 (S3): 통과시키는 건의 판정이 연결 당시와 같고, 승인권자가 맞고, 소명 중이 아닌지."""
+        lines = {l["rebate_id"]: l for l in self.s.active_lines(w["work_id"])}
+        for rid in passed:
+            c = self.s.claim(rid)
+            if lines[rid]["run_id"] != c["judged_run_id"]:
+                raise WorkflowError(f"{rid}: 승인 직전 재검사 실패 — 작업 생성 뒤 판정이 바뀌었습니다")
+            need = self.s.claim_eval(rid)["required_approver"]
+            if need != w["assignee"]:
+                raise WorkflowError(f"{rid}: 승인 직전 재검사 실패 — 필요 승인권자 {need}, 작업 담당 {w['assignee']}")
+            if any(o["kind"] == WorkKind.소명요청 for o in self.s.open_works_of_claim(rid)):
+                raise WorkflowError(f"{rid}: 소명 중인 건은 통과시킬 수 없습니다. 보류로 두세요 (P5 ②)")
+
+    # ------------------------------------------------------------ 판정 변화 → 후속 작업 (R6)
+    def _route_flags(self, rebate_ids: list[str], initial: bool = False) -> None:
+        """새 표시에 맞춰 소명·채권 작업을 만든다. 처음 적재 때는 R9·채권만(관계 정황은 승인 브리핑으로)."""
+        hold, deposit, ar = defaultdict(list), defaultdict(list), []
+        for rid in rebate_ids:
+            e = self.s.claim_eval(rid)
+            flags = set(e["flags"].split(", ")) if e["flags"] else set()
+            aid = self.s.claim(rid)["agency_id"]
+            if engine.FLAG_HOLD in flags:
+                hold[aid].append(rid)
+            if engine.FLAG_DEPOSIT in flags and not initial:
+                deposit[aid].append(rid)
+            if engine.FLAG_AR in flags and not any(o["kind"] == WorkKind.채권협의 for o in self.s.open_works_of_claim(rid)):
+                ar.append(rid)
+        for aid, rids in sorted(hold.items()):
+            events = sorted(a.event_id for a in self.corrections
+                            if a.agency_id == aid and a.event_id not in self.cleared and a.valid_from <= self.today)
+            self._open_inquiry(aid, "정보변경", rids, "식별정보 변경으로 관련자 그룹 이탈 — 변경 사유 소명 요청 (R9)",
+                               correction_events=events)
+        for aid, rids in sorted(deposit.items()):
+            self._open_inquiry(aid, "입금계좌", rids, "다른 대리점 계좌로 입금한 정황 — 사유 소명 요청 (R3)")
+        if ar:
+            self._open_ar(ar)
+
+    def _apply_changes(self, changes: list[dict]) -> None:
+        post_review, reroute = [], []
+        for ch in changes:
+            rid = ch["rebate_id"]
+            st = ClaimStatus(self.s.claim(rid)["status"])
+            if st in PAID:
+                if engine.ACTION_POST_REVIEW in ch["actions"]:
+                    post_review.append((rid, ch))
+                continue
+            if st == ClaimStatus.반려:
+                continue
+            why = f"{self.s.claim(rid)['last_run_id']} 재판정: " + ", ".join(
+                f"{f} {self._fmt(b)} → {self._fmt(a)}" for f, (b, a) in ch["changes"].items())
+            self.reapprove_reason[rid] = why
+            for o in self.s.open_works_of_claim(rid):
+                if o["kind"] in (WorkKind.승인, WorkKind.조건이행):
+                    self.s.exclude_line(o["work_id"], rid, why)
+            reroute.append(rid)
+        if reroute:
+            self._route_flags(reroute)
+        if post_review:
+            rows = [(rid, self.s.claim(rid)["judged_run_id"]) for rid, _ in post_review]
+            self.s.create_work(WorkKind.사후검토, f"지급 완료 건 재판정 변화 사후검토 ({len(rows)}건)",
+                               config.TEAM_SALES_EXEC, rows,
+                               detail={"changes": {rid: {f: [self._fmt(b), self._fmt(a)] for f, (b, a) in ch["changes"].items()}
+                                                   for rid, ch in post_review}}, rule="R6")
+
+    @staticmethod
+    def _fmt(v) -> str:
+        if isinstance(v, tuple):
+            return "(" + ", ".join(v) + ")"
+        return f"{v:,}" if isinstance(v, int) else str(v)
+
+    # ------------------------------------------------------------ 작업 만들기
+    def _open_inquiry(self, agency: str, typ: str, rebate_ids: list[str], reason: str,
+                      parent: Optional[str] = None, correction_events: Optional[list[str]] = None) -> str:
+        lines = [(rid, self.s.claim(rid)["judged_run_id"]) for rid in rebate_ids]
+        detail = {"reason": reason, "type": typ, "agency": agency}
+        if correction_events:
+            detail["correction_events"] = correction_events
+        return self.s.create_work(WorkKind.소명요청, f"{agency} {typ} 소명 요청", config.TEAM_SALES_SUPPORT, lines,
+                                  due_date=add_bdays(self.today, config.INQUIRY_DAYS), parent_work_id=parent,
+                                  detail=detail, rule="R9" if typ == "정보변경" else "R5")
+
+    def _open_ar(self, rebate_ids: list[str]) -> str:
+        """채권관리팀 일괄 협의 1건 (J9) + 대리점별 상계 계산 (J5 대안 1)."""
+        over = defaultdict(int)
+        for ar_ in self.ds.receivables:
+            if ar_.aging_days > config.OVERDUE_DAYS:
+                over[ar_.agency_id] += ar_.outstanding
+        by_agency = defaultdict(int)
+        for rid in rebate_ids:
+            c = self.s.claim(rid)
+            by_agency[c["agency_id"]] += c["amount"]
+        offset = {}
+        for aid in sorted(by_agency):
+            reb, od = by_agency[aid], over.get(aid, 0)
+            offset[aid] = {"장려금": reb, "90일초과연체": od, "상계가능": min(reb, od), "상계후지급": max(0, reb - od)}
+        lines = [(rid, self.s.claim(rid)["judged_run_id"]) for rid in sorted(rebate_ids)]
+        period = sorted({self.s.claim(r)["period_ym"] for r in rebate_ids})
+        return self.s.create_work(WorkKind.채권협의, f"{'·'.join(period)} 90일 초과 연체 대리점 채권 일괄 협의",
+                                  config.TEAM_AR, lines, due_date=add_bdays(self.today, config.AR_DAYS),
+                                  detail={"offset": offset, "reason": "R7 그룹에 90일 초과 미수채권"}, rule="R7")
+
+    def _ensure_routing(self) -> None:
+        """승인이 필요한데 승인 작업이 없는 건을 모아 승인 작업을 만든다 (작업 미생성 방지).
+
+        묶는 단위: 영업임원 건은 관련자 그룹 × 귀속월, 영업지원팀 건은 정상(표시 없음) / 예외로 나눈다.
+        소명 중인 건은 소명이 끝난 뒤 올린다(P5 ②).
+        """
+        buckets = defaultdict(list)
+        for c in self.s.q("SELECT * FROM claim ORDER BY rebate_id"):
+            st = ClaimStatus(c["status"])
+            if st in CLOSED_CLAIM or st == ClaimStatus.접수:
+                continue
+            kinds = {WorkKind(o["kind"]) for o in self.s.open_works_of_claim(c["rebate_id"])}
+            if kinds & {WorkKind.승인, WorkKind.소명요청, WorkKind.조건이행, WorkKind.에스컬레이션}:
+                continue
+            if st in (ClaimStatus.지급예정, ClaimStatus.지급실패) or self._valid_approval(c["rebate_id"]):
+                continue
+            e = self.s.claim_eval(c["rebate_id"])
+            need = e["required_approver"]
+            normal = not e["flags"]
+            key = (c["period_ym"], 0 if need == config.TEAM_SALES_SUPPORT and normal else
+                   1 if need == config.TEAM_SALES_SUPPORT else 2, e["group_id"] or "", need)
+            buckets[key].append(c)
+        for (period, order, gid, need), claims in sorted(buckets.items()):
+            again = any(self.s.one("SELECT 1 FROM work_claim l JOIN work_item w ON w.work_id=l.work_id "
+                                   "WHERE l.rebate_id=? AND w.kind=?", (c["rebate_id"], str(WorkKind.승인)))
+                        for c in claims)
+            word = "재승인" if again else "승인"
+            title = {0: f"{period} 정상 일괄 {word}", 1: f"{period} 영업지원팀 예외 {word}",
+                     2: f"{gid} {period} 영업임원 {word}"}[order]
+            total = sum(c["amount"] for c in claims)
+            detail = {"건수": len(claims), "합계": total}
+            reasons = {c["rebate_id"]: self.reapprove_reason[c["rebate_id"]] for c in claims
+                       if c["rebate_id"] in self.reapprove_reason}
+            if reasons:
+                detail["재승인 사유"] = reasons
+            wid = self.s.create_work(WorkKind.승인, f"{title} ({len(claims)}건)", need,
+                                     [(c["rebate_id"], c["judged_run_id"]) for c in claims],
+                                     due_date=add_bdays(self.today, config.APPROVAL_DAYS), detail=detail, rule="R4")
+            evals = [dict(self.s.claim_eval(c["rebate_id"])) | {"amount": c["amount"]} for c in claims]
+            self._ai(wid, ai.review_approval(title, evals, self._gaps_by_group()))
+
+    def _gaps_by_group(self) -> dict[str, tuple[int, int]]:
+        out = {}
+        for r in self.s.q("SELECT e.group_id, COUNT(*) n, SUM(c.amount) amt FROM claim_eval e JOIN claim c "
+                          "ON c.rebate_id=e.rebate_id AND c.last_run_id=e.run_id WHERE e.authority_gap=1 "
+                          "AND e.group_id IS NOT NULL GROUP BY e.group_id"):
+            out[r["group_id"]] = (r["n"], r["amt"])
+        return out
+
+    def _ai(self, work_id: str, review: dict) -> None:
+        ai_id = self.s.next_id("AI", "ai_review", "ai_id")
+        self.s.x("INSERT INTO ai_review VALUES (?,?,?,?,?,?,?,?)",
+                 (ai_id, work_id, config.AI_MODE, ai.MODEL_FAKE, self.s.event_id, self.today.isoformat(),
+                  review["recommendation"], json.dumps(review, ensure_ascii=False, sort_keys=True)))
+        self.s.audit(Actor.AI, ai.MODEL_FAKE, "AI 1차 검토", "작업", work_id, None, review["recommendation"], "J12",
+                     review["summary"][:200], ai_id=ai_id)
+
+    def _reject_claim(self, rid: str, by: str, reason: str) -> None:
+        for o in self.s.open_works_of_claim(rid):
+            self.s.exclude_line(o["work_id"], rid, "반려로 제외")
+        self.s.set_claim_status(rid, ClaimStatus.반려, Actor.사람, by, "P5 ④", reason)
+
+    # ------------------------------------------------------------ 상태 계산 (P5)
+    def _valid_approval(self, rid: str) -> bool:
+        c = self.s.claim(rid)
+        need = self.s.claim_eval(rid)["required_approver"]
+        rows = self.s.q("SELECT w.* FROM work_claim l JOIN work_item w ON w.work_id=l.work_id WHERE l.rebate_id=? "
+                        "AND w.kind=? AND w.status=? AND l.result=? AND l.run_id=? AND w.assignee=? AND w.decision IN (?,?)",
+                        (rid, str(WorkKind.승인), str(WorkStatus.완료), str(ItemResult.통과), c["judged_run_id"], need,
+                         Decision.승인.value, Decision.조건부승인.value))
+        for w in rows:
+            if w["decision"] == Decision.승인.value:
+                return True
+            cds = self.s.q("SELECT w.* FROM work_item w JOIN work_claim l ON l.work_id=w.work_id "
+                           "WHERE w.parent_work_id=? AND w.kind=? AND l.rebate_id=? AND w.status != ?",
+                           (w["work_id"], str(WorkKind.조건이행), rid, str(WorkStatus.취소)))
+            if cds and all(cd["status"] == WorkStatus.완료 and cd["decision"] == Decision.이행.value for cd in cds):
+                return True
+        return False
+
+    def _refresh_status(self) -> None:
+        for c in self.s.q("SELECT * FROM claim ORDER BY rebate_id"):
+            rid, st = c["rebate_id"], ClaimStatus(c["status"])
+            if st in (ClaimStatus.반려, ClaimStatus.접수):
+                continue
+            works = self.s.open_works_of_claim(rid)
+            kinds = set()
+            for w in works:
+                k = WorkKind(w["kind"])
+                if k == WorkKind.에스컬레이션 and w["parent_work_id"]:
+                    k = WorkKind(self.s.work(w["parent_work_id"])["kind"])
+                kinds.add(k)
+            names = ", ".join(w["work_id"] for w in works)
+            if st in PAID:
+                new = ClaimStatus.사후검토필요 if WorkKind.사후검토 in kinds else ClaimStatus.지급완료
+            else:
+                new = next((s for k, s in STATUS_BY_KIND if k in kinds), None)
+                if new is None:
+                    if self._valid_approval(rid):
+                        new = ClaimStatus.지급예정
+                    elif st == ClaimStatus.지급실패:
+                        continue
+                    else:
+                        raise StoreError(f"{rid}: 열린 작업도 유효한 승인도 없습니다 (작업 미생성 버그)")
+            reason = f"열린 작업: {names}" if names else "열린 작업 0 + 현재 판정에 대한 승인"
+            self.s.set_claim_status(rid, new, Actor.시스템, "시스템", "P5", reason)
+
+    # ------------------------------------------------------------ 기타
+    def _insert_agency(self, a: Agency) -> None:
+        self.s.x("INSERT INTO agency_version VALUES (?,?,?,?,?,?,?,?,?,?)",
+                 (a.agency_id, a.valid_from.isoformat(), a.name, a.representative, a.business_reg_no, a.address,
+                  a.bank_account, int(a.rebate_eligible), a.source, a.event_id))
+
+
+# ------------------------------------------------------------------ 다시 만들기 (S1)
+
+def rebuild(db_path: Path | str = ":memory:", events: Optional[list[Event]] = None,
+            ds: Optional[Dataset] = None) -> Store:
+    """원본 + 사건 목록으로 DB를 처음부터 다시 만든다. 같은 입력이면 같은 결과."""
+    store = Store(db_path)
+    proc = Processor(store, ds or load_original(), code_version())
+    proc.run(scenario_events() if events is None else events)
+    store.processor = proc  # 조회용
+    return store

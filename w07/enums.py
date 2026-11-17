@@ -1,0 +1,133 @@
+"""상태·종류 값 (J13 S8 안 D: 한국어 문자열 + 파이썬 Enum).
+
+DB에는 한국어 값이 그대로 들어가고, 목록 밖 값은 Enum 변환에서 즉시 오류가 난다.
+"""
+from __future__ import annotations
+
+from enum import Enum
+
+
+class KoEnum(str, Enum):
+    def __str__(self) -> str:  # 출력·저장 시 한국어 값 그대로
+        return self.value
+
+
+class ClaimStatus(KoEnum):
+    """장려금 상태 11개 (P5 ①). '지금 어디'만 나타내고, 누가 무엇을 정했는지는 작업 결정에 쌓는다."""
+
+    접수 = "접수"
+    관련자검토중 = "관련자검토중"
+    승인대기 = "승인대기"
+    소명대기 = "소명대기"
+    채권협의대기 = "채권협의대기"
+    조건이행대기 = "조건이행대기"
+    지급예정 = "지급예정"
+    지급완료 = "지급완료"
+    지급실패 = "지급실패"
+    반려 = "반려"
+    사후검토필요 = "사후검토필요"
+
+
+WAITING = {ClaimStatus.승인대기, ClaimStatus.소명대기, ClaimStatus.채권협의대기, ClaimStatus.조건이행대기}
+
+# 허용 상태 변화표 (P5 ④). 표에 없는 변화는 오류로 멈춘다.
+ALLOWED: dict[ClaimStatus, set[ClaimStatus]] = {
+    ClaimStatus.접수: {ClaimStatus.관련자검토중},
+    ClaimStatus.관련자검토중: WAITING | {ClaimStatus.반려},
+    **{s: (WAITING - {s}) | {ClaimStatus.지급예정, ClaimStatus.반려} for s in WAITING},
+    ClaimStatus.지급예정: WAITING | {ClaimStatus.지급완료, ClaimStatus.지급실패, ClaimStatus.반려},
+    ClaimStatus.지급실패: WAITING | {ClaimStatus.지급예정, ClaimStatus.반려},
+    ClaimStatus.지급완료: {ClaimStatus.사후검토필요},
+    ClaimStatus.사후검토필요: {ClaimStatus.지급완료},
+    ClaimStatus.반려: {ClaimStatus.관련자검토중},  # 재상신일 때만
+}
+
+
+class WorkKind(KoEnum):
+    """작업 종류 (S11). ID 약자는 PREFIX에서 자동 부여 (S7)."""
+
+    승인 = "승인"
+    소명요청 = "소명요청"
+    채권협의 = "채권협의"
+    사후검토 = "사후검토"
+    조건이행 = "조건이행"
+    에스컬레이션 = "에스컬레이션"
+
+
+PREFIX = {
+    WorkKind.승인: "AP",
+    WorkKind.소명요청: "IQ",
+    WorkKind.채권협의: "CO",
+    WorkKind.사후검토: "PR",
+    WorkKind.조건이행: "CD",
+    WorkKind.에스컬레이션: "ES",
+}
+
+
+class WorkStatus(KoEnum):
+    """작업 상태 5개 (P5 ⑤). 열린 작업 = 열림·검토중·기한경과."""
+
+    열림 = "열림"
+    검토중 = "검토중"
+    완료 = "완료"
+    기한경과 = "기한경과"
+    취소 = "취소"
+
+
+OPEN_WORK = {WorkStatus.열림, WorkStatus.검토중, WorkStatus.기한경과}
+
+
+class EventType(KoEnum):
+    """사건 종류 (P4): 입력 6종 + 원본 적재. 기한경과·재계산·발송은 시스템이 계산해 이력에만 남긴다."""
+
+    원본적재 = "원본적재"
+    마스터정정 = "마스터정정"
+    입금 = "입금"
+    소명회신 = "소명회신"
+    작업결정 = "작업결정"
+    은행회신 = "은행회신"
+    날짜진행 = "날짜진행"
+
+
+class Decision(KoEnum):
+    # 승인 작업 (P6)
+    승인 = "승인"
+    조건부승인 = "조건부 승인"
+    반려 = "반려"
+    # 소명 작업 (P4)
+    인정 = "인정"
+    불인정 = "불인정"
+    추가자료요청 = "추가자료 요청"
+    # 채권 협의 (S1 시나리오: 상계 후 지급 / 그대로 지급 / 보류는 건별 결과)
+    상계후지급 = "상계 후 지급"
+    그대로지급 = "그대로 지급"
+    # 조건 이행
+    이행 = "이행"
+    미이행 = "미이행"
+    # 사후검토·에스컬레이션
+    확인 = "확인"
+
+
+DECISIONS_BY_KIND = {
+    WorkKind.승인: {Decision.승인, Decision.조건부승인, Decision.반려},
+    WorkKind.소명요청: {Decision.인정, Decision.불인정, Decision.추가자료요청},
+    WorkKind.채권협의: {Decision.상계후지급, Decision.그대로지급},
+    WorkKind.조건이행: {Decision.이행, Decision.미이행},
+    WorkKind.사후검토: {Decision.확인},
+    WorkKind.에스컬레이션: {Decision.확인},
+}
+
+
+class ItemResult(KoEnum):
+    """건별 결과 (P6). '통과'는 송금이 아니라 이번 결정을 그대로 따른다는 뜻."""
+
+    통과 = "통과"
+    보류 = "보류"
+    반려 = "반려"
+    제외 = "제외"  # 시스템: 재판정·반려로 이 작업에서 빠짐
+
+
+class Actor(KoEnum):
+    시스템 = "시스템"
+    AI = "AI"
+    사람 = "사람"

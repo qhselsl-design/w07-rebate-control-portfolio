@@ -6,6 +6,9 @@ __pycache__/
 *.db
 *.sqlite
 
+# 시연 중 입력 사건 (P3: 남길 시연은 data/scenario로 옮겨 커밋)
+data/session/
+
 # 비밀 정보 (Claude API 키 등) — 절대 저장소에 올리지 않음
 .env
 .streamlit/secrets.toml
