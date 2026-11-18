@@ -124,10 +124,11 @@ w07/workflow.py   사건 처리기 (판정 → 작업 → 상태 계산 → 이�
 w07/ai.py         AI 1차 검토 자리 (11/19는 가짜 AI)
 w07cli.py         터미널 시연 명령
 run_report.py     판정 리포트 출력
+tools/            독립 재계산(independent_check), 확인 자료 생성(build_check_c2), 데이터 모델 엑셀
 data/scenario/    준비한 시나리오 사건 (00_원본적재.csv). 프로그램은 읽기만
 data/session/     시연 중 입력 사건 (git 제외, 초기화 시 _archive로 보관)
 data/mock/        우리 팀이 만든 모의 입력 (원본 아님)
-tests/            테스트 53개 (엔진 28 + 사건 처리기 25)
+tests/            테스트 62개 (엔진 30 + 사건 처리기 30 + 독립 검사 2)
 output/           리포트 결과 파일 (base, s2, s2_cleared)
 ```
 
