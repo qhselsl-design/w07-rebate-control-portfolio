@@ -52,6 +52,8 @@ $env:PYTHONUTF8='1'; python -m streamlit run app.py --server.address 127.0.0.1
 | ④ 장려금 조회 | 한 건의 상태, 판정 실행별 변화(← 바뀜), 연결 작업, 이력 |
 | ⑤ 이력 / ⑥ 원천 데이터 | 이력 전체·사건 목록(출처·발생일·접수일·적용일) / 원본 파일과 모의 입력 구분 |
 
+자동 녹화: 화면을 켠 상태에서 `python tools\record_demo.py <출력.mp4>` → Edge로 아래 순서를 실제 클릭·입력하며 자막과 함께 녹화(약 6분). 녹화 전후 세션 초기화.
+
 바로가기 주소(녹화할 때 편함): `http://127.0.0.1:8501/?page=2&work=AP-0003&role=영업임원&scene=S1-3 예외 결재`
 
 **녹화 순서 (약 4~5분, 시작 전 `처음으로` 초기화)**
@@ -173,7 +175,7 @@ app.py            화면 (Streamlit)
 w07/session.py    사건 입력·검사·세션 기록 (화면·터미널 공용)
 w07cli.py         터미널 명령
 run_report.py     판정 리포트 출력
-tools/            독립 재계산(independent_check), 확인 자료 생성(build_check_c2), 데이터 모델 엑셀
+tools/            독립 재계산(independent_check), 확인 자료 생성(build_check_c2), 시연 녹화(record_demo), 데이터 모델 엑셀
 data/scenario/    준비한 시나리오 사건 (00_원본적재.csv). 프로그램은 읽기만
 data/session/     시연 중 입력 사건 (git 제외, 초기화 시 _archive로 보관)
 data/mock/        우리 팀이 만든 모의 입력 (원본 아님)

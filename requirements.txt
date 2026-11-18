@@ -1,3 +1,6 @@
 # 화면(app.py)에만 필요. 엔진·터미널 명령·테스트는 표준 라이브러리만 사용
 streamlit>=1.50
 pandas>=2.0
+# 시연 녹화(tools/record_demo.py)에만 필요. 설치 후 `python -m playwright install ffmpeg` (브라우저는 설치된 Edge 사용)
+playwright>=1.40
+imageio-ffmpeg>=0.5
