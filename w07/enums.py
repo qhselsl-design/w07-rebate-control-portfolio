@@ -94,10 +94,14 @@ class Decision(KoEnum):
     승인 = "승인"
     조건부승인 = "조건부 승인"
     반려 = "반려"
-    # 소명 작업 (P4)
+    # 소명 작업 (P4). 인정 = 변경 사유 확인(보류만 해제, 합산 유지). 관계 단절 주장은 영업임원에게 상신 (G8 C안)
     인정 = "인정"
     불인정 = "불인정"
     추가자료요청 = "추가자료 요청"
+    관계해소상신 = "관계 해소 상신"
+    # 관계 해소 확인 (영업임원, 에스컬레이션 작업): 결재 권한을 낮추는 판단이라 작성자와 분리 (T22)
+    해소확인 = "관계 해소 확인"
+    해소불인정 = "관계 해소 불인정"
     # 채권 협의 (S1 시나리오: 상계 후 지급 / 그대로 지급 / 보류는 건별 결과)
     상계후지급 = "상계 후 지급"
     그대로지급 = "그대로 지급"
@@ -110,12 +114,14 @@ class Decision(KoEnum):
 
 DECISIONS_BY_KIND = {  # 순서 = 터미널에 보이는 번호 순서
     WorkKind.승인: (Decision.승인, Decision.조건부승인, Decision.반려),
-    WorkKind.소명요청: (Decision.인정, Decision.추가자료요청, Decision.불인정),
+    WorkKind.소명요청: (Decision.인정, Decision.추가자료요청, Decision.불인정, Decision.관계해소상신),
     WorkKind.채권협의: (Decision.상계후지급, Decision.그대로지급),
     WorkKind.조건이행: (Decision.이행, Decision.미이행),
     WorkKind.사후검토: (Decision.확인,),
     WorkKind.에스컬레이션: (Decision.확인,),
 }
+# 관계 해소 확인 작업(에스컬레이션 종류, detail.type = "관계해소")에서만 쓰는 결정
+RELEASE_DECISIONS = (Decision.해소확인, Decision.해소불인정)
 
 
 class ItemResult(KoEnum):

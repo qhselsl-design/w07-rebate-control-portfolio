@@ -182,14 +182,61 @@ class TestScenarioS2(unittest.TestCase):
         with self.assertRaises(WorkflowError):
             build(S2_CORRECT, decide(11, "AP-0003", "승인", "영업임원", items="RB-00180=통과;*=통과"))
 
-    def test_clearance_reevaluates_and_reroutes(self):
-        s = build(S2_CORRECT, decide(11, "IQ-0001", "인정", "영업지원팀", note="확인"))
+    def test_reason_confirmed_keeps_group_and_rejoins_same_approval(self):
+        """G8 C안 ①: 변경 사유 확인(인정) → 보류만 해제, G-01 합산 유지, 결정 전인 AP-0003에 다시 들어감."""
+        s = build(S2_CORRECT, decide(11, "IQ-0001", "인정", "영업지원팀", note="거래 은행 변경 확인"))
+        self.assertEqual(s.work("AP-0003")["status"], WorkStatus.열림)
+        self.assertEqual(lines(s, "AP-0003"), G01_JUN)  # 새 결재 없이 같은 결재로
+        e = s.claim_eval("RB-00180")
+        self.assertEqual((e["group_members"], e["group_sum"], e["required_approver"]),
+                         ("D-011, D-024, D-037", 3_888_097, "영업임원"))
+        self.assertEqual(status(s, "RB-00180"), ClaimStatus.채권협의대기)
+        self.assertEqual(s.one("SELECT COUNT(*) n FROM work_item WHERE kind='승인'")["n"], 3)
+
+    def test_relation_release_needs_exec(self):
+        """G8 C안 ③: 관계 단절 주장은 영업임원에게 상신. 영업지원팀은 해소를 확정할 수 없다(T22)."""
+        up = decide(11, "IQ-0001", "관계 해소 상신", "영업지원팀", note="6월 양도, 대표자 변경 등기 제출")
+        s = build(S2_CORRECT, up)
+        es = s.one("SELECT * FROM work_item WHERE kind='에스컬레이션'")
+        self.assertEqual((es["assignee"], es["parent_work_id"]), ("영업임원", "IQ-0001"))
+        self.assertEqual(status(s, "RB-00180"), ClaimStatus.소명대기)
+        with self.assertRaises(WorkflowError):  # 영업지원팀이 해소 확정 불가
+            build(S2_CORRECT, up, decide(12, es["work_id"], "관계 해소 확인", "영업지원팀", note="x"))
+        with self.assertRaises(WorkflowError):  # 사유 필수
+            build(S2_CORRECT, up, decide(12, es["work_id"], "관계 해소 확인", "영업임원"))
+
+    def test_relation_release_confirmed_leaves_group(self):
+        up = decide(11, "IQ-0001", "관계 해소 상신", "영업지원팀", note="양도 주장")
+        s = build(S2_CORRECT, up, decide(12, "ES-0001", "관계 해소 확인", "영업임원", note="등기 확인"))
         self.assertEqual(s.work("AP-0003")["status"], WorkStatus.취소)
-        new = {w["work_id"]: w for w in s.q("SELECT * FROM work_item WHERE kind='승인' AND status='열림' "
-                                            "AND work_id NOT IN ('AP-0001','AP-0002')")}
-        by_lines = {tuple(lines(s, wid)): w["assignee"] for wid, w in new.items()}
-        self.assertEqual(by_lines, {("RB-00054", "RB-00120"): "영업임원", ("RB-00180",): "영업지원팀"})
+        self.assertEqual(s.claim_eval("RB-00180")["group_members"], "D-037")
         self.assertEqual(s.claim_eval("RB-00054")["group_sum"], 2_562_561)
+        self.assertIn("RB-00180", lines(s, "AP-0002"))  # 결정 전인 영업지원팀 예외 결재에 합류
+        g = s.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림' AND work_id > 'AP-0003'")
+        self.assertEqual((lines(s, g["work_id"]), g["assignee"]), (["RB-00054", "RB-00120"], "영업임원"))
+
+    def test_relation_release_rejected_keeps_group(self):
+        up = decide(11, "IQ-0001", "관계 해소 상신", "영업지원팀", note="양도 주장")
+        s = build(S2_CORRECT, up, decide(12, "ES-0001", "관계 해소 불인정", "영업임원", note="대표자 동일"))
+        self.assertEqual(s.claim_eval("RB-00180")["required_approver"], "영업임원")
+        self.assertEqual(lines(s, "AP-0003"), G01_JUN)
+
+    def test_inquiry_rejected_keeps_hold(self):
+        """② 불인정: 결재(AP-0003)로 돌아가지만 R9 보류가 남아 통과 불가. 결재자는 반려·보류만 가능."""
+        no = decide(11, "IQ-0001", "불인정", "영업지원팀", note="증빙 없음")
+        s = build(S2_CORRECT, no)
+        self.assertEqual(lines(s, "AP-0003"), G01_JUN)
+        with self.assertRaises(WorkflowError):
+            build(S2_CORRECT, no, decide(12, "AP-0003", "승인", "영업임원"))
+        s2 = build(S2_CORRECT, no, decide(12, "AP-0003", "승인", "영업임원", items="RB-00180=반려;*=통과",
+                                          note="정정 사유 미확인"))
+        self.assertEqual(status(s2, "RB-00180"), ClaimStatus.반려)
+
+    def test_release_only_for_r9_inquiry(self):
+        """관계 해소 상신은 정보변경(R9) 소명에만. 2개 이상 일치하는 관계는 소명으로 풀 수 없다(J3)."""
+        hold = decide(2, "AP-0003", "승인", "영업임원", items="RB-00120=보류;*=통과", note="D-024 증빙 없음")
+        with self.assertRaises(WorkflowError):
+            build(hold, decide(3, "IQ-0001", "관계 해소 상신", "영업지원팀", note="별도 법인"))
 
     def test_correction_after_approval_invalidates_old_approval(self):
         """승인 뒤 정정: 낡은 승인으로는 지급예정이 될 수 없다 (P5 ③)."""

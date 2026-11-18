@@ -37,7 +37,7 @@ from w07.enums import DECISIONS_BY_KIND, OPEN_WORK, ClaimStatus, EventType, Work
 from w07.loader import load_original
 from w07.models import Event
 from w07.store import StoreError
-from w07.workflow import WorkflowError, rebuild, scenario_events
+from w07.workflow import WorkflowError, allowed_decisions, rebuild, scenario_events
 
 SESSION_COLUMNS = ("event_id", "event_type", "occurred_at", "received_at", "effective_from",
                    "source", "original_ref", "reason", "payload")
@@ -312,7 +312,7 @@ def cmd_show(a) -> None:
         for k in kids:
             print(f"  {k['work_id']} {k['kind']} · {k['title']} · {k['status']}")
     if WorkStatus(w["status"]) in OPEN_WORK:
-        ok = " / ".join(x.value for x in DECISIONS_BY_KIND[WorkKind(w["kind"])])
+        ok = " / ".join(x.value for x in allowed_decisions(w))
         print(f"\n결정: python w07cli.py decide {w['work_id']}   (가능한 결정: {ok})")
 
 
@@ -414,7 +414,7 @@ def cmd_decide(a) -> None:
     kind = WorkKind(w["kind"])
     if WorkStatus(w["status"]) not in OPEN_WORK:
         raise SystemExit(f"오류: {w['work_id']}은(는) 이미 닫힌 작업입니다({w['status']})")
-    choices = [d.value for d in DECISIONS_BY_KIND[kind]]
+    choices = [d.value for d in allowed_decisions(w)]
     n, amt = work_amount(s, w["work_id"])
     print(f"{w['work_id']} · {w['title']} · 담당 {w['assignee']} · {n}건 {won(amt)}원")
     r = ai_of(s, w["work_id"])
@@ -442,7 +442,7 @@ def cmd_decide(a) -> None:
     if decision == "조건부 승인" and not condition and not a.yes:
         condition = ask("조건 (예: 채권관리팀 협의 완료 후 지급)")
     note = a.note
-    needs_note = decision in ("반려", "인정", "불인정", "미이행") or any(x in (items or "") for x in ("보류", "반려"))
+    needs_note = decision in ("반려", "인정", "불인정", "미이행", "관계 해소 상신", "관계 해소 확인", "관계 해소 불인정") or any(x in (items or "") for x in ("보류", "반려"))
     if note is None and not a.yes:
         note = ask("사유" + (" (필수)" if needs_note else " (선택)"))
     payload = {"work_id": w["work_id"], "decision": decision, "decided_by": by, "items": items or "",

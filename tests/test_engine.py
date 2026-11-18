@@ -241,6 +241,23 @@ class TestScenarioS2(unittest.TestCase):
         self.assertNotIn(engine.FLAG_HOLD, first.claim("RB-00180").flags)
         self.assertEqual(first.claim("RB-00180").group_members, ("D-037",))
 
+    def test_acknowledged_lifts_hold_but_keeps_group(self):
+        """G8 C안: 변경 사유만 확인되면 보류만 풀고 G-01·합산·영업임원 결재는 유지한다."""
+        res = engine.evaluate(DS, extra_agency_versions=MOCK_S2, acknowledged=["EV-20260620-001"])
+        c = res.claim("RB-00180")
+        self.assertNotIn(engine.FLAG_HOLD, c.flags)
+        self.assertEqual(c.group_members, ("D-011", "D-024", "D-037"))
+        self.assertEqual(c.group_sum, 3_888_097)
+        self.assertEqual(c.required_approver, engine.APPROVER_HIGH)
+
+    def test_correction_after_acknowledgement_cannot_leave_group(self):
+        """사유 확인 뒤 정정을 더 해도 그룹을 빠져나가지 못한다(합산·영업임원 유지). 빠지려면 관계 해소 확인뿐."""
+        second = replace(MOCK_S2[0], address="성남시 새주소로 1", valid_from=date(2026, 6, 25), event_id="EV-TEST-002")
+        res = engine.evaluate(DS, extra_agency_versions=MOCK_S2 + (second,), acknowledged=["EV-20260620-001"])
+        c = res.claim("RB-00180")
+        self.assertEqual(c.group_members, ("D-011", "D-024", "D-037"))
+        self.assertEqual(c.required_approver, engine.APPROVER_HIGH)
+
     def test_current_basis_with_r9_still_protected(self):
         """현재 기준이라도 소명 전에는 R9가 그룹을 유지해 과거 판정이 흔들리지 않는다."""
         cur = engine.evaluate(DS, basis=engine.BASIS_CURRENT, extra_agency_versions=MOCK_S2)

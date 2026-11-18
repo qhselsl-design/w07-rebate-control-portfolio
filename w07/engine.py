@@ -204,6 +204,7 @@ def held_after_change(
     master: dict[str, Agency],
     groups_now: list[PartyGroup],
     cleared: set[str],
+    acknowledged: set[str] = frozenset(),
 ) -> tuple[list[Link], set[str]]:
     """식별정보가 바뀌어 그룹에서 빠지게 된 대리점을 찾아, 변경 전 그룹에 묶어 두는 연결을 만든다.
 
@@ -211,8 +212,10 @@ def held_after_change(
     - 정정마다 직전(적용일 하루 전) 마스터로 그룹을 계산해 그때의 구성원을 모두 모은다.
       모은 구성원이 지금 그룹에 모두 있지 않으면 보류한다.
       (11/17 수정: 바로 앞 버전과만 비교하면 두 번째 정정으로 보류가 풀리는 우회가 있었다. 시행착오 T19)
-    - cleared: 소명이 확인된 대리점 ID(그 대리점의 모든 정정 해제) 또는 정정 사건 ID(그 정정만 해제).
+    - cleared: **관계 해소가 확인된** 대리점 ID(모든 정정) 또는 정정 사건 ID(그 정정만) → 그룹에서 빠진다.
       사건 단위로 해제하면 소명 뒤에 들어온 새 정정은 다시 보류된다.
+    - acknowledged: **변경 사유만 확인된** 정정 사건 ID(또는 대리점 ID) → 보류는 풀지만 변경 전 그룹·합산은 유지한다.
+      (G8 C안, 2026-11-18: 소명은 관계를 확인하는 절차이지 합산을 피하는 절차가 아니다)
     """
     versions_of: dict[str, list[Agency]] = defaultdict(list)
     for v in all_versions:
@@ -225,18 +228,23 @@ def held_after_change(
         if aid in cleared:
             continue
         ordered = sorted((v for v in versions_of[aid] if v.valid_from <= cur.valid_from), key=lambda v: v.valid_from)
-        prior_members: set[str] = set()
+        prior_all: set[str] = set()  # 그룹 유지 대상 (해소 확인 안 된 모든 정정)
+        prior_unack: set[str] = set()  # 보류 대상 (사유 확인도 안 된 정정)
         for v in ordered[1:]:
             if v.event_id and v.event_id in cleared:
                 continue
             prev_master = master_as_of(all_versions, v.valid_from - timedelta(days=1))
             prev_links, _ = build_links(prev_master)
             prev_group = next((set(g.members) for g in build_groups(prev_master, prev_links) if aid in g.members), set())
-            prior_members |= prev_group - {aid}
-        if not prior_members or prior_members <= group_now_of.get(aid, {aid}):
+            prior_all |= prev_group - {aid}
+            if aid not in acknowledged and not (v.event_id and v.event_id in acknowledged):
+                prior_unack |= prev_group - {aid}
+        now = group_now_of.get(aid, {aid})
+        if not prior_all or prior_all <= now:
             continue
-        held.add(aid)
-        for other in sorted(prior_members):
+        if not prior_unack <= now:
+            held.add(aid)
+        for other in sorted(prior_all):
             if other in master:
                 sticky.append(Link(min(aid, other), max(aid, other), (R9_LINK_LABEL,)))
     return sticky, held
@@ -265,12 +273,14 @@ def evaluate(
     periods: Optional[Iterable[str]] = None,
     cleared: Iterable[str] = (),
     sum_by: str = SUM_BY_PERIOD,
+    acknowledged: Iterable[str] = (),
 ) -> EvaluationResult:
     """장려금 전 건을 판정한다.
 
     - 반려 건은 지급되지 않으므로 그룹 합산에서 제외한다.
     - 채권 연체(R7)는 원본 스냅샷(2026-07-01) 기준이라, 지금 결정하는 미지급 건에만 적용한다.
-    - cleared: 정보 변경 사유 소명이 확인된 대리점 ID (R9 보류 해제)
+    - cleared: 관계 해소가 확인된 대리점·정정 사건 ID (R9 그룹 유지와 보류 모두 해제)
+    - acknowledged: 변경 사유만 확인된 정정 사건·대리점 ID (보류만 해제, 그룹·합산 유지)
     """
     if basis not in (BASIS_PERIOD_END, BASIS_CURRENT):
         raise ValueError(f"알 수 없는 basis: {basis}")
@@ -278,6 +288,7 @@ def evaluate(
         raise ValueError(f"알 수 없는 sum_by: {sum_by}")
 
     cleared = set(cleared)
+    acknowledged = set(acknowledged)
     all_versions = list(ds.agencies) + list(extra_agency_versions)
     target_periods = sorted(set(periods) if periods else {r.period_ym for r in ds.rebates})
     registry = GroupRegistry()
@@ -301,7 +312,7 @@ def evaluate(
         on = period_end(p) if basis == BASIS_PERIOD_END else as_of
         master = master_as_of(all_versions, on)
         links, near = build_links(master)
-        sticky, held = held_after_change(all_versions, master, build_groups(master, links), cleared)
+        sticky, held = held_after_change(all_versions, master, build_groups(master, links), cleared, acknowledged)
         groups = registry.assign(build_groups(master, links + sticky))
         evidence = deposit_evidence(master, ds.deposits, until=on)
         groups_by_period[p], near_by_period[p], evidence_by_period[p] = groups, near, evidence

@@ -228,6 +228,15 @@ class Store:
                    " · ".join(x for x in (condition and f"조건: {condition}", note) if x))
         self.set_work_status(work_id, WorkStatus.완료, Actor.사람, decided_by, "P6", decision)
 
+    def add_line(self, work_id: str, rebate_id: str, run_id: str, reason: str) -> None:
+        """결정 전 작업에 건을 더한다(제외됐던 건이면 다시 넣음)."""
+        if self.one("SELECT 1 FROM work_claim WHERE work_id=? AND rebate_id=?", (work_id, rebate_id)):
+            self.x("UPDATE work_claim SET run_id=?, result=NULL, result_note=NULL WHERE work_id=? AND rebate_id=?",
+                   (run_id, work_id, rebate_id))
+        else:
+            self.x("INSERT INTO work_claim (work_id, rebate_id, run_id) VALUES (?,?,?)", (work_id, rebate_id, run_id))
+        self.audit(Actor.시스템, "시스템", "작업에 추가", "장려금", rebate_id, None, work_id, "", reason)
+
     def exclude_line(self, work_id: str, rebate_id: str, reason: str) -> None:
         self.x("UPDATE work_claim SET result=?, result_note=? WHERE work_id=? AND rebate_id=?",
                (str(ItemResult.제외), reason, work_id, rebate_id))

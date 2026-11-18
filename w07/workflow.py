@@ -20,6 +20,7 @@ from . import ai, config, engine
 from .enums import (
     DECISIONS_BY_KIND,
     OPEN_WORK,
+    RELEASE_DECISIONS,
     Actor,
     ClaimStatus,
     Decision,
@@ -49,6 +50,14 @@ AGENCY_FIELDS = {  # 사건 내용 열 → Agency 속성
 
 class WorkflowError(ValueError):
     pass
+
+
+def allowed_decisions(work) -> tuple:
+    """작업에 가능한 결정. 관계 해소 확인 작업(에스컬레이션, type=관계해소)은 영업임원의 해소 판단만 받는다."""
+    kind = WorkKind(work["kind"])
+    if kind == WorkKind.에스컬레이션 and json.loads(work["detail"]).get("type") == "관계해소":
+        return RELEASE_DECISIONS
+    return DECISIONS_BY_KIND[kind]
 
 
 def add_bdays(d: date, n: int) -> date:
@@ -118,7 +127,8 @@ class Processor:
         self.s, self.ds, self.version = store, ds, version
         self.corrections: list[Agency] = []
         self.deposits: list[Deposit] = list(ds.deposits)
-        self.cleared: set[str] = set()
+        self.cleared: set[str] = set()  # 관계 해소가 확인된 정정 사건 (그룹에서 빠짐)
+        self.acknowledged: set[str] = set()  # 변경 사유만 확인된 정정 사건 (보류 해제, 합산 유지)
         self.result: Optional[engine.EvaluationResult] = None
         self.today: Optional[date] = None
         self.loaded = False
@@ -173,7 +183,7 @@ class Processor:
     def _evaluate(self, ev: Event) -> list[dict]:
         ds = replace(self.ds, deposits=tuple(self.deposits))
         res = engine.evaluate(ds, basis=config.BASIS, as_of=self.today, extra_agency_versions=self.corrections,
-                              cleared=self.cleared)
+                              cleared=self.cleared, acknowledged=self.acknowledged)
         run_id = self.s.next_id("RUN", "eval_run", "run_id", 3)
         changed = 0
         for c in res.claims:
@@ -323,9 +333,13 @@ class Processor:
             decision = Decision(p.get("decision", ""))
         except ValueError:
             raise WorkflowError(f"{wid}: 알 수 없는 결정 '{p.get('decision')}'") from None
-        if decision not in DECISIONS_BY_KIND[kind]:
-            ok = " / ".join(d.value for d in DECISIONS_BY_KIND[kind])
+        allowed = allowed_decisions(w)
+        if decision not in allowed:
+            ok = " / ".join(d.value for d in allowed)
             raise WorkflowError(f"{wid}: {kind} 작업에는 '{decision}' 결정을 할 수 없습니다 (가능: {ok})")
+        if decision == Decision.관계해소상신 and not self.s.detail(wid).get("correction_events"):
+            raise WorkflowError(f"{wid}: 관계 해소 상신은 정보변경(R9) 소명에만 쓸 수 있습니다. "
+                                f"식별정보가 2개 이상 같으면 원본 규정상 합산입니다 (J3)")
         by = p.get("decided_by", "")
         if by != w["assignee"]:
             raise WorkflowError(f"{wid}: 결정자 '{by}'는 담당 '{w['assignee']}'와 다릅니다 (권한 확인)")
@@ -344,7 +358,8 @@ class Processor:
                 raise WorkflowError(f"{wid}: {decision} 결정에는 통과 건이 1건 이상 있어야 합니다 (P6 검사 ②)")
             if vals & {ItemResult.보류, ItemResult.반려} and not note:
                 raise WorkflowError(f"{wid}: 보류·반려 건이 있으면 사유(note)가 필요합니다 (P6 검사 ③)")
-        if decision in (Decision.반려, Decision.인정, Decision.불인정, Decision.미이행) and not note:
+        if decision in (Decision.반려, Decision.인정, Decision.불인정, Decision.미이행, Decision.관계해소상신,
+                        *RELEASE_DECISIONS) and not note:
             raise WorkflowError(f"{wid}: '{decision}' 결정에는 사유(note)가 필요합니다 (P6 검사 ③)")
         if decision == Decision.조건부승인 and not condition:
             raise WorkflowError(f"{wid}: 조건부 승인에는 조건(condition)이 필요합니다 (P6 검사 ④)")
@@ -371,10 +386,20 @@ class Processor:
         elif kind == WorkKind.소명요청:
             d = self.s.detail(wid)
             if decision == Decision.인정 and d.get("correction_events"):
-                self.cleared |= set(d["correction_events"])
-                self.s.audit(Actor.사람, by, "R9 보류 해제", "대리점", d.get("agency", ""), None, None, "R9",
-                             f"정정 사건 {', '.join(d['correction_events'])} 소명 인정")
+                # G8 C안: 변경 사유 확인 → 보류만 해제, 변경 전 그룹·합산 유지
+                self.acknowledged |= set(d["correction_events"])
+                self.s.audit(Actor.사람, by, "R9 보류 해제(합산 유지)", "대리점", d.get("agency", ""), None, None,
+                             "R9·G8", f"정정 사건 {', '.join(d['correction_events'])} 변경 사유 확인")
                 self._apply_changes(self._evaluate(ev))
+            elif decision == Decision.관계해소상신:
+                lines_ = [(l["rebate_id"], l["run_id"]) for l in lines]
+                self.s.create_work(WorkKind.에스컬레이션, f"{d.get('agency', '')} 관계 해소 확인", config.TEAM_SALES_EXEC,
+                                   lines_, due_date=add_bdays(self.today, config.REVIEW_DAYS), parent_work_id=wid,
+                                   detail={"type": "관계해소", "agency": d.get("agency", ""),
+                                           "correction_events": d["correction_events"],
+                                           "reason": f"{wid} 관계 해소 주장: {note}",
+                                           "replies": d.get("replies", [])},
+                                   rule="G8·T22")
             elif decision == Decision.추가자료요청:
                 self._open_inquiry(d.get("agency", ""), d.get("type", "추가자료"), [l["rebate_id"] for l in lines],
                                    f"추가자료 요청: {note or ''}".strip(), parent=wid,
@@ -385,6 +410,18 @@ class Processor:
                 self.s.create_work(WorkKind.채권협의, f"{wid} 보류 건 재협의", config.TEAM_AR, held,
                                    due_date=add_bdays(self.today, config.AR_DAYS), parent_work_id=wid,
                                    detail={"offset": self.s.detail(wid)["offset"], "reason": note}, rule="R7")
+        elif kind == WorkKind.에스컬레이션 and decision in RELEASE_DECISIONS:
+            d = self.s.detail(wid)
+            events = set(d["correction_events"])
+            if decision == Decision.해소확인:
+                self.cleared |= events
+                self.s.audit(Actor.사람, by, "관계 해소 확인(그룹에서 제외)", "대리점", d["agency"], None, None,
+                             "G8·R1", f"정정 사건 {', '.join(sorted(events))} · {note}")
+            else:
+                self.acknowledged |= events
+                self.s.audit(Actor.사람, by, "관계 해소 불인정(합산 유지)", "대리점", d["agency"], None, None,
+                             "G8", f"정정 사건 {', '.join(sorted(events))} · {note}")
+            self._apply_changes(self._evaluate(ev))
         elif kind == WorkKind.에스컬레이션 and p.get("extend_to"):
             parent = w["parent_work_id"]
             self.s.set_due(parent, date.fromisoformat(p["extend_to"]), f"{wid} 결정: 기한 연장")
@@ -435,6 +472,9 @@ class Processor:
                 raise WorkflowError(f"{rid}: 승인 직전 재검사 실패 — 필요 승인권자 {need}, 작업 담당 {w['assignee']}")
             if any(o["kind"] == WorkKind.소명요청 for o in self.s.open_works_of_claim(rid)):
                 raise WorkflowError(f"{rid}: 소명 중인 건은 통과시킬 수 없습니다. 보류로 두세요 (P5 ②)")
+            if engine.FLAG_HOLD in self.s.claim_eval(rid)["flags"]:
+                raise WorkflowError(f"{rid}: 정보변경 소명이 확인되지 않은 건(R9)은 통과시킬 수 없습니다. "
+                                    f"반려하거나 보류로 두세요 (G8)")
 
     # ------------------------------------------------------------ 판정 변화 → 후속 작업 (R6)
     def _route_flags(self, rebate_ids: list[str], initial: bool = False,
@@ -557,6 +597,23 @@ class Processor:
                    1 if need == config.TEAM_SALES_SUPPORT else 2, e["group_id"] or "", need)
             buckets[key].append(c)
         for (period, order, gid, need), claims in sorted(buckets.items()):
+            bucket = f"{period}|{order}|{gid}|{need}"
+            open_same = next((w for w in self.s.open_works() if w["kind"] == WorkKind.승인 and w["decision"] is None
+                              and json.loads(w["detail"]).get("묶음") == bucket), None)
+            if open_same:
+                # 보완(G8 C안): 아직 결정 전인 같은 묶음 결재가 있으면 새 작업 대신 그 결재에 다시 넣는다.
+                # 영업임원 결재가 한 번 더 생기지 않고, 지급 회차를 놓칠 위험을 줄인다.
+                wid = open_same["work_id"]
+                for c in claims:
+                    self.s.add_line(wid, c["rebate_id"], c["judged_run_id"],
+                                    self.reapprove_reason.get(c["rebate_id"], "같은 묶음 결재에 추가"))
+                active = self.s.active_lines(wid)
+                self.s.update_work_detail(wid, 건수=len(active),
+                                          합계=sum(self.s.claim(l["rebate_id"])["amount"] for l in active))
+                evals = [dict(self.s.claim_eval(l["rebate_id"])) | {"amount": self.s.claim(l["rebate_id"])["amount"]}
+                         for l in active]
+                self._ai(wid, ai.review_approval(open_same["title"], evals, self._gaps_by_group()))
+                continue
             again = any(self.s.one("SELECT 1 FROM work_claim l JOIN work_item w ON w.work_id=l.work_id "
                                    "WHERE l.rebate_id=? AND w.kind=?", (c["rebate_id"], str(WorkKind.승인)))
                         for c in claims)
@@ -564,7 +621,7 @@ class Processor:
             title = {0: f"{period} 정상 일괄 {word}", 1: f"{period} 영업지원팀 예외 {word}",
                      2: f"{gid} {period} 영업임원 {word}"}[order]
             total = sum(c["amount"] for c in claims)
-            detail = {"건수": len(claims), "합계": total}
+            detail = {"건수": len(claims), "합계": total, "묶음": bucket}
             reasons = {c["rebate_id"]: self.reapprove_reason[c["rebate_id"]] for c in claims
                        if c["rebate_id"] in self.reapprove_reason}
             if reasons:
