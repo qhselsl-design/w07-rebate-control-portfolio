@@ -23,24 +23,15 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
-import shutil
-import sqlite3
 import sys
 import unicodedata
-from datetime import date, datetime
-from pathlib import Path
+from datetime import date
 
-from w07 import config
-from w07.enums import DECISIONS_BY_KIND, OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
-from w07.loader import load_original
-from w07.models import Event
+from w07 import config, session
+from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.store import StoreError
-from w07.workflow import WorkflowError, allowed_decisions, rebuild, scenario_events
-
-SESSION_COLUMNS = ("event_id", "event_type", "occurred_at", "received_at", "effective_from",
-                   "source", "original_ref", "reason", "payload")
+from w07.workflow import WorkflowError, allowed_decisions
 
 
 # ------------------------------------------------------------------ 출력 도우미
@@ -72,118 +63,38 @@ def title(s: str) -> None:
     print(f"\n■ {s}")
 
 
-# ------------------------------------------------------------------ 사건·DB
+# ------------------------------------------------------------------ 사건·DB (공통 모듈 w07/session.py)
 
-_DS = None
-
-
-def dataset():
-    global _DS
-    if _DS is None:
-        _DS = load_original()
-    return _DS
-
-
-def current_events() -> list[Event]:
-    return scenario_events()
-
-
-def build(events=None):
-    return rebuild(":memory:", events=current_events() if events is None else events, ds=dataset())
-
-
-def clean(value: str, name: str) -> str:
-    value = "" if value is None else str(value).strip()
-    if "|" in value or "\n" in value or "\r" in value:
-        raise SystemExit(f"오류: {name}에 '|'나 줄바꿈을 쓸 수 없습니다 (P3)")
-    return value
-
-
-def new_event_id(events: list[Event], received: date) -> str:
-    prefix = f"EV-{received:%Y%m%d}-"
-    n = sum(e.event_id.startswith(prefix) for e in events)
-    return f"{prefix}{n + 1:03d}"
+build = session.build
+save_db = session.save_db
 
 
 def submit(event_type: EventType, payload: dict, original_ref: str, reason: str,
            occurred: date | None = None, effective: date | None = None, received: date | None = None) -> None:
-    """새 사건을 붙여 다시 만들어 보고, 성공하면 세션 파일에 한 줄 추가한다."""
-    events = current_events()
-    store = build(events)
-    today = store.processor.today
-    received = received or today
-    ev = Event(
-        event_id=new_event_id(events, received), event_type=event_type.value,
-        occurred_at=occurred or received, received_at=received, effective_from=effective or received,
-        source="모의", original_ref=clean(original_ref, "original_ref"), reason=clean(reason, "reason"),
-        payload={k: clean(v, k) for k, v in payload.items() if v not in (None, "")},
-    )
-    if ev.occurred_at > ev.received_at:
-        raise SystemExit(f"오류: 발생일({ev.occurred_at})이 접수일({ev.received_at})보다 늦습니다")
+    """새 사건을 붙여 다시 만들어 보고, 성공하면 세션 파일에 한 줄 추가한다(session.submit)."""
     try:
-        after = build(events + [ev])
-    except (WorkflowError, StoreError, ValueError) as e:
+        after, ev = session.submit(event_type, payload, original_ref, reason, occurred, effective, received)
+    except session.SubmitError as e:
         raise SystemExit(f"거부: {e}\n(세션 파일에 기록하지 않았습니다)") from None
-
-    config.SESSION_DIR.mkdir(parents=True, exist_ok=True)
-    new_file = not config.SESSION_FILE.exists()
-    row = {"event_id": ev.event_id, "event_type": ev.event_type, "occurred_at": ev.occurred_at.isoformat(),
-           "received_at": ev.received_at.isoformat(), "effective_from": ev.effective_from.isoformat(),
-           "source": ev.source, "original_ref": ev.original_ref, "reason": ev.reason,
-           "payload": json.dumps(ev.payload, ensure_ascii=False, sort_keys=True)}
-    with open(config.SESSION_FILE, "a", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=SESSION_COLUMNS, delimiter="|", lineterminator="\n")
-        if new_file:
-            w.writeheader()
-        w.writerow(row)
-    save_db(after)
     print(f"기록: {ev.event_id} {ev.event_type} (접수 {ev.received_at}) → {config.SESSION_FILE.relative_to(config.APP_DIR)}")
     show_event_effects(after, ev.event_id)
 
 
-def save_db(store) -> None:
-    config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = config.DB_PATH.with_suffix(".tmp")
-    if tmp.exists():
-        tmp.unlink()
-    dst = sqlite3.connect(tmp)
-    store.db.backup(dst)
-    dst.close()
-    tmp.replace(config.DB_PATH)
-
-
 def show_event_effects(store, event_id: str) -> None:
-    rows = store.q("SELECT * FROM audit_log WHERE event_id=? ORDER BY log_id", (event_id,))
-    claim_changes = [r for r in rows if r["action"] == "상태 변경"]
-    work_rows = [r for r in rows if r["target_type"] == "작업"]
-    items = [r for r in rows if r["action"] == "건별 결과"]
-    other = [r for r in rows if r not in claim_changes and r not in work_rows and r not in items]
-    if other or items:
+    fx = session.effects(store, event_id)
+    if fx.other or fx.items:
         title("처리 내용")
-        for r in other:
-            print(f"  [{r['actor_type']}·{r['actor']}] {r['action']} {r['target_id']} {('· ' + r['reason']) if r['reason'] else ''}")
-        by_result = {}
-        for r in items:
-            by_result.setdefault(r["after"], []).append(r["target_id"])
-        for res, ids in by_result.items():
-            shown = ", ".join(ids[:6]) + (f" 외 {len(ids) - 6}건" if len(ids) > 6 else "")
-            print(f"  [사람·{items[0]['actor']}] 건별 결과 {res} {len(ids)}건 ({shown})")
-    if work_rows:
+        for line in fx.other + fx.items:
+            print(f"  {line}")
+    if fx.works:
         title("작업 변화")
-        for r in work_rows:
-            w = store.work(r["target_id"])
-            change = f"{r['before'] or ''} → {r['after']}" if r["after"] else ""
-            print(f"  [{r['actor_type']}·{r['actor']}] {r['action']} {w['work_id']} · {w['title']} {change}"
-                  + (f"  ({r['reason'][:80]})" if r["reason"] and r["action"] != "작업 생성" else ""))
-    if claim_changes:
-        title(f"장려금 상태 변화 {len(claim_changes)}건")
-        agg = {}
-        for r in claim_changes:
-            agg.setdefault((r["before"], r["after"]), []).append(r["target_id"])
-        for (b, a), ids in agg.items():
-            shown = ", ".join(ids[:6]) + (f" 외 {len(ids) - 6}건" if len(ids) > 6 else "")
-            print(f"  {b} → {a}: {len(ids)}건 ({shown})")
-    print(f"\n이력 {len(rows)}줄 추가 (사건 {event_id})")
+        for line in fx.works:
+            print(f"  {line}")
+    if fx.claims:
+        title(f"장려금 상태 변화 {sum(int(c.split(': ')[1].split('건')[0]) for c in fx.claims)}건")
+        for line in fx.claims:
+            print(f"  {line}")
+    print(f"\n이력 {fx.lines}줄 추가 (사건 {event_id})")
 
 
 # ------------------------------------------------------------------ 조회 명령
@@ -384,16 +295,10 @@ def cmd_rebuild(a) -> None:
 
 
 def cmd_reset(a) -> None:
-    if config.SESSION_FILE.exists():
-        arch = config.SESSION_DIR / "_archive"
-        arch.mkdir(parents=True, exist_ok=True)
-        dst = arch / f"session_events_{datetime.now():%Y%m%d-%H%M%S}.csv"  # 파일 이름에만 실제 시각 사용
-        shutil.move(str(config.SESSION_FILE), dst)
-        print(f"세션 사건 보관: {dst.relative_to(config.APP_DIR)} (지우지 않음, P3)")
-    s = build()
-    save_db(s)
-    print(f"초기화 완료: 원본 적재 + 준비 시나리오 사건만 반영, 업무일 {s.processor.today}")
-    show_event_effects(s, "EV-20260701-001") if a.verbose else None
+    moved = session.reset()
+    if moved:
+        print(f"세션 사건 보관: {moved.relative_to(config.APP_DIR)} (지우지 않음, P3)")
+    print(f"초기화 완료: 원본 적재 + 준비 시나리오 사건만 반영, 업무일 {build().processor.today}")
 
 
 # ------------------------------------------------------------------ 입력 명령
