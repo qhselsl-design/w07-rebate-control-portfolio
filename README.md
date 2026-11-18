@@ -1,6 +1,6 @@
 # W07 관련 거래처·판매장려금 지급통제 운영 시스템
 
-- 버전: 앱 1세대 — **2단계: 규칙 엔진 보완 (설계 초안 v2.0 반영)** / 2026-11-16
+- 버전: 앱 1세대 — **3단계: 상태 저장·사건 처리기·터미널 시연 명령** / 2026-11-18
 - 구조: A안(규칙 엔진 + AI 보조 워크플로). 판정은 코드, AI는 브리핑·회신 해석, 최종 승인은 사람.
 - 관리: 이 폴더는 코드 프로젝트라 파일을 직접 수정합니다(파일 보호 규칙 예외). 코드와 설계 초안(`docs/설계초안.md`)의 변경 이력은 git으로 관리합니다. 참고 문서(과제 정리)는 상위 폴더에서 파일명 버전 규칙을 따릅니다.
 
@@ -16,11 +16,66 @@
 | 변경 전후 비교 | 재판정 차이 + 후속 작업(재승인 / 사후검토 / 소명 요청 / 채권 협의 요청 / 지급 불가 검토) | 실제 작동 |
 | 모의 입력 형식 | 사건 ID, 발생일·접수일·적용일, 출처, 원본 연결, 생성 이유 (형식이 안 맞으면 오류) | 실제 작동 |
 | S2 모의 입력 | D-037 정산계좌 정정 (`data/mock/s2_master_change.csv`) | 모의 처리 |
-| 상태 저장(SQLite)·사건 처리기·화면·AI | 다음 단계 | 설계 단계 |
+| 상태 저장 (SQLite) | 테이블 10개, 이력·사건 수정/삭제를 DB 트리거로 차단, 원본 + 사건 목록에서 언제든 다시 만들기 | 실제 작동 |
+| 사건 처리기 | 원본적재·마스터정정·입금·소명회신·작업결정·은행회신·날짜진행. 상태는 열린 작업에서 계산, 승인·지급 직전 재검사 | 실제 작동 |
+| 작업 | 승인(AP)·소명요청(IQ)·채권협의(CO)·조건이행(CD)·사후검토(PR)·에스컬레이션(ES), 건별 통과/보류/반려 | 실제 작동 |
+| 터미널 시연 명령 | `w07cli.py` (예외 큐, 상세, 결정, 정정, 회신, 은행회신, 날짜진행, 이력) | 실제 작동 |
+| AI 1차 검토 | 규칙 결과를 문장으로 정리하는 **가짜 AI** (형식은 실제 API와 같은 JSON) | 모의 처리 (실제 API는 12/1~12/3) |
+| 은행 회신·대리점 회신 | 사건으로 입력 | 모의 처리 |
+| 상계 결과의 지급액 반영, 1~5월 권한 밖 15건 사후 승인, 화면 | 다음 단계 (결정목록 C4·C7, 11/24) | 설계 단계 |
 
-## 실행 방법
+## 터미널 시연 (11/19 초안 영상)
 
-필요한 것: Python 3.10 이상 (외부 패키지 없음). 이 폴더에서 실행합니다.
+필요한 것: Python 3.10 이상 (외부 패키지 없음). 이 폴더에서 실행하고, 한글 출력을 위해 `PYTHONUTF8=1`을 켭니다.
+
+```powershell
+$env:PYTHONUTF8='1'
+```
+
+| 명령 | 하는 일 |
+|---|---|
+| `python w07cli.py reset` | 시연 입력(세션 사건)을 `data/session/_archive/`로 옮기고 처음 상태로 (지우지 않음) |
+| `python w07cli.py status` | 업무일, 6월 장려금 상태별 건수·금액, 열린 작업, 이력의 행위자별 줄 수, 사람 결정 횟수 |
+| `python w07cli.py queue` | 예외 큐: 열린 작업을 기한순 → 금액순으로 (`--all`은 닫힌 작업까지) |
+| `python w07cli.py show AP-0003` | 작업 상세: 연결 건, 그룹 연결 근거, 상계 계산, AI 1차 검토 |
+| `python w07cli.py decide AP-0003` | 결정 입력. 빠진 값은 물어봄. 옵션: `--decision --by --items "RB-00120=보류;*=통과" --condition --note --yes` |
+| `python w07cli.py correct D-037 --account "국민 555-00-000037" --occurred 2026-06-15 --effective 2026-06-20` | 마스터 정정 (`--rep --address --name --eligible` 가능) |
+| `python w07cli.py reply IQ-0001 --text "…" --attach "증빙1;증빙2"` | 대리점 소명 회신 접수 |
+| `python w07cli.py bank RB-00018 --result 성공` | 은행 회신 (지급예정 → 지급완료 / 지급실패) |
+| `python w07cli.py advance 2026-07-09` | 업무일 진행 → 기한 경과 점검·에스컬레이션 |
+| `python w07cli.py claim RB-00180` | 장려금 한 건: 상태, 판정 실행별 변화, 연결 작업, 이력 |
+| `python w07cli.py history -n 30` | 이력 (`--actor 사람`, `--event EV-…`, `--target RB-…`) |
+| `python w07cli.py rebuild` | `data/w07.db` 파일로 저장 (DB 도구로 열어 보기용) |
+
+입력 명령은 새 사건을 붙여 먼저 다시 만들어 보고, **통과할 때만** `data/session/session_events.csv`에 한 줄 추가합니다. 거부되면 이유를 보여 주고 아무것도 기록하지 않습니다(권한 없는 결정자, 사유·조건 누락, 소명 중인 건 통과, 이른 접수일 등).
+
+**S1 정상 사례 (결정 5번으로 6월 40건 지급예정)**
+
+```powershell
+python w07cli.py reset
+python w07cli.py queue
+python w07cli.py decide AP-0001 --decision 승인 --by 영업지원팀 --yes
+python w07cli.py decide AP-0002 --decision 승인 --by 영업지원팀 --yes
+python w07cli.py show AP-0003
+python w07cli.py decide AP-0003 --decision "조건부 승인" --by 영업임원 --condition "채권관리팀 협의 완료 후 지급" --note "G-01 합산 확인" --yes
+python w07cli.py decide CO-0001 --decision "상계 후 지급" --by 채권관리팀 --note "대리점별 상계" --yes
+python w07cli.py decide CD-0001 --decision 이행 --by 영업지원팀 --note "CO-0001 완료 확인" --yes
+python w07cli.py status
+```
+
+**S2 변경 사례 (G-01 승인 전 D-037 계좌 정정 → R9 보류·소명 → 인정 → 재승인)**
+
+```powershell
+python w07cli.py reset
+python w07cli.py correct D-037 --account "국민 555-00-000037" --occurred 2026-06-15 --effective 2026-06-20 --reason "S2 변경 사례"
+python w07cli.py queue
+python w07cli.py claim RB-00180
+python w07cli.py reply IQ-0001 --text "거래 은행 변경. 동일 대표가 운영하는 별도 법인"
+python w07cli.py decide IQ-0001 --decision 인정 --by 영업지원팀 --note "은행 변경 확인서 확인(모의)" --yes
+python w07cli.py queue
+```
+
+## 판정 리포트 (규칙 엔진만)
 
 ```bash
 python run_report.py
@@ -62,9 +117,17 @@ docs/설계초안.md   설계 초안 (빈칸 목록, 업무모델, 규칙, 시�
 w07/models.py     데이터 모델 (대리점 버전, 사건, 판정 결과 등. 원본/모의 구분 포함)
 w07/loader.py     원본 CSV·모의 입력 읽기 (모의 입력 표준 형식 검사)
 w07/engine.py     규칙 엔진 (연결, 그룹, 고정 ID, R9, 판정, 변경 비교·후속 작업)
+w07/config.py     설정 값 (기한, 담당, 기준 금액, AI 모드)
+w07/enums.py      상태·작업·사건·결정 값 (한국어 + Enum), 허용 상태 변화표
+w07/store.py      SQLite 저장 (상태 변경 함수, 작업 저장 함수 + 종류별 필수 칸, 이력 추가만)
+w07/workflow.py   사건 처리기 (판정 → 작업 → 상태 계산 → 이력), 다시 만들기
+w07/ai.py         AI 1차 검토 자리 (11/19는 가짜 AI)
+w07cli.py         터미널 시연 명령
 run_report.py     판정 리포트 출력
+data/scenario/    준비한 시나리오 사건 (00_원본적재.csv). 프로그램은 읽기만
+data/session/     시연 중 입력 사건 (git 제외, 초기화 시 _archive로 보관)
 data/mock/        우리 팀이 만든 모의 입력 (원본 아님)
-tests/            엔진 테스트 26개
+tests/            테스트 53개 (엔진 28 + 사건 처리기 25)
 output/           리포트 결과 파일 (base, s2, s2_cleared)
 ```
 
@@ -76,7 +139,7 @@ output/           리포트 결과 파일 (base, s2, s2_cleared)
 | 입금 계좌 일치 (R3) | 그룹 형성에 쓰지 않고 보조 정황 표시 | data_dictionary는 "함께 대조"만 규정 |
 | 정보 변경 우회 (R9) | 그룹 구성원이 정보를 바꿔 그룹에서 빠지게 되면 소명 전까지 그룹 유지 + 보류 표시 | S2에서 계좌 변경만으로 승인권자가 낮아지는 허점 확인 |
 | 반려 건 | 그룹 합산에서 제외 | 지급되지 않는 금액 |
-| 채권 연체 (R7) | 원본 aging_days(2026-07-01 스냅샷) 90일 초과, **미지급 건에만** 적용 | 과거 지급 당시에는 그 연체가 없었을 수 있음 |
+| 채권 연체 (R7) | 원본 aging_days(2026-06-30 기준 값, 가정목록 X3) 90일 초과, **미지급 건에만** 적용 | 과거 지급 당시에는 그 연체가 없었을 수 있음 |
 | 합산 월 | 귀속월 (지급월 옵션 제공) | 매월 일괄 지급이라 두 기준의 결과가 같음 (테스트로 확인) |
 
 ## 주요 결과 (원본 기준)

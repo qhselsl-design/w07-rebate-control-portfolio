@@ -108,13 +108,13 @@ class Decision(KoEnum):
     확인 = "확인"
 
 
-DECISIONS_BY_KIND = {
-    WorkKind.승인: {Decision.승인, Decision.조건부승인, Decision.반려},
-    WorkKind.소명요청: {Decision.인정, Decision.불인정, Decision.추가자료요청},
-    WorkKind.채권협의: {Decision.상계후지급, Decision.그대로지급},
-    WorkKind.조건이행: {Decision.이행, Decision.미이행},
-    WorkKind.사후검토: {Decision.확인},
-    WorkKind.에스컬레이션: {Decision.확인},
+DECISIONS_BY_KIND = {  # 순서 = 터미널에 보이는 번호 순서
+    WorkKind.승인: (Decision.승인, Decision.조건부승인, Decision.반려),
+    WorkKind.소명요청: (Decision.인정, Decision.추가자료요청, Decision.불인정),
+    WorkKind.채권협의: (Decision.상계후지급, Decision.그대로지급),
+    WorkKind.조건이행: (Decision.이행, Decision.미이행),
+    WorkKind.사후검토: (Decision.확인,),
+    WorkKind.에스컬레이션: (Decision.확인,),
 }
 
 

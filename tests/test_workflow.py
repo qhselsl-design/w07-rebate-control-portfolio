@@ -1,0 +1,258 @@
+"""사건 처리기·상태 저장 테스트 (S1·S2 흐름, 두 번 만들기, 정상 19건 정답, 통제 검사).
+
+실행: python -m unittest discover -s tests -t .
+세션 파일은 쓰지 않고, 사건 목록을 직접 만들어 메모리 DB로 다시 만든다.
+"""
+import sqlite3
+import unittest
+from datetime import date
+
+from w07 import workflow
+from w07.enums import ClaimStatus, WorkStatus
+from w07.loader import load_original
+from w07.models import Event
+from w07.store import StoreError
+from w07.workflow import WorkflowError
+
+DS = load_original()
+BASE = workflow.scenario_events(session_file=None)  # 원본적재 사건만
+JUL1 = date(2026, 7, 1)
+
+# 결정목록 §4: 6월 정상 19건 (사용자 원본 대조 대기, C2)
+NORMAL_19 = ["RB-00018", "RB-00042", "RB-00066", "RB-00072", "RB-00078", "RB-00084", "RB-00096", "RB-00102",
+             "RB-00108", "RB-00114", "RB-00132", "RB-00144", "RB-00150", "RB-00162", "RB-00192", "RB-00198",
+             "RB-00210", "RB-00234", "RB-00240"]
+G01_JUN = ["RB-00054", "RB-00120", "RB-00180"]
+
+
+def ev(seq, etype, payload, received=JUL1, occurred=None, effective=None):
+    return Event(f"EV-{received:%Y%m%d}-{seq:03d}", etype, occurred or received, received, effective or received,
+                 "모의", "test", "테스트", payload)
+
+
+def decide(seq, work_id, decision, by, items="", condition="", note="", received=JUL1):
+    return ev(seq, "작업결정", {"work_id": work_id, "decision": decision, "decided_by": by, "items": items,
+                              "condition": condition, "note": note}, received)
+
+
+S2_CORRECT = ev(10, "마스터정정", {"agency_id": "D-037", "bank_account_no": "국민 555-00-000037"},
+                occurred=date(2026, 6, 15), effective=date(2026, 6, 20))
+
+
+def build(*events):
+    return workflow.rebuild(":memory:", events=BASE + list(events), ds=DS)
+
+
+def status(s, rid):
+    return s.claim(rid)["status"]
+
+
+def lines(s, wid):
+    return [l["rebate_id"] for l in s.active_lines(wid)]
+
+
+class TestInitialRouting(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s = build()
+
+    def test_normal_19_answer(self):
+        """정답 고정: 정상 일괄 승인 작업에 정확히 이 19건(16,353,042원)이 들어간다 (J13 S3 버그 대책 ③)."""
+        w = self.s.work("AP-0001")
+        self.assertEqual(w["title"], "2026-06 정상 일괄 승인 (19건)")
+        self.assertEqual(w["assignee"], "영업지원팀")
+        self.assertEqual(lines(self.s, "AP-0001"), NORMAL_19)
+        self.assertEqual(sum(self.s.claim(r)["amount"] for r in NORMAL_19), 16_353_042)
+
+    def test_g01_goes_to_exec_and_ar_batch_is_21(self):
+        self.assertEqual(self.s.work("AP-0003")["assignee"], "영업임원")
+        self.assertEqual(lines(self.s, "AP-0003"), G01_JUN)
+        co = lines(self.s, "CO-0001")
+        self.assertEqual(len(co), 21)
+        self.assertEqual(sum(self.s.claim(r)["amount"] for r in co), 20_806_770)
+
+    def test_reconciliation_40_no_gap_no_overlap(self):
+        """전체 대사: 6월 미지급 40건이 승인 작업에 한 번씩만 들어간다."""
+        ap = [r for w in ("AP-0001", "AP-0002", "AP-0003") for r in lines(self.s, w)]
+        jun = [r["rebate_id"] for r in self.s.q("SELECT rebate_id FROM claim WHERE orig_status='미지급'")]
+        self.assertEqual(sorted(ap), sorted(jun))
+        self.assertEqual(len(ap), 40)
+
+    def test_original_status_mapping(self):
+        counts = {r["status"]: r["n"] for r in self.s.q("SELECT status, COUNT(*) n FROM claim GROUP BY status")}
+        self.assertEqual(counts, {"지급완료": 196, "반려": 4, "승인대기": 19, "채권협의대기": 21})
+
+    def test_ai_is_recommendation_only(self):
+        ai = {r["work_id"]: r["recommendation"] for r in self.s.q("SELECT * FROM ai_review")}
+        self.assertEqual(ai, {"AP-0001": "승인", "AP-0002": "승인", "AP-0003": "조건부승인"})
+        self.assertEqual(self.s.one("SELECT COUNT(*) n FROM work_item WHERE decided_by IS NOT NULL")["n"], 0)
+
+
+class TestReplay(unittest.TestCase):
+    def test_build_twice_same_result(self):
+        """S1 사건 재생형: 같은 사건이면 모든 테이블이 같다."""
+        events = [decide(2, "AP-0001", "승인", "영업지원팀"), S2_CORRECT]
+        self.assertEqual(build(*events).dump(), build(*events).dump())
+
+    def test_audit_is_append_only(self):
+        s = build()
+        with self.assertRaises(sqlite3.DatabaseError):
+            s.x("UPDATE audit_log SET reason='x' WHERE log_id=1")
+        with self.assertRaises(sqlite3.DatabaseError):
+            s.x("DELETE FROM audit_log")
+        with self.assertRaises(sqlite3.DatabaseError):
+            s.x("DELETE FROM event")
+
+    def test_status_changes_equal_audit_rows(self):
+        """상태 변화 수 = 이력 수: 현재 상태가 마지막 이력의 '후' 값과 같다."""
+        s = build(decide(2, "AP-0001", "승인", "영업지원팀"))
+        for c in s.q("SELECT rebate_id, status FROM claim"):
+            last = s.one("SELECT after FROM audit_log WHERE target_id=? AND action IN ('상태 변경','원본 적재') "
+                         "ORDER BY log_id DESC LIMIT 1", (c["rebate_id"],))
+            self.assertEqual(last["after"], c["status"])
+
+    def test_disallowed_transition_raises(self):
+        s = build()
+        with self.assertRaises(StoreError):
+            s.set_claim_status("RB-00001", ClaimStatus.승인대기, "시스템", "테스트")  # 지급완료 → 승인대기 금지
+
+
+class TestScenarioS1(unittest.TestCase):
+    """S1: 정상 일괄 승인 + G-01 영업임원 조건부 승인 + 채권관리팀 협의 → 지급예정 → 은행회신."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.events = [
+            decide(2, "AP-0001", "승인", "영업지원팀"),
+            decide(3, "AP-0002", "승인", "영업지원팀"),
+            decide(4, "AP-0003", "조건부 승인", "영업임원", condition="채권관리팀 협의 완료 후 지급", note="합산 확인"),
+            decide(5, "CO-0001", "상계 후 지급", "채권관리팀", note="상계"),
+        ]
+        cls.s = build(*cls.events)
+
+    def test_normal_batch_paid_ready_after_one_decision(self):
+        self.assertTrue(all(status(self.s, r) == ClaimStatus.지급예정 for r in NORMAL_19))
+
+    def test_conditional_approval_waits_for_condition(self):
+        self.assertEqual(self.s.work("CD-0001")["parent_work_id"], "AP-0003")
+        self.assertTrue(all(status(self.s, r) == ClaimStatus.조건이행대기 for r in G01_JUN))
+
+    def test_condition_met_then_all_40_ready_and_bank(self):
+        s = build(*self.events, decide(6, "CD-0001", "이행", "영업지원팀", note="협의 완료"),
+                  ev(7, "은행회신", {"rebate_ids": "RB-00054", "result": "성공"}),
+                  ev(8, "은행회신", {"rebate_ids": "RB-00042", "result": "실패"}))
+        self.assertEqual(status(s, "RB-00054"), ClaimStatus.지급완료)
+        self.assertEqual(status(s, "RB-00042"), ClaimStatus.소명대기)  # 지급실패 → 계좌 확인 소명
+        ready = s.one("SELECT COUNT(*) n FROM claim WHERE orig_status='미지급' AND status='지급예정'")["n"]
+        self.assertEqual(ready, 38)
+        self.assertEqual(s.one("SELECT COUNT(*) n FROM payment")["n"], 2)
+
+    def test_ar_open_blocks_payment_even_if_approved(self):
+        """채권 협의와 승인은 동시 진행. 승인만 끝나도 채권 협의가 열려 있으면 지급예정이 아니다 (P5)."""
+        s = build(decide(2, "AP-0002", "승인", "영업지원팀"))
+        self.assertTrue(all(status(s, r) == ClaimStatus.채권협의대기 for r in lines(s, "CO-0001")))
+
+    def test_condition_not_met_requires_reapproval(self):
+        """R10: 조건 미이행이면 지급예정으로 가지 않고 새 승인 작업이 생긴다."""
+        s = build(*self.events, decide(6, "CD-0001", "미이행", "영업지원팀", note="협의 불발"))
+        self.assertTrue(all(status(s, r) == ClaimStatus.승인대기 for r in G01_JUN))
+        new = s.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림'")
+        self.assertEqual(new["assignee"], "영업임원")
+        self.assertIn("재승인", new["title"])
+
+
+class TestScenarioS2(unittest.TestCase):
+    """S2: G-01 승인 전 D-037 계좌 정정 → R9 보류 + 소명 요청 1건 → 인정 → 재판정·재승인."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s = build(S2_CORRECT)
+
+    def test_hold_and_single_inquiry(self):
+        s = self.s
+        self.assertEqual(status(s, "RB-00180"), ClaimStatus.소명대기)
+        iq = s.q("SELECT * FROM work_item WHERE kind='소명요청'")
+        self.assertEqual(len(iq), 1)  # 이미 알던 입금계좌 정황으로 소명을 또 만들지 않는다
+        self.assertEqual(lines(s, "AP-0003"), ["RB-00054", "RB-00120"])  # 소명 중인 건만 빠짐
+        e = s.claim_eval("RB-00180")
+        self.assertEqual(e["group_members"], "D-011, D-024, D-037")
+        self.assertEqual(e["required_approver"], "영업임원")
+
+    def test_cannot_pass_claim_under_inquiry(self):
+        with self.assertRaises(WorkflowError):
+            build(S2_CORRECT, decide(11, "AP-0003", "승인", "영업임원", items="RB-00180=통과;*=통과"))
+
+    def test_clearance_reevaluates_and_reroutes(self):
+        s = build(S2_CORRECT, decide(11, "IQ-0001", "인정", "영업지원팀", note="확인"))
+        self.assertEqual(s.work("AP-0003")["status"], WorkStatus.취소)
+        new = {w["work_id"]: w for w in s.q("SELECT * FROM work_item WHERE kind='승인' AND status='열림' "
+                                            "AND work_id NOT IN ('AP-0001','AP-0002')")}
+        by_lines = {tuple(lines(s, wid)): w["assignee"] for wid, w in new.items()}
+        self.assertEqual(by_lines, {("RB-00054", "RB-00120"): "영업임원", ("RB-00180",): "영업지원팀"})
+        self.assertEqual(s.claim_eval("RB-00054")["group_sum"], 2_562_561)
+
+    def test_correction_after_approval_invalidates_old_approval(self):
+        """승인 뒤 정정: 낡은 승인으로는 지급예정이 될 수 없다 (P5 ③)."""
+        s = build(decide(2, "AP-0003", "승인", "영업임원"), decide(3, "CO-0001", "그대로 지급", "채권관리팀"))
+        self.assertEqual(status(s, "RB-00180"), ClaimStatus.지급예정)
+        s2 = build(decide(2, "AP-0003", "승인", "영업임원"), decide(3, "CO-0001", "그대로 지급", "채권관리팀"),
+                   S2_CORRECT)
+        self.assertEqual(status(s2, "RB-00180"), ClaimStatus.소명대기)
+        self.assertEqual(status(s2, "RB-00054"), ClaimStatus.지급예정)  # 판정이 안 바뀐 건은 유지
+
+
+class TestHoldAndControls(unittest.TestCase):
+    def test_item_hold_creates_inquiry_then_reapproval(self):
+        hold = decide(2, "AP-0003", "승인", "영업임원", items="RB-00120=보류;*=통과", note="D-024 증빙 없음")
+        s = build(hold)
+        self.assertEqual(status(s, "RB-00120"), ClaimStatus.소명대기)
+        iq = s.one("SELECT * FROM work_item WHERE kind='소명요청'")
+        self.assertEqual(iq["parent_work_id"], "AP-0003")
+        s2 = build(hold, decide(3, iq["work_id"], "인정", "영업지원팀", note="증빙 확인"))
+        new = s2.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림' AND work_id > 'AP-0003'")
+        self.assertEqual(lines(s2, new["work_id"]), ["RB-00120"])
+        self.assertEqual(new["assignee"], "영업임원")  # 소명 후에도 합산 유지 → 영업임원
+
+    def test_reject_item_cancels_other_lines(self):
+        s = build(decide(2, "AP-0003", "승인", "영업임원", items="RB-00120=반려;*=통과", note="증빙 없음"))
+        self.assertEqual(status(s, "RB-00120"), ClaimStatus.반려)
+        self.assertNotIn("RB-00120", lines(s, "CO-0001"))  # 반려 건은 채권 묶음에서 빠짐
+
+    def test_wrong_role_rejected(self):
+        with self.assertRaises(WorkflowError):
+            build(decide(2, "AP-0003", "승인", "영업지원팀"))
+
+    def test_p6_checks(self):
+        for d in (decide(2, "AP-0003", "승인", "영업임원", items="RB-00120=보류;*=통과"),  # ③ 사유
+                  decide(2, "AP-0003", "조건부 승인", "영업임원"),  # ④ 조건
+                  decide(2, "AP-0003", "반려", "영업임원", items="RB-00120=반려;*=통과", note="x"),  # ②
+                  decide(2, "AP-0003", "승인", "영업임원", items="RB-00120=보류", note="x"),  # ① 결과 누락
+                  decide(2, "AP-0003", "인정", "영업임원", note="x"),  # 종류에 맞지 않는 결정
+                  decide(2, "CO-0001", "상계 후 지급", "채권관리팀", items="RB-00054=반려;*=통과", note="x")):
+            with self.subTest(d.payload):
+                with self.assertRaises(WorkflowError):
+                    build(d)
+
+    def test_event_order_and_business_day(self):
+        with self.assertRaises(WorkflowError):  # 오늘이 아닌 접수일
+            build(decide(1, "AP-0001", "승인", "영업지원팀", received=date(2026, 7, 2)))
+        with self.assertRaises(WorkflowError):  # 날짜진행 뒤에 이른 접수일 사건을 추가 → 끼워 넣기 거부 (P2 ②)
+            build(ev(1, "날짜진행", {}, received=date(2026, 7, 3)), decide(2, "AP-0001", "승인", "영업지원팀"))
+        with self.assertRaises(WorkflowError):  # 같은 날 번호가 거꾸로
+            build(decide(3, "AP-0001", "승인", "영업지원팀"), decide(2, "AP-0002", "승인", "영업지원팀"))
+
+    def test_overdue_escalates_and_keeps_hold(self):
+        """기한경과도 열린 작업이다: 지급예정으로 가지 않고 에스컬레이션 작업이 생긴다 (P5 ⑤)."""
+        s = build(ev(1, "날짜진행", {}, received=date(2026, 7, 9)))
+        self.assertEqual(s.work("AP-0001")["status"], WorkStatus.기한경과)
+        es = s.one("SELECT * FROM work_item WHERE kind='에스컬레이션' AND parent_work_id='AP-0001'")
+        self.assertEqual(es["assignee"], "영업임원")
+        self.assertTrue(all(status(s, r) == ClaimStatus.승인대기 for r in NORMAL_19))
+
+    def test_business_days(self):
+        self.assertEqual(workflow.add_bdays(date(2026, 7, 1), 5), date(2026, 7, 8))  # 수 → 다음 주 수
+        self.assertEqual(workflow.add_bdays(date(2026, 7, 3), 1), date(2026, 7, 6))  # 금 → 월
+
+
+if __name__ == "__main__":
+    unittest.main()

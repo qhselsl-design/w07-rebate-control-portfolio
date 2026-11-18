@@ -133,6 +133,12 @@ class Store:
     def close(self) -> None:
         self.db.close()
 
+    def __del__(self) -> None:
+        try:
+            self.db.close()
+        except Exception:
+            pass
+
     def audit(self, actor_type: Actor, actor: str, action: str, target_type: str, target_id: str,
               before=None, after=None, rule: str = "", reason: str = "", ai_id: Optional[str] = None) -> None:
         self.x("INSERT INTO audit_log (biz_date, event_id, actor_type, actor, action, target_type, target_id, before, after,"

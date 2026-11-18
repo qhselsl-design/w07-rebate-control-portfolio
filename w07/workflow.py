@@ -91,6 +91,11 @@ def scenario_events(scenario_dir: Path = config.SCENARIO_DIR, session_file: Opti
 
 
 def order_events(events: Iterable[Event]) -> list[Event]:
+    """사건은 들어온 순서(시나리오 파일 이름순 → 세션 파일 추가순) 그대로 처리한다.
+
+    P2: 처리 순서 = 접수일 → 같은 날은 사건 번호. 정렬하지 않고 **순서가 거꾸로인 사건을 거부**한다.
+    정렬하면 나중에 넣은 이른 접수일 사건이 조용히 중간에 끼어 과거 이력이 바뀌기 때문이다(P2 ②).
+    """
     events = list(events)
     ids = [e.event_id for e in events]
     dup = {i for i in ids if ids.count(i) > 1}
@@ -99,7 +104,11 @@ def order_events(events: Iterable[Event]) -> list[Event]:
     for e in events:
         if e.event_id[3:11] != e.received_at.strftime("%Y%m%d"):
             raise WorkflowError(f"{e.event_id}: 사건 ID의 날짜와 접수일({e.received_at})이 다릅니다 (P1)")
-    return sorted(events, key=lambda e: (e.received_at, e.event_id))
+    for prev, cur in zip(events, events[1:]):
+        if (cur.received_at, cur.event_id) <= (prev.received_at, prev.event_id):
+            raise WorkflowError(f"{cur.event_id}: 앞 사건 {prev.event_id}보다 앞선 순서입니다. 사건은 항상 뒤에 추가하고, "
+                                f"과거 사실은 '오늘 접수 + 과거 발생일'로 넣으세요 (P2 ②)")
+    return events
 
 
 # ------------------------------------------------------------------ 처리기
@@ -242,7 +251,8 @@ class Processor:
 
     def _deposit(self, ev: Event) -> None:
         p = ev.payload
-        d = Deposit(p["deposit_id"], p["agency_id"], date.fromisoformat(p["deposit_date"]), int(p["amount_krw"]),
+        when = date.fromisoformat(p["deposit_date"]) if p.get("deposit_date") else ev.occurred_at
+        d = Deposit(p["deposit_id"], p["agency_id"], when, int(p["amount_krw"]),
                     p["bank_account_no"], p.get("matched_ar_id", ""), source=ev.source)
         self.deposits.append(d)
         self.s.audit(Actor.시스템, "시스템", "입금 반영", "대리점", d.agency_id, None, None, "R3",
@@ -427,12 +437,19 @@ class Processor:
                 raise WorkflowError(f"{rid}: 소명 중인 건은 통과시킬 수 없습니다. 보류로 두세요 (P5 ②)")
 
     # ------------------------------------------------------------ 판정 변화 → 후속 작업 (R6)
-    def _route_flags(self, rebate_ids: list[str], initial: bool = False) -> None:
-        """새 표시에 맞춰 소명·채권 작업을 만든다. 처음 적재 때는 R9·채권만(관계 정황은 승인 브리핑으로)."""
+    def _route_flags(self, rebate_ids: list[str], initial: bool = False,
+                     new_flags: Optional[dict[str, set[str]]] = None) -> None:
+        """표시에 맞춰 소명·채권 작업을 만든다.
+
+        - 처음 적재: 현재 표시 전체 기준. 단 관계 정황(입금계좌)은 소명 작업 대신 승인 브리핑으로 넘긴다.
+        - 재판정: **새로 붙은 표시만** 본다(new_flags). 이미 알던 정황으로 작업을 다시 만들지 않는다.
+        """
         hold, deposit, ar = defaultdict(list), defaultdict(list), []
         for rid in rebate_ids:
             e = self.s.claim_eval(rid)
             flags = set(e["flags"].split(", ")) if e["flags"] else set()
+            if new_flags is not None:
+                flags = new_flags.get(rid, set())
             aid = self.s.claim(rid)["agency_id"]
             if engine.FLAG_HOLD in flags:
                 hold[aid].append(rid)
@@ -451,8 +468,11 @@ class Processor:
             self._open_ar(ar)
 
     def _apply_changes(self, changes: list[dict]) -> None:
-        post_review, reroute = [], []
+        post_review, reroute, added = [], [], {}
         for ch in changes:
+            if "flags" in ch["changes"]:
+                b, a = ch["changes"]["flags"]
+                added[ch["rebate_id"]] = set(a) - set(b)
             rid = ch["rebate_id"]
             st = ClaimStatus(self.s.claim(rid)["status"])
             if st in PAID:
@@ -469,7 +489,7 @@ class Processor:
                     self.s.exclude_line(o["work_id"], rid, why)
             reroute.append(rid)
         if reroute:
-            self._route_flags(reroute)
+            self._route_flags(reroute, new_flags=added)
         if post_review:
             rows = [(rid, self.s.claim(rid)["judged_run_id"]) for rid, _ in post_review]
             self.s.create_work(WorkKind.사후검토, f"지급 완료 건 재판정 변화 사후검토 ({len(rows)}건)",
