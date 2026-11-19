@@ -339,9 +339,22 @@ elif page == PAGES[2]:
         versions = [a for a in list(session.dataset().agencies) + s.processor.corrections if a.agency_id == aid]
         cur = max(versions, key=lambda a: a.valid_from)
         st.caption(f"현재: 대표자 {cur.representative} · 주소 {cur.address} · 정산계좌 {cur.bank_account} (적용 {cur.valid_from})")
+        # 이미 접수된 정정 안내: 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부되므로 먼저 알려 준다
+        names = {"representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
+        prev = next(a for a in session.dataset().agencies if a.agency_id == aid)
+        done = []
+        for a in [x for x in s.processor.corrections if x.agency_id == aid]:
+            diff = [f"{names[k]} {getattr(prev, k)} → {getattr(a, k)}" for k in names if getattr(prev, k) != getattr(a, k)]
+            done.append(f"- {a.event_id} (적용 {a.valid_from}): {', '.join(diff)}")
+            prev = a
+        if done:
+            st.warning(f"**{aid}는 이미 정정되어 있습니다.** 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부됩니다.\n\n"
+                       + "\n".join(done)
+                       + "\n\n처음부터 다시 하려면 사이드바 **처음으로 (7/1) → 초기화**를 누르세요.")
+        s2_value = "국민 555-00-000037"  # S2 시연 값: 아직 반영 전일 때만 미리 채움
         with st.form("correct"):
             field = st.selectbox("바꿀 항목", ["정산계좌", "주소", "대표자"])
-            value = st.text_input("새 값", value="국민 555-00-000037" if aid == "D-037" else "")
+            value = st.text_input("새 값", value=s2_value if aid == "D-037" and cur.bank_account != s2_value else "")
             c = st.columns(2)
             occurred = c[0].date_input("발생일 (실제로 바뀐 날)", value=date(2026, 6, 15), max_value=today)
             effective = c[1].date_input("적용일 (판정에 반영할 날)", value=date(2026, 6, 20))
