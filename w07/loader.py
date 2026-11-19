@@ -42,14 +42,25 @@ def _date(value: str) -> Optional[date]:
     return None if value == "NONE" else date.fromisoformat(value)
 
 
+# 저장소에 함께 넣은 원본 사본 (W07이 쓰는 CSV 4개만, 주최 측 데이터룸과 같은 상대 경로)
+BUNDLED_DIR = Path(__file__).resolve().parents[1] / "data" / "original"
+
+
 def find_original_dir(start: Optional[Path] = None) -> Path:
-    """현재 위치에서 상위 폴더로 올라가며 `04_원본데이터` 폴더를 찾는다."""
+    """원본 데이터 폴더를 찾는다.
+
+    1) 현재 위치에서 상위 폴더로 올라가며 주최 측 데이터룸 `04_원본데이터` 폴더 (과제 폴더 안에서 실행할 때)
+    2) 없으면 저장소 안의 사본 `data/original` (다른 컴퓨터에서 저장소만 받아 실행할 때)
+    """
     here = (start or Path(__file__)).resolve()
     for parent in [here, *here.parents]:
         candidate = parent / ORIGINAL_DIR_NAME
         if candidate.is_dir():
             return candidate
-    raise FileNotFoundError(f"'{ORIGINAL_DIR_NAME}' 폴더를 찾지 못했습니다. --data 옵션으로 경로를 지정하세요.")
+    if all((BUNDLED_DIR / f).is_file() for f in FILES.values()):
+        return BUNDLED_DIR
+    raise FileNotFoundError(f"'{ORIGINAL_DIR_NAME}' 폴더도, 저장소의 data/original도 찾지 못했습니다. "
+                            "--data 옵션으로 경로를 지정하세요.")
 
 
 def _agency_from_row(row: dict, valid_from: date, source: str) -> Agency:

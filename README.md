@@ -4,6 +4,30 @@
 - 구조: A안(규칙 엔진 + AI 보조 워크플로). 판정은 코드, AI는 브리핑·회신 해석, 최종 승인은 사람.
 - 관리: 이 폴더는 코드 프로젝트라 파일을 직접 수정합니다(파일 보호 규칙 예외). 코드와 설계 초안(`docs/설계초안.md`)의 변경 이력은 git으로 관리합니다. 참고 문서(과제 정리)는 상위 폴더에서 파일명 버전 규칙을 따릅니다.
 
+## 다른 컴퓨터에서 실행하기
+
+비공개 GitHub 저장소입니다. 초대받은 사람만 받을 수 있습니다.
+
+1. 준비: Python 3.12 이상(개발은 3.14), Git
+2. 받기:
+
+```powershell
+git clone <저장소 주소>
+cd <저장소 폴더>
+python -m pip install -r requirements.txt
+```
+
+3. 확인과 실행:
+
+```powershell
+$env:PYTHONUTF8='1'; python -m unittest discover -s tests -t .
+$env:PYTHONUTF8='1'; python -m streamlit run app.py --server.address 127.0.0.1
+```
+
+- 원본 데이터는 저장소의 `data/original/`(W07이 쓰는 CSV 4개)을 씁니다. 주최 측 데이터룸 `04_원본데이터` 폴더가 저장소 위쪽 폴더에 있으면 그것을 먼저 씁니다.
+- 시연 입력(`data/session/`), 상태 DB(`*.db`), 비밀 키(`.env`)는 저장소에 올리지 않습니다. 처음 받으면 원본 적재 직후(7/1) 상태로 시작합니다.
+- 녹화(`tools/record_demo.py`)는 Microsoft Edge와 `python -m playwright install ffmpeg`가 더 필요합니다. 그림 다시 그리기(`tools/render_mermaid.py`)는 인터넷이 필요합니다.
+
 ## 구현 상태
 
 | 구분 | 내용 | 상태 |
