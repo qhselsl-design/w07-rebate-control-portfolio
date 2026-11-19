@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
-ROOT = next(p / "04_원본데이터" for p in [APP, *APP.parents] if (p / "04_원본데이터").is_dir())
+# 데이터룸 04_원본데이터, 없으면 저장소 사본 data/original
+ROOT = next((p / "04_원본데이터" for p in [APP, *APP.parents] if (p / "04_원본데이터").is_dir()), APP / "data" / "original")
 C = ROOT / "01_corevia"
 FILES = {
     "rebate": C / "sales/sales_rebate_payment_cv.csv",

@@ -468,7 +468,7 @@ elif page == PAGES[5]:
     rows = []
     for k, rel in FILES.items():
         p = root / rel
-        rows.append({"구분": "원본 (읽기만)", "파일": f"04_원본데이터/{rel.as_posix()}",
+        rows.append({"구분": "원본 (읽기만)", "파일": f"{root.name}/{rel.as_posix()}",
                      "행 수": sum(1 for _ in open(p, encoding="utf-8")) - 1, "쓰임": use[k]})
     for p in sorted(config.SCENARIO_DIR.glob("*.csv")):
         rows.append({"구분": "준비 시나리오 사건", "파일": p.relative_to(config.APP_DIR).as_posix(),

@@ -18,7 +18,8 @@ import sys
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
-ROOT = next(p / "04_원본데이터" for p in [APP, *APP.parents] if (p / "04_원본데이터").is_dir())
+# 엔진(loader)과 독립적으로 찾는다: 데이터룸 04_원본데이터, 없으면 저장소 사본 data/original
+ROOT = next((p / "04_원본데이터" for p in [APP, *APP.parents] if (p / "04_원본데이터").is_dir()), APP / "data" / "original")
 C = ROOT / "01_corevia"
 PERIOD = "2026-06"
 PERIOD_END = "2026-06-30"
