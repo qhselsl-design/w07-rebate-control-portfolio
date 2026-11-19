@@ -83,7 +83,7 @@ class TestEvaluation(unittest.TestCase):
         self.assertEqual(engine.required_approver(2_000_001), engine.APPROVER_HIGH)
 
     def test_no_single_agency_exceeds_limit(self):
-        """개별 거래처로는 한도 초과가 없다 → 합산해야만 드러나는 문제."""
+        """개별 대리점로는 한도 초과가 없다 → 합산해야만 드러나는 문제."""
         self.assertTrue(all(r.amount <= engine.THRESHOLD_KRW for r in DS.rebates))
 
     def test_group_monthly_sums(self):

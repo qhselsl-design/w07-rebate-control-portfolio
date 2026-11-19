@@ -145,11 +145,11 @@ def build(out: Path) -> None:
         DICTIONARY.append(("기준값", head, src, "입력", desc))
     LIMIT, OVERDUE, LOW, HIGH = "기준값!$B$3", "기준값!$B$4", "기준값!$B$6", "기준값!$B$7"
 
-    # ---------------------------------------------------------------- 거래처
-    ws = wb.create_sheet("거래처")
+    # ---------------------------------------------------------------- 대리점
+    ws = wb.create_sheet("대리점")
     cols = [
-        ("거래처코드", 11, ORIG, None, "agency_id (D-001~D-050)"),
-        ("거래처명", 14, ORIG, None, "agency_name"),
+        ("대리점코드", 11, ORIG, None, "agency_id (D-001~D-050)"),
+        ("대리점명", 14, ORIG, None, "agency_name"),
         ("대표자", 9, ORIG, None, "representative_name. 관련자 판정 식별정보 ①"),
         ("사업자번호", 14, ORIG, None, "business_reg_no (50곳 모두 다름)"),
         ("주소", 20, ORIG, None, "address. 관련자 판정 식별정보 ②"),
@@ -157,7 +157,7 @@ def build(out: Path) -> None:
         ("장려금대상", 9, ORIG, None, "rebate_eligible (Y/N)"),
         ("등록일", 11, ORIG, DATE, "registered_date. 마스터 버전의 적용 시작일로 사용"),
         ("관련자그룹", 10, CALC, None, "규칙 엔진 판정(R1·R2): 식별정보 2개 이상 일치 + 전이 연결. 관련자연결 시트에서 수식으로 확인 가능"),
-        ("판정그룹", 10, CALC, None, "관련자그룹이 있으면 그룹ID, 없으면 자기 거래처코드. 합산 단위"),
+        ("판정그룹", 10, CALC, None, "관련자그룹이 있으면 그룹ID, 없으면 자기 대리점코드. 합산 단위"),
     ]
     rows = []
     for i, a in enumerate(agencies, start=2):
@@ -171,8 +171,8 @@ def build(out: Path) -> None:
     ws = wb.create_sheet("장려금")
     cols = [
         ("거래번호", 11, ORIG, None, "rebate_id"),
-        ("거래처코드", 11, ORIG, None, "agency_id"),
-        ("거래처명", 14, CALC, None, "거래처 시트에서 조회"),
+        ("대리점코드", 11, ORIG, None, "agency_id"),
+        ("대리점명", 14, CALC, None, "대리점 시트에서 조회"),
         ("귀속월", 9, ORIG, None, "period_ym (합산 기준 월, B1 가정)"),
         ("판매실적(원)", 14, ORIG, KRW, "sales_performance_krw. 대리점 판매실적"),
         ("장려금액(원)", 13, ORIG, KRW, "rebate_amount_krw"),
@@ -180,19 +180,19 @@ def build(out: Path) -> None:
         ("상태", 8, ORIG, None, "approval_status: 승인 / 미지급 / 반려"),
         ("원본승인자", 11, ORIG, None, "approver (없으면 빈칸)"),
         ("지급일", 11, ORIG, DATE, "payment_date (없으면 빈칸)"),
-        ("판정그룹", 10, CALC, None, "거래처 시트의 판정그룹 조회"),
+        ("판정그룹", 10, CALC, None, "대리점 시트의 판정그룹 조회"),
         ("합산대상금액(원)", 14, CALC, KRW, "반려 건은 0 (B5 가정: 지급되지 않는 금액은 합산 제외)"),
         ("그룹월합산(원)", 14, CALC, KRW, "같은 판정그룹·같은 귀속월의 합산대상금액 합계 (R4)"),
         ("필요승인권자", 11, CALC, None, "그룹월합산 > 기준값 한도이면 상위 승인권자 (R4)"),
         ("권한미달", 9, CALC, None, "이미 승인됐는데 필요 승인권자가 상위인데 원본 승인자가 상위가 아니면 '예'"),
-        ("관련자그룹여부", 11, CALC, None, "판정그룹이 거래처코드와 다르면 '예'"),
+        ("관련자그룹여부", 11, CALC, None, "판정그룹이 대리점코드와 다르면 '예'"),
     ]
     rows = []
     for i, r in enumerate(rebates, start=2):
         rows.append([
-            r.rebate_id, r.agency_id, "=" + lookup("거래처", "B", f"B{i}", nA), r.period_ym, r.sales, r.amount,
+            r.rebate_id, r.agency_id, "=" + lookup("대리점", "B", f"B{i}", nA), r.period_ym, r.sales, r.amount,
             f'=IF(E{i}=0,"",F{i}/E{i})', r.status, r.approver or "", r.payment_date,
-            "=" + lookup("거래처", "J", f"B{i}", nA),
+            "=" + lookup("대리점", "J", f"B{i}", nA),
             f'=IF(H{i}="반려",0,F{i})',
             f"=SUMIFS($L$2:$L${nR},$K$2:$K${nR},K{i},$D$2:$D${nR},D{i})",
             f"=IF(M{i}>{LIMIT},{HIGH},{LOW})",
@@ -205,25 +205,25 @@ def build(out: Path) -> None:
     ws = wb.create_sheet("입금")
     cols = [
         ("입금번호", 11, ORIG, None, "deposit_id"),
-        ("거래처코드", 11, ORIG, None, "agency_id (입금한 대리점)"),
-        ("거래처명", 14, CALC, None, "거래처 시트에서 조회"),
+        ("대리점코드", 11, ORIG, None, "agency_id (입금한 대리점)"),
+        ("대리점명", 14, CALC, None, "대리점 시트에서 조회"),
         ("입금일", 11, ORIG, DATE, "deposit_date"),
         ("입금액(원)", 13, ORIG, KRW, "amount_krw"),
         ("입금계좌", 20, ORIG, None, "bank_account_no: 실제로 돈이 들어온 계좌 (회수계좌, 지급계좌 아님)"),
         ("연결채권", 11, ORIG, None, "matched_ar_id"),
         ("마스터계좌", 20, CALC, None, "입금한 대리점의 마스터 정산계좌"),
         ("계좌일치", 9, CALC, None, "입금계좌 = 마스터계좌 이면 '일치'"),
-        ("계좌소유거래처", 12, CALC, None, "입금계좌를 정산계좌로 등록한 거래처 (여럿이면 첫 번째)"),
-        ("정황", 14, CALC, None, "불일치이고 다른 거래처 계좌이면 '다른 거래처 계좌' (R3 보조 정황, 소명 대상)"),
+        ("계좌소유대리점", 12, CALC, None, "입금계좌를 정산계좌로 등록한 대리점 (여럿이면 첫 번째)"),
+        ("정황", 14, CALC, None, "불일치이고 다른 대리점 계좌이면 '다른 대리점 계좌' (R3 보조 정황, 소명 대상)"),
     ]
     rows = []
     for i, d in enumerate(deposits, start=2):
         rows.append([
-            d.deposit_id, d.agency_id, "=" + lookup("거래처", "B", f"B{i}", nA), d.deposit_date, d.amount,
-            d.bank_account, d.matched_ar_id, "=" + lookup("거래처", "F", f"B{i}", nA),
+            d.deposit_id, d.agency_id, "=" + lookup("대리점", "B", f"B{i}", nA), d.deposit_date, d.amount,
+            d.bank_account, d.matched_ar_id, "=" + lookup("대리점", "F", f"B{i}", nA),
             f'=IF(F{i}=H{i},"일치","불일치")',
-            f'=IFERROR(INDEX(거래처!$A$2:$A${nA},MATCH(F{i},거래처!$F$2:$F${nA},0)),"")',
-            f'=IF(AND(I{i}="불일치",J{i}<>""),"다른 거래처 계좌","")',
+            f'=IFERROR(INDEX(대리점!$A$2:$A${nA},MATCH(F{i},대리점!$F$2:$F${nA},0)),"")',
+            f'=IF(AND(I{i}="불일치",J{i}<>""),"다른 대리점 계좌","")',
         ])
     write_table(ws, cols, rows)
 
@@ -231,8 +231,8 @@ def build(out: Path) -> None:
     ws = wb.create_sheet("매출채권")
     cols = [
         ("채권번호", 11, ORIG, None, "ar_id (대리점 채권만, B2B 고객 채권 제외)"),
-        ("거래처코드", 11, ORIG, None, "agency_id"),
-        ("거래처명", 14, CALC, None, "거래처 시트에서 조회"),
+        ("대리점코드", 11, ORIG, None, "agency_id"),
+        ("대리점명", 14, CALC, None, "대리점 시트에서 조회"),
         ("청구일", 11, ORIG, DATE, "invoice_date"),
         ("만기일", 11, ORIG, DATE, "due_date"),
         ("청구액(원)", 13, ORIG, KRW, "amount_krw: Corevia가 대리점에 청구한 매출"),
@@ -240,26 +240,26 @@ def build(out: Path) -> None:
         ("경과일수", 9, ORIG, INT, "aging_days (2026-07-01 기준 스냅샷)"),
         ("장기연체", 9, CALC, None, "경과일수 > 기준값 연체 기준이면 '예'"),
         ("장기연체잔액(원)", 14, CALC, KRW, "장기연체 건의 미수잔액"),
-        ("판정그룹", 10, CALC, None, "거래처 시트의 판정그룹 조회"),
+        ("판정그룹", 10, CALC, None, "대리점 시트의 판정그룹 조회"),
     ]
     rows = []
     for i, a in enumerate(ars, start=2):
         rows.append([
-            a.ar_id, a.agency_id, "=" + lookup("거래처", "B", f"B{i}", nA), a.invoice_date, a.due_date,
+            a.ar_id, a.agency_id, "=" + lookup("대리점", "B", f"B{i}", nA), a.invoice_date, a.due_date,
             a.amount, a.outstanding, a.aging_days,
             f'=IF(H{i}>{OVERDUE},"예","")', f'=IF(I{i}="예",G{i},0)',
-            "=" + lookup("거래처", "J", f"B{i}", nA),
+            "=" + lookup("대리점", "J", f"B{i}", nA),
         ])
     write_table(ws, cols, rows)
 
-    # ---------------------------------------------------------------- 거래처별요약
-    ws = wb.create_sheet("거래처별요약")
+    # ---------------------------------------------------------------- 대리점별요약
+    ws = wb.create_sheet("대리점별요약")
     R = lambda col: f"장려금!${col}$2:${col}${nR}"  # noqa: E731
     AR = lambda col: f"매출채권!${col}$2:${col}${nAR}"  # noqa: E731
     DP = lambda col: f"입금!${col}$2:${col}${nD}"  # noqa: E731
     cols = [
-        ("거래처코드", 11, ORIG, None, "거래처 시트 기준"),
-        ("거래처명", 14, CALC, None, "조회"),
+        ("대리점코드", 11, ORIG, None, "대리점 시트 기준"),
+        ("대리점명", 14, CALC, None, "조회"),
         ("판정그룹", 10, CALC, None, "조회"),
         ("장려금대상", 9, CALC, None, "조회"),
         ("판매실적 합계(원)", 15, CALC, KRW, "1~6월 대리점 판매실적 합계"),
@@ -278,8 +278,8 @@ def build(out: Path) -> None:
     rows = []
     for i, a in enumerate(agencies, start=2):
         rows.append([
-            a.agency_id, "=" + lookup("거래처", "B", f"A{i}", nA), "=" + lookup("거래처", "J", f"A{i}", nA),
-            "=" + lookup("거래처", "G", f"A{i}", nA),
+            a.agency_id, "=" + lookup("대리점", "B", f"A{i}", nA), "=" + lookup("대리점", "J", f"A{i}", nA),
+            "=" + lookup("대리점", "G", f"A{i}", nA),
             f"=SUMIFS({R('E')},{R('B')},A{i})", f"=SUMIFS({R('F')},{R('B')},A{i})",
             f'=IF(E{i}=0,"",F{i}/E{i})',
             f'=SUMIFS({R("F")},{R("B")},A{i},{R("H")},"승인")',
@@ -305,7 +305,7 @@ def build(out: Path) -> None:
     cols = [
         ("판정그룹", 10, CALC, None, "관련자 그룹"),
         ("귀속월", 9, ORIG, None, "period_ym"),
-        ("구성원", 22, CALC, None, "그룹 구성 거래처"),
+        ("구성원", 22, CALC, None, "그룹 구성 대리점"),
         ("그룹월합산(원)", 15, CALC, KRW, "반려 제외 장려금 합계 (R4)"),
         ("필요승인권자", 11, CALC, None, "합산 > 한도이면 상위 승인권자"),
         ("권한미달 건수", 10, CALC, INT, "이미 승인된 건 중 권한 미달"),
@@ -341,9 +341,9 @@ def build(out: Path) -> None:
     # ---------------------------------------------------------------- 관련자연결
     ws = wb.create_sheet("관련자연결")
     cols = [
-        ("거래처A", 10, CALC, None, "식별정보가 1개 이상 겹치는 쌍"),
-        ("거래처B", 10, CALC, None, ""),
-        ("대표자일치", 9, CALC, None, "거래처 시트의 대표자 비교 (O)"),
+        ("대리점A", 10, CALC, None, "식별정보가 1개 이상 겹치는 쌍"),
+        ("대리점B", 10, CALC, None, ""),
+        ("대표자일치", 9, CALC, None, "대리점 시트의 대표자 비교 (O)"),
         ("주소일치", 9, CALC, None, "주소 비교 (O)"),
         ("계좌일치", 9, CALC, None, "정산계좌 비교 (O)"),
         ("일치개수", 8, CALC, INT, "O 개수"),
@@ -357,7 +357,7 @@ def build(out: Path) -> None:
     rows = []
     for i, (a, b) in enumerate(sorted(pairs), start=2):
         def same(col):
-            return (f'=IF({lookup("거래처", col, f"A{i}", nA)}={lookup("거래처", col, f"B{i}", nA)},"O","")')
+            return (f'=IF({lookup("대리점", col, f"A{i}", nA)}={lookup("대리점", col, f"B{i}", nA)},"O","")')
         rows.append([a, b, same("C"), same("E"), same("F"), f'=COUNTIF(C{i}:E{i},"O")',
                      f'=IF(F{i}>=2,"연결(관련자)","연결 아님")', notes.get((a, b), "")])
     write_table(ws, cols, rows)
@@ -372,7 +372,7 @@ def build(out: Path) -> None:
         ("적용일", 11, INPUT, DATE, "판정에 반영하기 시작하는 날 (R8)"),
         ("출처", 7, INPUT, None, "원본 / 모의"),
         ("원본연결", 24, INPUT, None, "연결된 원본 파일#행 (예: m_agency_cv.csv#D-037)"),
-        ("대상", 18, INPUT, None, "영향받는 거래처·거래번호"),
+        ("대상", 18, INPUT, None, "영향받는 대리점·거래번호"),
         ("내용", 36, INPUT, None, "사건 내용"),
         ("생성이유", 40, INPUT, None, "왜 만들었나 (시나리오·검증 목적)"),
     ]
@@ -413,7 +413,7 @@ def build(out: Path) -> None:
     ws = wb.create_sheet("소명작업")
     cols = [
         ("작업ID", 10, INPUT, None, "INQ-nnnn"),
-        ("대상거래처", 10, INPUT, None, ""),
+        ("대상대리점", 10, INPUT, None, ""),
         ("소명사유", 14, INPUT, None, "정보변경(R9) / 입금계좌(R3) / 관련자 공유"),
         ("질문", 36, INPUT, None, "대리점에 보낸 질문 (AI 초안 → 담당자 확정)"),
         ("요청일", 11, INPUT, DATE, ""),
@@ -455,7 +455,7 @@ def build(out: Path) -> None:
     ws = ws_guide
     lines = [
         ("W07 판매장려금 지급통제 — 데이터 모델", F_TITLE),
-        (f"생성: tools/build_data_workbook.py · 기준일 {engine.AS_OF} · 원본 장려금 {len(rebates)}건, 거래처 {len(agencies)}곳, 입금 {len(deposits)}건, 대리점 채권 {len(ars)}건", F_TEXT),
+        (f"생성: tools/build_data_workbook.py · 기준일 {engine.AS_OF} · 원본 장려금 {len(rebates)}건, 대리점 {len(agencies)}곳, 입금 {len(deposits)}건, 대리점 채권 {len(ars)}건", F_TEXT),
         ("", F_TEXT),
         ("색 표시", F_BOLD),
         ("파란 글씨: 원본 데이터 값 또는 직접 입력한 값", F_BLUE),
@@ -467,11 +467,11 @@ def build(out: Path) -> None:
         ("시트 구성", F_BOLD),
         ("데이터사전: 모든 시트·열의 뜻과 출처(원본/계산/가정/모의/입력)", F_TEXT),
         ("기준값: 전결 한도, 연체 기준, 기준일, 승인권자. 바꾸면 모든 판정이 다시 계산됨", F_TEXT),
-        ("거래처: 대리점 마스터 50곳 + 관련자그룹·판정그룹", F_TEXT),
+        ("대리점: 대리점 마스터 50곳 + 관련자그룹·판정그룹", F_TEXT),
         ("장려금: 거래 내역 240건 + 장려금률·그룹월합산·필요승인권자·권한미달", F_TEXT),
-        ("입금: 실제 입금 32건 + 마스터계좌 대조·다른 거래처 계좌 정황", F_TEXT),
+        ("입금: 실제 입금 32건 + 마스터계좌 대조·다른 대리점 계좌 정황", F_TEXT),
         ("매출채권: 대리점 채권 74건 + 장기연체", F_TEXT),
-        ("거래처별요약: 거래처별 판매실적·장려금·채권·입금 합계", F_TEXT),
+        ("대리점별요약: 대리점별 판매실적·장려금·채권·입금 합계", F_TEXT),
         ("그룹별월합산: 관련자 그룹의 월별 합산과 승인권자 판정 (권한 미달 15건, 22,238,349원)", F_TEXT),
         ("관련자연결: 식별정보가 겹치는 쌍과 일치 개수 (수식으로 R1 검증)", F_TEXT),
         ("사건 / 승인요청 / 소명작업 / 이력: 원본에 없어서 앞으로 기록해야 할 데이터의 양식과 예시", F_TEXT),
