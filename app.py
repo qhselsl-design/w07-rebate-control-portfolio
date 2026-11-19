@@ -60,8 +60,9 @@ def ai_of(s, wid: str):
 
 
 def go(page: str, **state) -> None:
-    st.session_state.page = page
-    st.session_state.update(state)
+    """화면 이동. 메뉴 위젯이 이미 그려진 뒤에는 page 값을 바꿀 수 없으므로
+    이동할 곳을 적어 두고 다음 실행 맨 앞(위젯을 그리기 전)에 반영한다."""
+    st.session_state._goto = {"page": page, **state}
     st.rerun()
 
 
@@ -103,6 +104,7 @@ def show_flash() -> None:
 s = session.build()
 today = s.processor.today
 st.session_state.setdefault("page", PAGES[0])
+st.session_state.update(st.session_state.pop("_goto", {}))  # go()로 요청한 이동 반영
 if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work=AP-0003&role=영업임원&scene=S1-3 예외 결재
     qp = st.query_params
     if qp.get("page", "").isdigit() and 1 <= int(qp["page"]) <= len(PAGES):
