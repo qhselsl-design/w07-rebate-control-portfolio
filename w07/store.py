@@ -204,6 +204,14 @@ class Store:
         self.x("UPDATE work_item SET status=? WHERE work_id=?", (str(new), work_id))
         self.audit(actor_type, actor, "작업 상태 변경", "작업", work_id, old, new, rule, reason)
 
+    def reassign(self, work_id: str, to: str, actor_type: Actor, actor: str, rule: str = "", reason: str = "") -> None:
+        """작업 담당 변경 (C12 상신: 영업지원팀 → 영업임원). 담당과 이력을 함께 남긴다."""
+        w = self.work(work_id)
+        if WorkStatus(w["status"]) not in OPEN_WORK:
+            raise StoreError(f"{work_id}: 닫힌 작업의 담당은 바꿀 수 없습니다")
+        self.x("UPDATE work_item SET assignee=? WHERE work_id=?", (to, work_id))
+        self.audit(actor_type, actor, "담당 변경", "작업", work_id, w["assignee"], to, rule, reason)
+
     def update_work_detail(self, work_id: str, **changes) -> None:
         d = self.detail(work_id)
         d.update(changes)

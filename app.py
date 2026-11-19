@@ -15,7 +15,7 @@ import streamlit as st
 from w07 import config, session
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.loader import FILES, find_original_dir
-from w07.workflow import add_bdays, allowed_decisions
+from w07.workflow import add_bdays, allowed_decisions, final_approver
 
 st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", layout="wide")
 
@@ -26,8 +26,8 @@ SCENES = [
     ("표지", "W07 관련 거래처·판매장려금 지급통제 — 정상은 빠르게, 예외는 정확하게"),
     ("S1-1 접수", "7/1 6월 장려금 40건 접수 → 규칙 판정으로 정상 19건 · 예외 18건 · G-01 영업임원 3건 · 채권 협의 21건으로 자동 분류"),
     ("S1-2 정상 일괄", "표시가 하나도 없는 정상 19건은 영업지원팀이 한 번에 승인 → 바로 지급예정"),
-    ("S1-3 예외 결재", "G-01(대표자·주소·계좌 공유) 3건 합산 3,888,097원 > 200만원 → 영업임원 결재. 근거와 AI 1차 검토를 함께 봄"),
-    ("S1-4 권한 분리", "결재 권한이 없는 사람이 결정하면 시스템이 거부하고 아무것도 기록하지 않음"),
+    ("S1-3 예외 결재", "G-01(대표자·주소·계좌 공유) 3건 합산 3,888,097원 > 200만원 → 영업지원팀이 검토·상신하고 영업임원이 승인 (원본 '영업지원팀 경유')"),
+    ("S1-4 권한 분리", "영업지원팀은 한도 초과 건을 승인할 수 없고 상신만 가능. 권한 없는 결정은 시스템이 거부하고 아무것도 기록하지 않음"),
     ("S1-5 다른 부서", "90일 초과 연체 대리점 21건은 채권관리팀 일괄 협의 + 대리점별 상계 계산 (승인과 동시 진행)"),
     ("S1-6 지급", "남은 작업 0 + 현재 판정에 대한 승인 → 지급예정 → 회계팀 은행회신으로 지급완료"),
     ("S2-1 정정", "G-01 구성원 D-037이 정산계좌를 바꿈 → 일치 항목이 줄어도 R9가 변경 전 그룹을 유지하고 보류 + 소명 요청"),
@@ -234,14 +234,24 @@ elif page == PAGES[1]:
         st.caption(f"상위 작업: {w['parent_work_id']}")
 
     if w["kind"] == WorkKind.승인:
-        st.markdown("**결재선**")
-        steps = st.columns(4)
-        steps[0].container(border=True).markdown("**판정**  \n시스템 · 규칙 R1~R9  \n✅ 완료")
+        two_step = final_approver(w) != config.TEAM_SALES_SUPPORT  # C12: 한도 초과 = 영업지원팀 상신 → 영업임원 승인
+        st.markdown("**결재선**" + (" — 원본 '영업지원팀 승인 프로세스 경유' + '초과 시 영업임원 승인'" if two_step else ""))
+        steps = st.columns(5 if two_step else 4)
+        steps[0].container(border=True).markdown("**판정**  \n시스템 · 규칙 R1~R10  \n✅ 완료")
         r = ai_of(s, wid)
         steps[1].container(border=True).markdown(f"**1차 검토**  \nAI(가짜)  \n💬 {r['recommendation'] if r else '-'}")
-        steps[2].container(border=True).markdown(
-            f"**결재**  \n{w['assignee']}  \n{'⏳ 대기' if is_open else ('✅ ' + (w['decision'] or w['status']))}")
-        steps[3].container(border=True).markdown("**지급**  \n회계팀 · 은행회신  \n(남은 작업 0 + 유효한 승인일 때)")
+        done = "✅ " + (w["decision"] or w["status"])
+        if two_step:
+            at_submit = d.get("단계") == "상신"
+            steps[2].container(border=True).markdown(
+                f"**검토·상신**  \n{config.TEAM_SALES_SUPPORT}  \n"
+                + ("⏳ 대기" if at_submit and is_open else f"✅ 상신 {d.get('상신일', '')}" if d.get("상신일") else done))
+            steps[3].container(border=True).markdown(
+                f"**승인**  \n{final_approver(w)}  \n"
+                + ("· 상신 대기" if at_submit and is_open else "⏳ 대기" if is_open else done))
+        else:
+            steps[2].container(border=True).markdown(f"**결재(전결)**  \n{w['assignee']}  \n{'⏳ 대기' if is_open else done}")
+        steps[-1].container(border=True).markdown("**지급**  \n회계팀 · 은행회신  \n(남은 작업 0 + 유효한 승인일 때)")
 
     lines = s.q("SELECT l.*, c.agency_id, c.amount, c.status cstatus, c.judged_run_id FROM work_claim l "
                 "JOIN claim c ON c.rebate_id=l.rebate_id WHERE l.work_id=? ORDER BY l.rebate_id", (wid,))
@@ -302,6 +312,9 @@ elif page == PAGES[1]:
         st.markdown(f"### ✍️ 결정 — 현재 사용자 **{role}**")
         if role != w["assignee"]:
             st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. {role}이(가) 결정하면 시스템이 권한 검사로 거부합니다.")
+        if d.get("단계") == "상신":
+            st.info("한도 초과 결재입니다. **영업지원팀은 검토 후 '상신'**만 할 수 있고, 승인은 **영업임원**이 합니다. "
+                    "상신하면 같은 결재가 영업임원에게 넘어갑니다. (원본: '영업지원팀 승인 프로세스 경유', '초과 시 영업임원 승인')")
         choices = [x.value for x in allowed_decisions(w)]
         with st.form("decide"):
             decision = st.radio("결정", choices, horizontal=True)
@@ -313,7 +326,7 @@ elif page == PAGES[1]:
                 if w["kind"] == WorkKind.승인:
                     reject = st.multiselect("반려할 건", claim_ids)
             condition = st.text_input("조건 (조건부 승인일 때)", placeholder="예: 채권관리팀 협의 완료 후 지급")
-            note = st.text_input("사유", placeholder="보류·반려·인정·관계 해소 판단은 필수")
+            note = st.text_input("사유 (상신이면 검토 의견)", placeholder="보류·반려·인정·관계 해소 판단은 필수")
             extend = None
             if w["kind"] == WorkKind.에스컬레이션 and d.get("type") != "관계해소":
                 extend = st.date_input("기한 연장일 (선택)", value=None)

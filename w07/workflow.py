@@ -21,6 +21,7 @@ from .enums import (
     DECISIONS_BY_KIND,
     OPEN_WORK,
     RELEASE_DECISIONS,
+    SUBMIT_DECISIONS,
     Actor,
     ClaimStatus,
     Decision,
@@ -55,9 +56,17 @@ class WorkflowError(ValueError):
 def allowed_decisions(work) -> tuple:
     """작업에 가능한 결정. 관계 해소 확인 작업(에스컬레이션, type=관계해소)은 영업임원의 해소 판단만 받는다."""
     kind = WorkKind(work["kind"])
-    if kind == WorkKind.에스컬레이션 and json.loads(work["detail"]).get("type") == "관계해소":
+    detail = json.loads(work["detail"])
+    if kind == WorkKind.에스컬레이션 and detail.get("type") == "관계해소":
         return RELEASE_DECISIONS
+    if kind == WorkKind.승인 and detail.get("단계") == "상신":
+        return SUBMIT_DECISIONS  # C12: 영업지원팀은 검토 후 상신(또는 반려)만, 승인은 영업임원
     return DECISIONS_BY_KIND[kind]
+
+
+def final_approver(work) -> str:
+    """결재의 최종 승인권자. 상신 단계에서는 담당(영업지원팀)과 다르다 (C12)."""
+    return json.loads(work["detail"]).get("결재자") or work["assignee"]
 
 
 def add_bdays(d: date, n: int) -> date:
@@ -366,6 +375,10 @@ class Processor:
         if kind == WorkKind.승인:
             self._recheck_before_approval(w, [r for r, v in results.items() if v == ItemResult.통과])
 
+        if decision == Decision.상신:
+            self._submit(w, by, note, results)
+            return
+
         self.s.record_decision(wid, decision.value, by, condition, note, results)
 
         if kind == WorkKind.승인:
@@ -427,6 +440,36 @@ class Processor:
             self.s.set_due(parent, date.fromisoformat(p["extend_to"]), f"{wid} 결정: 기한 연장")
             self.s.set_work_status(parent, WorkStatus.열림, Actor.사람, by, "J6", "기한 연장으로 재개")
 
+    def _submit(self, w, by: str, note: Optional[str], results: dict[str, ItemResult]) -> None:
+        """C12 상신: 영업지원팀이 검토한 뒤 같은 결재 작업을 영업임원에게 넘긴다.
+
+        결재는 끝나지 않는다(결정 칸은 비워 둠). 보류·반려한 건은 이 결재에서 빼고 처리하고,
+        나머지는 담당을 영업임원으로 바꿔 새 기한을 건다. 결재 이력은 한 작업에 이어진다.
+        """
+        wid = w["work_id"]
+        to = final_approver(w)
+        for rid, v in results.items():
+            if v == ItemResult.통과:
+                continue
+            self.s.audit(Actor.사람, by, "건별 결과", "장려금", rid, None, v, "P6·C12", f"{wid} 상신 단계 {v}: {note}")
+            if v == ItemResult.반려:
+                self._reject_claim(rid, by, f"{wid} 상신 단계 반려: {note}")
+        held = defaultdict(list)
+        for rid, v in results.items():
+            if v == ItemResult.보류:
+                self.s.exclude_line(wid, rid, f"상신 단계 보류: {note}")
+                held[self.s.claim(rid)["agency_id"]].append(rid)
+        for aid, rids in sorted(held.items()):
+            self._open_inquiry(aid, "건별보류", rids, f"{wid} 상신 단계 건별 보류: {note}", parent=wid)
+        passed = sum(1 for v in results.values() if v == ItemResult.통과)
+        self.s.audit(Actor.사람, by, "결정: 상신", "작업", wid, None, Decision.상신.value, "C12",
+                     f"{passed}건 {to}에게 상신" + (f" · {note}" if note else ""))
+        self.s.reassign(wid, to, Actor.사람, by, "C12", "영업지원팀 검토 후 상신")
+        self.s.update_work_detail(wid, 단계="승인", 상신자=by, 상신일=self.today.isoformat(), 상신의견=note or "")
+        self.s.set_due(wid, add_bdays(self.today, config.EXEC_APPROVAL_DAYS), "상신 → 영업임원 승인 기한")
+        if WorkStatus(self.s.work(wid)["status"]) == WorkStatus.기한경과:
+            self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "C12", "상신으로 새 기한")
+
     def _parse_items(self, wid: str, items: str, rebate_ids: list[str], decision: Decision) -> dict[str, ItemResult]:
         if "|" in items:
             raise WorkflowError("items에 '|'를 쓸 수 없습니다")
@@ -468,8 +511,8 @@ class Processor:
             if lines[rid]["run_id"] != c["judged_run_id"]:
                 raise WorkflowError(f"{rid}: 승인 직전 재검사 실패 — 작업 생성 뒤 판정이 바뀌었습니다")
             need = self.s.claim_eval(rid)["required_approver"]
-            if need != w["assignee"]:
-                raise WorkflowError(f"{rid}: 승인 직전 재검사 실패 — 필요 승인권자 {need}, 작업 담당 {w['assignee']}")
+            if need != final_approver(w):
+                raise WorkflowError(f"{rid}: 승인 직전 재검사 실패 — 필요 승인권자 {need}, 이 결재의 승인권자 {final_approver(w)}")
             if any(o["kind"] == WorkKind.소명요청 for o in self.s.open_works_of_claim(rid)):
                 raise WorkflowError(f"{rid}: 소명 중인 건은 통과시킬 수 없습니다. 보류로 두세요 (P5 ②)")
             if engine.FLAG_HOLD in self.s.claim_eval(rid)["flags"]:
@@ -621,14 +664,20 @@ class Processor:
             title = {0: f"{period} 정상 일괄 {word}", 1: f"{period} 영업지원팀 예외 {word}",
                      2: f"{gid} {period} 영업임원 {word}"}[order]
             total = sum(c["amount"] for c in claims)
-            detail = {"건수": len(claims), "합계": total, "묶음": bucket}
+            detail = {"건수": len(claims), "합계": total, "묶음": bucket, "결재자": need}
             reasons = {c["rebate_id"]: self.reapprove_reason[c["rebate_id"]] for c in claims
                        if c["rebate_id"] in self.reapprove_reason}
             if reasons:
                 detail["재승인 사유"] = reasons
-            wid = self.s.create_work(WorkKind.승인, f"{title} ({len(claims)}건)", need,
+            if need == config.TEAM_SALES_EXEC:
+                # C12: 원본 "영업지원팀 승인 프로세스 경유" → 영업지원팀이 먼저 검토·상신, 승인은 영업임원
+                detail["단계"] = "상신"
+                assignee, due = config.TEAM_SALES_SUPPORT, add_bdays(self.today, config.SUBMIT_DAYS)
+            else:
+                assignee, due = need, add_bdays(self.today, config.APPROVAL_DAYS)
+            wid = self.s.create_work(WorkKind.승인, f"{title} ({len(claims)}건)", assignee,
                                      [(c["rebate_id"], c["judged_run_id"]) for c in claims],
-                                     due_date=add_bdays(self.today, config.APPROVAL_DAYS), detail=detail, rule="R4")
+                                     due_date=due, detail=detail, rule="R4·C12" if need == config.TEAM_SALES_EXEC else "R4")
             evals = [dict(self.s.claim_eval(c["rebate_id"])) | {"amount": c["amount"]} for c in claims]
             self._ai(wid, ai.review_approval(title, evals, self._gaps_by_group()))
 

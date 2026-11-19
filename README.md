@@ -62,8 +62,8 @@ $env:PYTHONUTF8='1'; python -m streamlit run app.py --server.address 127.0.0.1
 |---|---|---|
 | 표지 → S1-1 접수 | 영업지원팀 | ① 상태판: 40건이 승인대기 19 · 채권협의대기 21로, 작업 4개로 나뉜 것 |
 | S1-2 정상 일괄 | 영업지원팀 | ② AP-0001 → 승인 제출 → 19건 지급예정 |
-| S1-3 예외 결재 | 영업지원팀 | ② AP-0003: 연결 근거·AI 1차 검토 보여 주기 |
-| S1-4 권한 분리 | 영업지원팀 | AP-0003 승인 제출 → **거부됨**(권한) |
+| S1-3 예외 결재 | 영업지원팀 | ② AP-0003: 연결 근거·AI 1차 검토 → 결재선 "검토·상신(영업지원팀) → 승인(영업임원)" → **상신** (C12) |
+| S1-4 권한 분리 | 영업지원팀 | 상신한 AP-0003을 영업지원팀이 승인 제출 → **거부됨**(담당은 이제 영업임원) |
 | S1-3 예외 결재 | 영업임원 | AP-0003 조건부 승인 (조건: 채권관리팀 협의 완료 후 지급) → 조건이행 작업 생성 |
 | S1-5 다른 부서 | 영업지원팀 → 채권관리팀 | AP-0002 승인 → CO-0001 상계 계산 보여 주고 "상계 후 지급" |
 | S1-6 지급 | 영업지원팀 → 회계팀 | CD-0001 이행 → ① 40건 지급예정 → ③ 은행 회신 성공 몇 건 |
@@ -98,7 +98,7 @@ $env:PYTHONUTF8='1'
 
 입력 명령은 새 사건을 붙여 먼저 다시 만들어 보고, **통과할 때만** `data/session/session_events.csv`에 한 줄 추가합니다. 거부되면 이유를 보여 주고 아무것도 기록하지 않습니다(권한 없는 결정자, 사유·조건 누락, 소명 중인 건 통과, 이른 접수일 등).
 
-**S1 정상 사례 (결정 5번으로 6월 40건 지급예정)**
+**S1 정상 사례 (결정 6번으로 6월 40건 지급예정)** — 한도 초과 G-01은 영업지원팀 상신 → 영업임원 승인 (C12)
 
 ```powershell
 python w07cli.py reset
@@ -106,6 +106,7 @@ python w07cli.py queue
 python w07cli.py decide AP-0001 --decision 승인 --by 영업지원팀 --yes
 python w07cli.py decide AP-0002 --decision 승인 --by 영업지원팀 --yes
 python w07cli.py show AP-0003
+python w07cli.py decide AP-0003 --decision 상신 --by 영업지원팀 --note "G-01 합산 3,888,097원, 영업임원 결재 필요" --yes
 python w07cli.py decide AP-0003 --decision "조건부 승인" --by 영업임원 --condition "채권관리팀 협의 완료 후 지급" --note "G-01 합산 확인" --yes
 python w07cli.py decide CO-0001 --decision "상계 후 지급" --by 채권관리팀 --note "대리점별 상계" --yes
 python w07cli.py decide CD-0001 --decision 이행 --by 영업지원팀 --note "CO-0001 완료 확인" --yes

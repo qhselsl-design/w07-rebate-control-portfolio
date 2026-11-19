@@ -91,6 +91,8 @@ class EventType(KoEnum):
 
 class Decision(KoEnum):
     # 승인 작업 (P6)
+    # 상신: 한도 초과 결재의 영업지원팀 단계. 검토 후 영업임원에게 올림(승인이 아님, C12)
+    상신 = "상신"
     승인 = "승인"
     조건부승인 = "조건부 승인"
     반려 = "반려"
@@ -122,6 +124,8 @@ DECISIONS_BY_KIND = {  # 순서 = 터미널에 보이는 번호 순서
 }
 # 관계 해소 확인 작업(에스컬레이션 종류, detail.type = "관계해소")에서만 쓰는 결정
 RELEASE_DECISIONS = (Decision.해소확인, Decision.해소불인정)
+# 한도 초과 결재의 상신 단계(detail.단계 = "상신")에서 영업지원팀이 쓰는 결정 (C12). 보류는 건별 결과로
+SUBMIT_DECISIONS = (Decision.상신, Decision.반려)
 
 
 class ItemResult(KoEnum):
