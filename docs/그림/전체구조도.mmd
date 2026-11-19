@@ -1,0 +1,32 @@
+flowchart TB
+  classDef sys fill:#E3EBF5,stroke:#2F5F9E,color:#172033
+  classDef ai fill:#F3EEDB,stroke:#A88A2E,color:#172033
+  classDef human fill:#FBEBDD,stroke:#D9692A,color:#172033
+  classDef store fill:#172033,stroke:#172033,color:#F2EFE8
+  classDef ui fill:#F7F5F0,stroke:#8A8F99,color:#4A5568,stroke-dasharray:4 3
+
+  subgraph R1[" ① 들어오고 판정한다 (시스템) "]
+    direction LR
+    UI["화면 · 터미널<br/>판단하지 않고<br/>사건만 넘김"]:::ui
+    SRC["원본 CSV<br/>대리점 마스터 · 장려금<br/>채권 · 입금"]:::sys
+    EV["사건 6종<br/>마스터정정 · 입금 · 소명회신<br/>작업결정 · 은행회신 · 날짜진행"]:::sys
+    P["사건 처리기<br/>순서 검사<br/>어긋나면 거부"]:::sys
+    E["규칙 엔진 R1~R10<br/>관련자 그룹 · 합산<br/>연체 · 정보 변경"]:::sys
+    UI -.-> EV
+    SRC --> P
+    EV --> P
+    P --> E
+  end
+
+  subgraph R2[" ② 작업을 만들고 사람이 결정한다 "]
+    direction LR
+    W["작업 생성<br/>결재 AP · 소명 IQ · 채권협의 CO<br/>조건이행 CD · 에스컬레이션 ES"]:::sys
+    AI["AI 1차 검토<br/>추천 · 근거 · 부족한 정보<br/>(결정하지 않음)"]:::ai
+    H["사람 결정<br/>권한 · 건별 결과 · 사유 · 조건 검사<br/>승인·지급 직전 재검사"]:::human
+    ST["상태 계산<br/>열린 작업에서<br/>자동 계산"]:::sys
+    LOG[("이력<br/>모든 상태 변화<br/>수정·삭제 불가")]:::store
+    W --> AI --> H --> ST --> LOG
+  end
+
+  E --> W
+  H -. "결정도 새 사건으로 기록" .-> EV

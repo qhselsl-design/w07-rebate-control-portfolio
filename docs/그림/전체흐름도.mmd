@@ -1,0 +1,20 @@
+flowchart TB
+  classDef sys fill:#E3EBF5,stroke:#2F5F9E,color:#172033
+  classDef sales fill:#E4F1E4,stroke:#3B7A3B,color:#172033
+  classDef exec fill:#FBEBDD,stroke:#D9692A,color:#172033
+  classDef ar fill:#EEE6F5,stroke:#6B4E9B,color:#172033
+  classDef acct fill:#ECE8DF,stroke:#6B6B6B,color:#172033
+  classDef done fill:#172033,stroke:#172033,color:#F2EFE8
+
+  A["장려금 접수<br/>6월분 40건 · 7/1"]:::sys --> B["자동 판정 · 시스템<br/>R1~R10"]:::sys
+  B -->|"판정 표시 없음 · 정상 19건"| J1["판단 ① 정상 묶음 결재<br/>영업지원팀"]:::sales
+  B -->|"그룹 합산 200만원 초과 · G-01 3건"| J2["판단 ② 그룹 결재<br/>영업임원"]:::exec
+  B -->|"정보 변경으로 그룹 이탈 · R9"| J3["판단 ③ 소명 판단<br/>영업지원팀"]:::sales
+  B -->|"90일 초과 연체 · 21건 (결재와 동시)"| J5["판단 ⑤ 채권 협의<br/>채권 담당 (가정)"]:::ar
+  J1 --> G
+  J2 --> G
+  J3 --> G
+  J5 --> G
+  G["지급 조건 확인 · 시스템<br/>남은 작업 0 + 현재 판정에 대한 유효한 승인"]:::sys --> PAY["지급예정"]:::sys
+  PAY --> J7["판단 ⑦ 지급 직전 재검사 · 송금<br/>회계·자금"]:::acct
+  J7 --> DONE["지급완료"]:::done

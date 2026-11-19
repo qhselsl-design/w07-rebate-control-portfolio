@@ -1,0 +1,74 @@
+flowchart TB
+  classDef sys fill:#E3EBF5,stroke:#2F5F9E,color:#172033
+  classDef sales fill:#E4F1E4,stroke:#3B7A3B,color:#172033
+  classDef exec fill:#FBEBDD,stroke:#D9692A,color:#172033
+  classDef ar fill:#EEE6F5,stroke:#6B4E9B,color:#172033
+  classDef acct fill:#ECE8DF,stroke:#6B6B6B,color:#172033
+  classDef out fill:#FFFFFF,stroke:#B8BEC9,color:#1E2638
+  classDef done fill:#172033,stroke:#172033,color:#F2EFE8
+  classDef pend fill:#FFFFFF,stroke:#8A8F99,color:#4A5568,stroke-dasharray:4 3
+
+  subgraph S1[" 판단 ① 정상 묶음 결재 — 영업지원팀 "]
+    direction LR
+    D1["판정 표시 없는 건<br/>(6월 19건)"]:::sales
+    D1 -->|승인| O11["모두 통과 → 지급 조건 확인"]:::out
+    D1 -->|건별 보류| O12["그 건만 소명 요청 → 판단 ③"]:::out
+    D1 -->|반려| O13["반려 · 종결<br/>열린 작업 자동 취소"]:::done
+  end
+
+  subgraph S2[" 판단 ② 그룹 결재 (합산 200만원 초과) — 영업임원 "]
+    direction LR
+    D2["G-01 3건<br/>합산 3,888,097원"]:::exec
+    D2 -->|승인| O21["지급 조건 확인"]:::out
+    D2 -->|조건부 승인| O22["조건 이행 확인 작업 → 판단 ⑥"]:::out
+    D2 -->|건별 보류| O23["그 건만 소명 요청 → 판단 ③"]:::out
+    D2 -.->|"보류 (C18 추가 예정)"| O24["전부 소명 → 같은 결재자에게 복귀"]:::pend
+    D2 -->|반려| O25["반려 · 종결"]:::done
+  end
+
+  subgraph S3[" 판단 ③ 소명 판단 — 영업지원팀 "]
+    direction LR
+    D3["보류 + 소명 요청 건<br/>(대리점 회신 접수 후)"]:::sales
+    D3 -->|"인정 = 변경 사유 확인"| O31["보류만 해제 · 합산 유지<br/>원래 결재(영업임원)로 복귀"]:::out
+    D3 -->|추가자료 요청| O32["새 소명 요청 · 기한 다시 시작"]:::out
+    D3 -->|관계 해소 상신| O33["관계 해소 확인 작업 → 판단 ④"]:::out
+    D3 -.->|"불인정 (후속 C17 미정)"| O34["보류 유지 · 지급 불가"]:::pend
+  end
+
+  subgraph S4[" 판단 ④ 관계 해소 확인 — 영업임원 "]
+    direction LR
+    D4["대리점의<br/>'관련자 아님' 주장"]:::exec
+    D4 -->|해소 확인| O41["그룹에서 제외 → 재판정<br/>단독이면 영업지원팀 전결"]:::out
+    D4 -->|해소 불인정| O42["합산 유지<br/>영업임원 결재로"]:::out
+  end
+
+  subgraph S5[" 판단 ⑤ 채권 협의 — 채권 담당 (가정) "]
+    direction LR
+    D5["90일 초과 연체 대리점 21곳<br/>일괄 1건 · 대리점별 상계 계산"]:::ar
+    D5 -->|상계 후 지급| O51["협의 완료 → 지급 조건 확인<br/>(상계액 지급 반영은 T25 미완)"]:::out
+    D5 -->|그대로 지급| O52["협의 완료 → 지급 조건 확인"]:::out
+    D5 -->|건별 보류| O53["그 건 보류 · 다시 협의"]:::out
+  end
+
+  subgraph S6[" 판단 ⑥ 조건 이행 확인 — 영업지원팀 "]
+    direction LR
+    D6["조건부 승인의 조건<br/>(예: 서류 제출)"]:::sales
+    D6 -->|이행| O61["지급 조건 확인"]:::out
+    D6 -->|미이행| O62["원래 결재자에게 재상신"]:::out
+  end
+
+  subgraph S7[" 판단 ⑦ 지급 — 회계·자금 "]
+    direction LR
+    D7["지급예정 건<br/>지급 직전 재검사"]:::acct
+    D7 -->|은행 회신 성공| O71["지급완료"]:::done
+    D7 -->|실패| O72["지급실패 + 계좌 확인 소명"]:::out
+    D7 -->|재검사 실패| O73["지급 거부 · 승인 다시 필요"]:::out
+  end
+
+  subgraph S8[" 기한 경과 — 시스템이 감시 "]
+    direction LR
+    D8["아무도 처리하지 않은 작업"]:::sys
+    D8 --> O81["기한경과 + 상위자 에스컬레이션<br/>영업지원팀 → 영업임원<br/>영업임원·채권 → 내부통제 (가정)<br/>지급은 계속 막힘"]:::out
+  end
+
+  S1 ~~~ S2 ~~~ S3 ~~~ S4 ~~~ S5 ~~~ S6 ~~~ S7 ~~~ S8
