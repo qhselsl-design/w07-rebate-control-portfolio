@@ -506,7 +506,7 @@ class Processor:
         self.s.update_work_detail(wid, 단계="승인", 상신자=by, 상신일=self.today.isoformat(), 상신의견=note or "",
                                   상신={"의견": self.pending_opinion, "판단": note or "", "AI 원본": ai_row["ai_id"] if ai_row else None,
                                        "위험 조건": d.get("위험 조건", [])})
-        self.s.audit(Actor.사람, by, "브리핑 의견", "작업", wid, None, self.pending_opinion, "G32",
+        self.s.audit(Actor.사람, by, "상신 판단", "작업", wid, None, self.pending_opinion or ("직접 판단" if note else "생략"), "G32",
                      (f"위험 조건({', '.join(d.get('위험 조건', []))}) · 직접 판단: " if d.get("위험 조건") else "")
                      + (note or "")[:150])
         self.s.set_due(wid, add_bdays(self.today, config.EXEC_APPROVAL_DAYS), "상신 → 영업임원 승인 기한")
@@ -817,16 +817,12 @@ class Processor:
                          f"{decision} 사건에 상신 의견·사실 확인 칸이 없어 당시 규칙으로 적용")
             return
         if decision == Decision.상신:
-            op = (p.get("opinion") or "").strip()
-            if op not in config.OPINIONS:
-                raise WorkflowError(f"{wid}: 상신에는 브리핑에 대한 의견(동의/수정/반대)이 필요합니다 (G32)")
+            # 11/22: 브리핑이 시스템 규칙 결과가 되면서 동의/수정/반대 의견은 받지 않는다. 직접 판단 사유가 있으면 판단 글만 필수
             risk = d.get("위험 조건", [])
             if risk and len((note or "").strip()) < config.RISK_NOTE_MIN:
-                raise WorkflowError(f"{wid}: 위험 조건 건({', '.join(risk)})은 영업지원팀 직접 판단을 "
+                raise WorkflowError(f"{wid}: {'·'.join(risk)}이 있는 건은 영업지원팀 직접 판단을 "
                                     f"{config.RISK_NOTE_MIN}자 이상 적어야 합니다 (G32)")
-            if op in ("수정", "반대") and not note:
-                raise WorkflowError(f"{wid}: '{op}' 의견에는 무엇을·왜를 적어야 합니다 (G32)")
-            self.pending_opinion = op
+            self.pending_opinion = None
             return
         if decision == Decision.조건부승인:
             self._check_conditions(wid, condition or "")
@@ -958,7 +954,7 @@ class Processor:
         if past:
             risk.append("과거 권한 미달 이력")
         if signals:
-            risk.append("참고 신호(" + ", ".join(signals) + ")")
+            risk.extend(signals)
         return {"title": title, "count": len(evals), "total": sum(e["amount"] for e in evals),
                 "ar": ar_detail, "options": options, "fact_checks": [{"id": f"F{i}", "text": t} for i, t in enumerate(checks, 1)],
                 "risk": risk, "condition_options": list(config.CONDITION_OPTIONS),

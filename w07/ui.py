@@ -164,10 +164,10 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
     if kind == WorkKind.승인:
         if d.get("단계") == "상신":
             return (f"{n}건 {man(amt)}을 영업임원에게 상신할까요?",
-                    "그룹 월 합산이 200만원을 넘어 영업지원팀은 승인할 수 없습니다. 상신하면 같은 결재가 영업임원에게 넘어가고, "
-                    "보류로 고른 건은 소명 요청이 생깁니다. (원본: 영업지원팀 승인 프로세스 경유, 초과 시 영업임원 승인)")
+                    "그룹 월 합산이 200만원을 넘어 영업지원팀은 승인할 수 없습니다. 상신하면 같은 결재가 영업임원에게 넘어갑니다. "
+                    "상신하면서 '건별로 다르게 처리'에서 보류로 고른 건은 소명 요청이 생깁니다. 반려하면 지급하지 않으며 사유가 필요합니다.")
         return (f"{n}건 {man(amt)}을 승인할까요?",
-                "승인하면 남은 작업(채권 협의·소명)이 없는 건부터 지급예정이 됩니다. 보류로 고른 건은 소명 요청이 생기고, "
+                "승인하면 남은 작업(채권 협의·소명)이 없는 건부터 지급예정이 됩니다. '건별로 다르게 처리'에서 보류로 고른 건은 소명 요청이 생기고, "
                 "조건부 승인이면 조건 이행 확인 작업이 생깁니다.")
     if kind == WorkKind.소명요청:
         who, typ = d.get("agency", ""), d.get("type", "")
@@ -185,7 +185,7 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
                 "추가자료 요청은 새 기한으로 소명을 다시 요청합니다. 인정·불인정에는 사유가 필요합니다.")
     if kind == WorkKind.채권협의:
         return ("90일 초과 연체 대리점의 장려금을 상계 후 지급할까요?",
-                "상계 후 지급이면 대리점별 계산대로 연체 채권과 상계합니다. 보류로 고른 건은 재협의 작업이 생깁니다. "
+                "상계 후 지급이면 대리점별 계산대로 연체 채권과 상계합니다. '건별로 다르게 처리'에서 보류로 고른 건은 재협의 작업이 생깁니다. "
                 "협의가 끝나야 지급예정이 됩니다.")
     if kind == WorkKind.조건이행:
         return (f"조건 '{w['condition'] or ''}'이(가) 이행됐나요?",
@@ -271,7 +271,54 @@ def points_html(row) -> str:
             f'<div class="k">{esc(f.get("kind", "기타"))}<b>{esc(f["agency"])}</b></div>'
             f'<div class="p">{emph(f["point"])}</div>'  # 확인 방법은 이 문장과 겹쳐 화면에서는 뺀다(보고서·원본에는 남음)
             f'<div class="e">근거: {emph(f["evidence"])}</div></div></div>' for f in items)
-    else:
-        body = "<div>확인할 점 없음 — 아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
+    else:  # 찾은 점이 없어도 머리 모양은 같게
+        head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b><span class="n">0건</span>'
+                '<span class="w-small">참고용 · 결정은 담당자</span></div>')
+        body = "<div>아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
     note = (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'
     return head + body + scope.replace("</div>", note + "</div>") + "</div>"
+
+
+REC_WHY = {  # 추천 한 줄 이유 (규칙 결과별 고정 문장)
+    "조건부승인": "정황은 소명 회신을 조건으로 확인합니다. 보류는 지급 회차를 놓칠 수 있어 권하지 않습니다.",
+    "승인": "지급을 막는 규칙이 없습니다.",
+}
+
+
+def rule_situation(facts: dict) -> list[str]:
+    """규칙 추천 상자의 '어떤 상황인가' (담당자용 짧은 말). 숫자는 결재 사실(facts)의 시스템 값."""
+    flags = set(facts.get("flags") or [])
+    out = []
+    for g in facts.get("groups") or []:
+        if g.get("required_approver") == "영업임원":
+            out.append(f"관련자 그룹 {g['group_id']} 합산 {man(g['group_sum'])} (200만원 초과)")
+    if facts.get("deposits"):
+        out.append(f"다른 대리점 계좌로 입금한 정황 {len(facts['deposits'])}건")
+    if "채권협의필요" in flags:
+        ar = facts.get("ar") or {}
+        out.append(f"90일 초과 연체 채권 {man(ar['over_amount'])}" if ar.get("over_amount") else "90일 초과 연체 채권 있음")
+    if "정보변경소명필요" in flags:
+        out.append("대리점 정보 변경 후 소명 전")
+    if any(g.get("gap_count") for g in facts.get("groups") or []):
+        out.append("1~5월 같은 그룹 권한 미달 이력")
+    return out or ["규칙에 걸린 표시 없음"]
+
+
+def rule_why(facts: dict, rec: str) -> str:
+    if rec == "승인" and "채권협의필요" in set(facts.get("flags") or []):
+        return "지급을 막는 규칙은 없고, 채권 협의가 끝나면 지급됩니다."
+    return REC_WHY.get(rec, "규칙 결과를 따릅니다.")
+
+
+# 직접 판단 사유(G32 위험 조건) → 규칙 추천 상자의 어느 줄인지
+_RISK_KEY = {"과거 권한 미달 이력": "권한 미달", "입금계좌 정황": "입금한 정황"}
+
+
+def risk_lines(facts: dict, risk: list[str]) -> list[str]:
+    """규칙 추천 상자의 상황 줄 중 직접 판단 사유에 해당하는 줄 (그대로 인용하기 위해)."""
+    lines = rule_situation(facts)
+    out = []
+    for r in risk:
+        key = _RISK_KEY.get(r)
+        out.append(next((x for x in lines if key and key in x), r))
+    return out

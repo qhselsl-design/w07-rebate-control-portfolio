@@ -42,7 +42,7 @@ def decide(seq, work_id, decision, by, items="", condition="", note="", received
                               "condition": condition, "note": note, "checked": checked, "opinion": opinion}, received)
 
 
-def submit(seq, work_id="AP-0003", items="", note="", received=JUL1, opinion="동의"):
+def submit(seq, work_id="AP-0003", items="", note="", received=JUL1, opinion=""):
     """C12: 한도 초과 결재는 영업지원팀이 먼저 검토·상신한다. G32: 브리핑 의견 + 위험 건은 직접 판단."""
     return decide(seq, work_id, "상신", "영업지원팀", items=items, note=(note + " / " if note else "") + JUDGE,
                   received=received, opinion=opinion)
@@ -272,21 +272,19 @@ class TestC19GroupApproval(unittest.TestCase):
     def test_risk_and_checks_listed(self):
         s = build()
         d = s.detail("AP-0003")
-        self.assertEqual(d["위험 조건"], ["과거 권한 미달 이력", "참고 신호(입금계좌 정황)"])
+        self.assertEqual(d["위험 조건"], ["과거 권한 미달 이력", "입금계좌 정황"])
         self.assertEqual([f["id"] for f in d["사실 확인"]], ["F1", "F2", "F3", "F4"])
         self.assertIn("3,888,097원", d["사실 확인"][0]["text"])
         self.assertNotIn("위험 조건", s.detail("AP-0001"))  # 전결 묶음에는 없음
 
-    def test_submit_needs_opinion_and_direct_judgment(self):
-        for bad in (decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE),  # 의견 없음
-                    decide(2, "AP-0003", "상신", "영업지원팀", note="확인함", opinion="동의"),  # 위험 건인데 직접 판단 짧음
-                    decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE, opinion="좋음")):  # 목록 밖 의견
-            with self.subTest(bad.payload):
-                with self.assertRaises(WorkflowError):
-                    build(bad)
-        s = build(submit(2, opinion="수정", note="참고 신호 설명 보완"))
+    def test_submit_needs_direct_judgment(self):
+        """11/22: 동의/수정/반대 의견은 받지 않는다. 직접 판단 사유가 있는 건은 판단을 30자 이상 적어야 한다(G32)."""
+        with self.assertRaises(WorkflowError):
+            build(decide(2, "AP-0003", "상신", "영업지원팀", note="확인함"))  # 직접 판단 짧음
+        s = build(decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE))
         d = s.detail("AP-0003")["상신"]
-        self.assertEqual((d["의견"], d["AI 원본"]), ("수정", "AI-0003"))
+        self.assertIsNone(d["의견"])
+        self.assertEqual(d["판단"], JUDGE)
         self.assertIn("과거 권한 미달 이력", d["위험 조건"])
 
     def test_exec_must_confirm_facts(self):
