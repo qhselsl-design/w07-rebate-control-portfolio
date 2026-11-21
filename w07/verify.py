@@ -442,7 +442,7 @@ DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
 
 def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
     """AI가 찾은 확인할 점을 항목마다 검사한다. 걸린 항목만 빼고(이유를 남김) 나머지는 그대로 쓴다.
-    검사: 형식(필수 칸), 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음,
+    검사: 형식(필수 칸), 근거 종류가 그 대리점 이력과 맞음, 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음,
     이력표에 없는 상태·관계(남아 있다, 연계, 의도 등)를 덧붙이지 않음. 해석이 맞는지 전부를 코드가 가릴 수는 없다."""
     ints, ids = allowed(hist)
     raw = json.dumps(hist, ensure_ascii=False, default=str)
@@ -452,14 +452,20 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
     keep, dropped = [], []
     for it in items:
         fields_ok = isinstance(it, dict) and all(isinstance(it.get(k), str) and it[k].strip()
-                                                 for k in ("agency", "point", "evidence", "check", "order_reason"))
+                                                 for k in ("agency", "kind", "point", "evidence", "check"))
         if not fields_ok:
             dropped.append({"item": it, "why": "형식 오류(필수 칸)"})
             continue
-        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check", "order_reason"))
+        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check"))
         bad = []
         if it["agency"].strip() not in agencies:
             bad.append(f"이력표에 없는 대리점 {it['agency']}")
+        else:  # 근거 종류가 그 대리점 이력과 맞는지 (예: 마스터 변경이라는데 변경 기록이 없음)
+            row = next(a for a in hist["대리점 이력"] if a["대리점"] == it["agency"].strip())
+            if it["kind"] == "마스터 변경" and not row.get("마스터 변경"):
+                bad.append("근거 종류 '마스터 변경'인데 이력표에 변경 기록이 없음")
+            if it["kind"] == "지난 회차 처리 결과" and not any(r.get("원본 상태") not in ("승인", "미지급") for r in row.get("회차", [])):
+                bad.append("근거 종류 '지난 회차 처리 결과'인데 승인·미지급 외 기록이 없음")
         bad += [f"없는 번호 {x}" for x in sorted(set(CITE.findall(text)) - ids - agencies)]
         for m in WON_PT.finditer(text):
             if _num(m.group(1)) not in ints:

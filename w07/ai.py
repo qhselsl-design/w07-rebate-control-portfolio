@@ -425,7 +425,8 @@ def run(kind: str, facts: dict) -> dict:
 # 결정을 막지 않는 참고 정보이고, 숫자·번호는 코드가 이력표와 다시 대조한다.
 
 POINTS_MAX = 3
-POINTS_PROMPT_VERSION = "p4-20261122"  # p3: 이력표에 없는 해석 금지 + 지적 시 1회 다시 씀, p4: 위험도 대신 검토 순위
+POINTS_PROMPT_VERSION = "p5-20261122"  # p3: 해석 금지 + 1회 다시 씀, p5: 등급·순위 없이 근거 종류만
+POINT_KINDS = ["마스터 변경", "지난 회차 처리 결과", "금액·매출 흐름", "기타"]
 
 POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 검토자입니다. 담당자가 바로 읽을 한국어로 씁니다.
 회사 규칙(금액 기준, 관련자 그룹 합산, 연체 채권, 정보 변경 보류 등)은 이미 코드가 판정했습니다.
@@ -436,15 +437,15 @@ POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 �
 - 표에 없는 정보(반려 사유, 변경 사유 등)가 확인에 필요하면 '원본에 없음'이라고 밝힙니다.
 - '부정', '횡령', '사기', '과다 지급', '불법' 같은 단정 표현을 쓰지 않습니다. 정황으로만 씁니다.
 - 최대 3개. 의미 있는 점이 없으면 빈 목록을 냅니다. 억지로 채우지 않습니다.
-- 각 항목: agency(대리점 번호), point(무엇이 눈에 띄는지 한 문장), evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄),
-  order_reason(이 순서에 둔 이유 한 문장, 표에 적힌 사실로).
-- 담당자가 먼저 볼 것부터 순서대로 적습니다(첫 항목이 검토 1순위). 높다·낮다 같은 등급은 매기지 않고 서로 비교한 순서만 정합니다.
+- 각 항목: agency(대리점 번호), kind(근거 종류: 마스터 변경 / 지난 회차 처리 결과 / 금액·매출 흐름 / 기타),
+  point(무엇이 눈에 띄는지 사실 한 문장), evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄).
+- 위험 등급이나 순위는 매기지 않습니다.
 - '검사 지적'이 함께 오면 그 지적을 모두 고쳐 다시 씁니다."""
 
 POINTS_SCHEMA = {"type": "object", "properties": {"findings": {"type": "array", "items": {"type": "object", "properties": {
-    "agency": {"type": "string"}, "point": {"type": "string"}, "evidence": {"type": "string"}, "check": {"type": "string"},
-    "order_reason": {"type": "string"}},
-    "required": ["agency", "point", "evidence", "check", "order_reason"]}}}, "required": ["findings"]}
+    "agency": {"type": "string"}, "kind": {"type": "string", "enum": POINT_KINDS}, "point": {"type": "string"},
+    "evidence": {"type": "string"}, "check": {"type": "string"}},
+    "required": ["agency", "kind", "point", "evidence", "check"]}}}, "required": ["findings"]}
 
 
 def points_scope(hist: dict) -> str:
@@ -493,6 +494,4 @@ def find_points(hist: dict) -> dict:
                                     "rewritten": rewritten}, ensure_ascii=False, indent=1), encoding="utf-8")
     items = got.get("findings", []) if isinstance(got, dict) else []
     keep, dropped = verify.check_points(hist, items[:POINTS_MAX * 2])
-    for i, f in enumerate(keep[:POINTS_MAX], 1):  # AI가 적은 순서 = 검토 순위 (검사에서 뺀 항목은 건너뛰고 다시 매김)
-        f["rank"] = i
     return dict(base, status=status, findings=keep[:POINTS_MAX], dropped=dropped, rewritten=rewritten)

@@ -46,8 +46,7 @@ def exception_report(s, wid: str) -> str:
             out.append(f"- AI {pt['status']}: 확인할 점을 찾지 않음")
         elif not items:
             out.append("- 확인할 점 없음 (문제가 없다는 확인은 아님)")
-        out += [f"- 검토 {f.get('rank', i)}순위 **{f['agency']}** {f['point']} — 근거: {f['evidence']} · 확인: {f['check']}"
-                + (f" · 이 순서인 이유: {f['order_reason']}" if f.get("order_reason") else "") for i, f in enumerate(items, 1)]
+        out += [f"- [{f.get('kind', '기타')}] **{f['agency']}** {f['point']} — 근거: {f['evidence']} · 확인: {f['check']}" for f in items]
         dropped = json.loads(pt["dropped_json"])
         if dropped:
             out.append(f"- 숫자·번호 대조에서 뺀 항목 {len(dropped)}개: " + "; ".join(x["why"] for x in dropped))

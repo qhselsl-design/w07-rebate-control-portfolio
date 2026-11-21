@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import html
+import re
 import json
 from datetime import date
 
@@ -33,8 +34,17 @@ CSS = """
 .w-flow { font-size:0.9rem; margin:4px 0 8px 0; }
 .w-pt { background:#f4f3ef; color:var(--w-ink); border-left:4px solid #8a8a85; border-radius:8px; padding:12px 16px; margin:10px 0; }
 .w-pt ol { margin:6px 0 0 0; padding-left:20px; } .w-pt li { margin:8px 0; } .w-pt .e { font-size:0.86rem; color:#555; }
-.w-pt ul.w-rk { list-style:none; padding-left:0; }
-.w-rank { display:inline-block; font-size:0.8rem; font-weight:700; color:#fff; background:#5f5e5a; border-radius:6px; padding:1px 8px; margin-right:6px; }
+.w-pt .hd { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+.w-pt .hd .n { font-size:1.05rem; font-weight:700; }
+.w-pt .sum { display:inline-flex; align-items:center; gap:4px; font-size:0.8rem; color:#444441; background:#e8e6df; border-radius:6px; padding:1px 8px; }
+.w-pt .sum svg, .w-pt .ic svg { width:14px; height:14px; stroke:#5f5e5a; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.w-pt .row { display:flex; gap:12px; padding:10px 0; border-top:1px solid #e4e2dc; }
+.w-pt .row:first-of-type { border-top:none; }
+.w-pt .ic { flex:0 0 30px; height:30px; border-radius:6px; background:#e8e6df; display:flex; align-items:center; justify-content:center; }
+.w-pt .ic svg { width:17px; height:17px; }
+.w-pt .k { font-size:0.78rem; color:#6b6a65; letter-spacing:0.02em; }
+.w-pt .k b { color:var(--w-ink); font-size:0.9rem; margin-left:4px; }
+.w-pt .p { font-size:0.98rem; margin:2px 0; } .w-pt .p b { font-weight:700; }
 </style>
 """
 
@@ -222,9 +232,18 @@ def head(q: str, sub: str = "") -> str:
     return f'<div class="w-q">{esc(q)}</div>' + (f'<div class="w-sub">{esc(sub)}</div>' if sub else "")
 
 
-def rank_badge(n: int) -> str:
-    """AI가 정한 검토 순서. 등급(위험도)이 아니라 이 상자 안에서 먼저 볼 순서일 뿐이다."""
-    return f'<span class="w-rank">검토 {n}순위</span>'
+KIND_ICON = {  # 단색 선 아이콘 (근거 종류 표시용, 등급이 아님)
+    "마스터 변경": '<svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>',
+    "지난 회차 처리 결과": '<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9.5 10.5l5 5M14.5 10.5l-5 5"/></svg>',
+    "금액·매출 흐름": '<svg viewBox="0 0 24 24"><path d="M4 19h16M6 15l4-4 3 3 5-6"/></svg>',
+    "기타": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>',
+}
+_EMPH = re.compile(r"(\d{4}-\d{2}(?:-\d{2})?|\d{4}년\s?\d{1,2}월(?:\s?\d{1,2}일)?|\d{1,2}월\s?\d{1,2}일|\d[\d,]*\s?원(?!본)|\d[\d,]*\s?만원)")
+
+
+def emph(text: str) -> str:
+    """사실 문장에서 날짜·금액만 굵게 (눈으로 빨리 찾게)."""
+    return _EMPH.sub(lambda m: f"<b>{m.group(0)}</b>", esc(text))
 
 
 def points_html(row) -> str:
@@ -240,11 +259,18 @@ def points_html(row) -> str:
     items = json.loads(row["findings_json"])
     dropped = json.loads(row["dropped_json"])
     if items:
-        body = '<ul class="w-rk">' + "".join(
-            f'<li>{rank_badge(f.get("rank", i))}<b>{esc(f["agency"])}</b>'
-            f'<div>{esc(f["point"])}</div>'  # 확인 방법은 이 문장과 겹쳐 화면에서는 뺀다(보고서·원본에는 남음)
-            + (f'<div class="e">이 순서인 이유: {esc(f["order_reason"])}</div>' if f.get("order_reason") else "")
-            + f'<div class="e">근거: {esc(f["evidence"])}</div></li>' for i, f in enumerate(items, 1)) + "</ul>"
+        counts: dict[str, int] = {}
+        for f in items:
+            counts[f.get("kind", "기타")] = counts.get(f.get("kind", "기타"), 0) + 1
+        head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b>'
+                f'<span class="n">{len(items)}건</span>'
+                + "".join(f'<span class="sum">{KIND_ICON.get(k, KIND_ICON["기타"])}{esc(k)} {n}</span>' for k, n in counts.items())
+                + '<span class="w-small">참고용 · 결정은 담당자</span></div>')
+        body = "".join(
+            f'<div class="row"><div class="ic">{KIND_ICON.get(f.get("kind"), KIND_ICON["기타"])}</div><div>'
+            f'<div class="k">{esc(f.get("kind", "기타"))}<b>{esc(f["agency"])}</b></div>'
+            f'<div class="p">{emph(f["point"])}</div>'  # 확인 방법은 이 문장과 겹쳐 화면에서는 뺀다(보고서·원본에는 남음)
+            f'<div class="e">근거: {emph(f["evidence"])}</div></div></div>' for f in items)
     else:
         body = "<div>확인할 점 없음 — 아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
     note = (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'

@@ -84,11 +84,11 @@ class TestApprovalRuleAndPoints(GeminiCase):
     def points(self, body):
         aid, row = hist_pick(body)
         return {"findings": [
-            {"agency": aid, "point": "지난 회차와 비교해 볼 점", "evidence": f"{row['월']} 장려금 {row['장려금']:,}원, 장려율 {row['장려율%']}%",
-             "check": "산정 내역 확인", "order_reason": "지난 회차와 비교 필요"},
-            {"agency": aid, "point": "이유 빠짐", "evidence": "-", "check": "-"},
-            {"agency": aid, "point": "지어낸 숫자", "evidence": "장려금 123,456,789원", "check": "-", "order_reason": "-"},
-            {"agency": "D-999", "point": "없는 대리점", "evidence": "-", "check": "-", "order_reason": "-"}]}
+            {"agency": aid, "kind": "금액·매출 흐름", "point": "지난 회차와 비교해 볼 점", "evidence": f"{row['월']} 장려금 {row['장려금']:,}원, 장려율 {row['장려율%']}%",
+             "check": "산정 내역 확인"},
+            {"agency": aid, "kind": "마스터 변경", "point": "변경 기록 없는데 마스터 변경", "evidence": "-", "check": "-"},
+            {"agency": aid, "kind": "기타", "point": "지어낸 숫자", "evidence": "장려금 123,456,789원", "check": "-"},
+            {"agency": "D-999", "kind": "기타", "point": "없는 대리점", "evidence": "-", "check": "-"}]}
 
     def test_approval_uses_rule_only(self):
         g = self.use(FakeGemini(points=self.points))
@@ -106,9 +106,9 @@ class TestApprovalRuleAndPoints(GeminiCase):
         kept, dropped = json.loads(f["findings_json"]), json.loads(f["dropped_json"])
         self.assertEqual(len(kept), 1)
         self.assertEqual(len(dropped), 3)
-        self.assertEqual(kept[0]["rank"], 1)  # 검사에서 뺀 항목을 건너뛰고 검토 순위를 다시 매긴다
-        self.assertTrue(any("형식 오류" in x["why"] for x in dropped))
-        self.assertNotIn("risk", json.dumps(ai.POINTS_SCHEMA))  # 등급(위험도)은 매기지 않고 순서만
+        self.assertEqual(kept[0]["kind"], "금액·매출 흐름")
+        self.assertTrue(any("변경 기록이 없음" in x["why"] for x in dropped))  # 근거 종류가 이력과 맞는지
+        self.assertNotIn("risk", json.dumps(ai.POINTS_SCHEMA))  # 등급·순위는 매기지 않는다
         self.assertTrue(any("없는 금액" in x["why"] for x in dropped))
         self.assertTrue(any("없는 대리점" in x["why"] for x in dropped))
         self.assertIn("마스터 변경", f["scope"])
@@ -127,8 +127,8 @@ class TestApprovalRuleAndPoints(GeminiCase):
             aid, row = hist_pick(h)
             text = (f"{row['월']} 회차 장려금 {row['장려금']:,}원 기록" if "검사 지적" in body
                     else f"{row['월']} 회차가 남아 있어 이번 건과 연계하여 확인 필요")
-            return {"findings": [{"agency": aid, "point": text, "evidence": f"{row['월']} 기록", "check": "원본 확인",
-                                  "order_reason": "표에 적힌 사실만으로 판단"}]}
+            return {"findings": [{"agency": aid, "kind": "기타", "point": text, "evidence": f"{row['월']} 기록",
+                                  "check": "원본 확인"}]}
         self.use(FakeGemini(points=points))
         s = build()
         f = finding(s, "AP-0003")
@@ -168,8 +168,8 @@ class TestScenarioB(GeminiCase):
 
     def test_won_check_ignores_wonbon(self):
         hist = {"대리점 이력": [{"대리점": "D-001", "회차": [{"월": "2026-05", "장려금": 1000, "원본 상태": "반려"}], "마스터 변경": []}]}
-        keep, dropped = verify.check_points(hist, [{"agency": "D-001", "point": "2026-05 원본 상태 반려", "evidence": "2026-05 원본 상태",
-                                                    "check": "반려 사유 확인", "order_reason": "지난 회차 기록"}])
+        keep, dropped = verify.check_points(hist, [{"agency": "D-001", "kind": "지난 회차 처리 결과", "point": "2026-05 원본 상태 반려",
+                                                    "evidence": "2026-05 원본 상태", "check": "반려 사유 확인"}])
         self.assertEqual((len(keep), dropped), (1, []))
 
 
