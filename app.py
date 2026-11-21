@@ -518,11 +518,19 @@ elif page == PAGES[1]:
         else:
             listed_above = True  # 결정할 대상 표가 연결 건 전체를 겸한다 (같은 건을 두 번 보여 주지 않게)
             has_result = any(l["result"] for l in lines)
-            st.markdown(f'<div class="w-small">결정할 대상 · {n}건 {ui.won(amt)}</div>', unsafe_allow_html=True)
-            st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": l["agency_id"], "금액": ui.won(l["amount"]),
-                                        "표시": ui.flags(evals[l["rebate_id"]]["flags"]), "현재 상태": l["cstatus"],
-                                        **({"건별 결과": l["result"] or ""} if has_result else {})} for l in lines]),
-                         hide_index=True, width="stretch", height=min(38 + 35 * len(lines), 260))
+            # 건 목록 전체 대신 요약: 몇 건·얼마·몇 곳, 규칙 표시별 건수. 목록은 접어 둔다(건별 보류·반려 때 번호 확인용)
+            flag_n: dict[str, int] = {}
+            for l in lines:
+                for fl in (evals[l["rebate_id"]]["flags"] or "").split(", "):
+                    flag_n[fl or "표시 없음"] = flag_n.get(fl or "표시 없음", 0) + 1
+            st.markdown(f'<div class="w-small">결정할 대상</div>'
+                        f'<div class="w-title">{n}건 · {ui.won(amt)} · 대리점 {len({l["agency_id"] for l in lines})}곳</div>'
+                        + " ".join(ui.chip(f"{k} {v}건", "gry") for k, v in flag_n.items()), unsafe_allow_html=True)
+            with st.expander(f"건별 목록 ({len(lines)}건)"):
+                st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": l["agency_id"], "금액": ui.won(l["amount"]),
+                                            "표시": ui.flags(evals[l["rebate_id"]]["flags"]), "현재 상태": l["cstatus"],
+                                            **({"건별 결과": l["result"] or ""} if has_result else {})} for l in lines]),
+                             hide_index=True, width="stretch", height=min(38 + 35 * len(lines), 260))
     with right.container(border=True):
         st.markdown('<div class="w-small">왜 확인하나</div>', unsafe_allow_html=True)
         why = []
