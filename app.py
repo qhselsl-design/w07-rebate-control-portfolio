@@ -463,6 +463,7 @@ elif page == PAGES[1]:
             st.info(f"닫힌 작업입니다 ({w['status']}).")
 
     # ---------- 근거 두 칸: 무엇을 / 왜
+    listed_above = False
     left, right = st.columns(2)
     with left.container(border=True):
         corrections = [a for a in s.processor.corrections if a.event_id in set(d.get("correction_events") or [])]
@@ -515,9 +516,12 @@ elif page == PAGES[1]:
             st.dataframe(pd.DataFrame([{"대리점": k, **{kk: ui.man(vv) for kk, vv in val.items()}}
                                        for k, val in d["offset"].items()]), hide_index=True, width="stretch")
         else:
+            listed_above = True  # 결정할 대상 표가 연결 건 전체를 겸한다 (같은 건을 두 번 보여 주지 않게)
+            has_result = any(l["result"] for l in lines)
             st.markdown(f'<div class="w-small">결정할 대상 · {n}건 {ui.won(amt)}</div>', unsafe_allow_html=True)
             st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": l["agency_id"], "금액": ui.won(l["amount"]),
-                                        "표시": ui.flags(evals[l["rebate_id"]]["flags"])} for l in lines]),
+                                        "표시": ui.flags(evals[l["rebate_id"]]["flags"]), "현재 상태": l["cstatus"],
+                                        **({"건별 결과": l["result"] or ""} if has_result else {})} for l in lines]),
                          hide_index=True, width="stretch", height=min(38 + 35 * len(lines), 260))
     with right.container(border=True):
         st.markdown('<div class="w-small">왜 확인하나</div>', unsafe_allow_html=True)
@@ -547,12 +551,13 @@ elif page == PAGES[1]:
             for rp in d["replies"]:
                 st.markdown(f"**{rp.get('date', '')}** {'(기한 후)' if rp.get('late') else ''} — {rp.get('text', '')}")
                 st.caption("증빙: " + (", ".join(attachments.display(a) for a in rp.get("attachments", [])) or "없음"))
-    with st.expander(f"연결 건 전체 ({len(lines)}건, 판정 상세)"):
-        st.dataframe(pd.DataFrame([{
-            "장려금": l["rebate_id"], "대리점": l["agency_id"], "금액": ui.won(l["amount"]),
-            "그룹": evals[l["rebate_id"]]["group_id"] or "-", "그룹 합산": ui.won(evals[l["rebate_id"]]["group_sum"]),
-            "필요 승인권자": evals[l["rebate_id"]]["required_approver"], "판정 표시": evals[l["rebate_id"]]["flags"] or "-",
-            "현재 상태": l["cstatus"], "건별 결과": l["result"] or ""} for l in lines]), hide_index=True, width="stretch")
+    if not listed_above:  # 위에 대상 표가 없는 화면(정정·상계)에서만 연결 건 목록을 따로 둔다
+        with st.expander(f"연결 건 전체 ({len(lines)}건, 판정 상세)"):
+            st.dataframe(pd.DataFrame([{
+                "장려금": l["rebate_id"], "대리점": l["agency_id"], "금액": ui.won(l["amount"]),
+                "그룹": evals[l["rebate_id"]]["group_id"] or "-", "그룹 합산": ui.won(evals[l["rebate_id"]]["group_sum"]),
+                "필요 승인권자": evals[l["rebate_id"]]["required_approver"], "판정 표시": evals[l["rebate_id"]]["flags"] or "-",
+                "현재 상태": l["cstatus"], "건별 결과": l["result"] or ""} for l in lines]), hide_index=True, width="stretch")
     extra = {k: val for k, val in d.items() if k not in ("offset", "건수", "합계", "묶음", "replies", "reason", "agency",
                                                          "type", "correction_events", "단계", "결재자")}
     if extra:
