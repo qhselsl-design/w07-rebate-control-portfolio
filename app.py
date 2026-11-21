@@ -423,6 +423,22 @@ elif page == PAGES[1]:
     left, right = st.columns(2)
     with left.container(border=True):
         corrections = [a for a in s.processor.corrections if a.event_id in set(d.get("correction_events") or [])]
+        if d.get("questions"):  # G39 그룹 합본 소명: 질문마다 답함/미답
+            ai_items = {i["id"]: i for i in (j or {}).get("items", [])}
+            st.markdown(f'<div class="w-small">무엇을 물었나 · 질문 {len(d["questions"])}개 '
+                        f'(답함 {sum(q["status"] == "답함" for q in d["questions"])}개)</div>', unsafe_allow_html=True)
+            for q in d["questions"]:
+                cls = ai_items.get(q["id"], {}).get("class")
+                st.markdown(
+                    f'{ui.chip(q["status"], "grn" if q["status"] == "답함" else "yel")}'
+                    f'{ui.chip("결정 항목", "gry") if q["trigger"] else ""}'
+                    f'<b>{q["id"]}</b> {ui.esc(q["text"])}'
+                    f'<div class="w-small">증빙 {", ".join(q["files"]) or "없음"}'
+                    + (f' · 답: {ui.esc(q["answer"][:80])}' if q["answer"] else "")
+                    + (f' · AI 분류 <b>{ui.esc(cls)}</b>' if cls else "") + "</div>", unsafe_allow_html=True)
+            st.caption("결정 항목 = 이번 보류·정정을 풀지 판단하는 질문. 나머지는 6월 결재·사후검토가 함께 쓰는 참고 항목(G38)")
+            st.download_button("소명 요청서 내려받기 (대리점 발송용 .md)", report.inquiry_letter(s, wid),
+                               file_name=f"소명요청서_{wid}_{today:%Y%m%d}.md", mime="text/markdown", key=f"letter-{wid}")
         if corrections:
             st.markdown('<div class="w-small">무엇이 바뀌었나</div>', unsafe_allow_html=True)
             names = {"representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
@@ -553,12 +569,31 @@ elif page == PAGES[2]:
                 d_iq = json.loads(w_iq["detail"])
                 st.markdown(f'{ui.due_chip(w_iq["due_date"], today)} {ui.status_chip(w_iq["status"])} '
                             f'<span class="w-sub">{ui.esc(d_iq.get("reason", ""))}</span>', unsafe_allow_html=True)
-                with st.form("reply", border=False):
-                    text = st.text_area("회신 내용", value="거래 은행 변경. 동일 대표가 운영하는 별도 법인", height=80)
-                    attach = st.text_input("첨부 증빙 (파일 이름, 여러 개면 ';'로 구분, 없으면 비움)")
+                with st.form(f"reply-{iq}", border=False):
+                    answers = {}
+                    qs_ = d_iq.get("questions", [])
+                    if qs_:
+                        st.caption("질문마다 대리점 답과 증빙 파일 이름을 넣으세요. 비워 두면 '미답'으로 남습니다(G39).")
+                    for q in qs_:
+                        demo = "거래 은행 변경. 동일 대표가 운영하는 별도 법인" if q["trigger"] and q["type"] == "정보변경" else ""
+                        st.markdown(f'{ui.chip(q["status"], "grn" if q["status"] == "답함" else "yel")}'
+                                    f'{ui.chip("결정 항목", "gry") if q["trigger"] else ""}<b>{q["id"]}</b> {ui.esc(q["text"])}'
+                                    f'<div class="w-small">제출 가능한 자료: {ui.esc(", ".join(q["evidence"]))}</div>',
+                                    unsafe_allow_html=True)
+                        c1, c2 = st.columns([3, 2])
+                        t_ = c1.text_input("답", value=demo, key=f"a-{iq}-{q['id']}", label_visibility="collapsed",
+                                           placeholder="대리점 답 (없으면 비움)")
+                        f_ = c2.text_input("증빙", key=f"f-{iq}-{q['id']}", label_visibility="collapsed",
+                                           placeholder="증빙 파일 이름 (';'로 구분)")
+                        if t_.strip() or f_.strip():
+                            answers[q["id"]] = {"text": t_.strip(), "files": [x.strip() for x in f_.split(";") if x.strip()]}
+                    if not qs_:
+                        text = st.text_area("회신 내용", value="거래 은행 변경. 동일 대표가 운영하는 별도 법인", height=80)
+                        attach = st.text_input("첨부 증빙 (파일 이름, 여러 개면 ';'로 구분, 없으면 비움)")
                     if st.form_submit_button("회신 접수", type="primary"):
-                        do_submit(EventType.소명회신, {"work_id": iq, "text": text, "attachments": attach},
-                                  f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면)")
+                        payload = ({"work_id": iq, "answers": json.dumps(answers, ensure_ascii=False)} if qs_
+                                   else {"work_id": iq, "text": text, "attachments": attach})
+                        do_submit(EventType.소명회신, payload, f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면)")
         closed = s.q("SELECT * FROM work_item WHERE kind='소명요청' AND status NOT IN ('열림','검토중','기한경과') ORDER BY work_id")
         with st.expander(f"끝난 소명 {len(closed)}건"):
             if closed:

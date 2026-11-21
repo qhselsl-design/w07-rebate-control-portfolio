@@ -282,21 +282,48 @@ class Processor:
         self._apply_changes(self._evaluate(ev))
 
     def _reply(self, ev: Event) -> None:
+        """소명 회신. G39: 질문마다 답(answers = {질문 번호: {text, files}})을 받는다.
+        예전 형식(text·attachments 한 덩어리)은 결정에 쓰는 질문(trigger)의 답으로 넣는다."""
         p = ev.payload
         w = self.s.work(p.get("work_id", ""))
         if w["kind"] != WorkKind.소명요청 or WorkStatus(w["status"]) not in OPEN_WORK:
             raise WorkflowError(f"{w['work_id']}: 열린 소명요청 작업이 아닙니다")
         late = date.fromisoformat(w["due_date"]) < self.today
-        attachments = [a for a in p.get("attachments", "").split(";") if a.strip()]
         d = self.s.detail(w["work_id"])
-        replies = d.get("replies", []) + [{"event_id": ev.event_id, "date": self.today.isoformat(), "text": p.get("text", ""),
+        qs = d.get("questions", [])
+        if p.get("answers"):
+            try:
+                answers = json.loads(p["answers"]) if isinstance(p["answers"], str) else p["answers"]
+            except json.JSONDecodeError:
+                raise WorkflowError(f"{w['work_id']}: 회신 답 형식이 잘못되었습니다") from None
+            if not any((v.get("text") or "").strip() or v.get("files") for v in answers.values()):
+                raise WorkflowError(f"{w['work_id']}: 회신에 답이나 증빙이 하나도 없습니다")
+            unknown = set(answers) - {q["id"] for q in qs}
+            if unknown:
+                raise WorkflowError(f"{w['work_id']}: 없는 질문 번호 {', '.join(sorted(unknown))}")
+        else:
+            files = [x for x in p.get("attachments", "").split(";") if x.strip()]
+            answers = {q["id"]: {"text": p.get("text", ""), "files": files} for q in qs if q.get("trigger")}
+        for q in qs:
+            ans = answers.get(q["id"]) or {}
+            text = (ans.get("text") or "").strip()
+            files = [f.strip() for f in ans.get("files", []) if f.strip()]
+            if text or files:
+                if text:
+                    q["answer"] = (q["answer"] + " / " if q["answer"] else "") + text
+                q["files"] = q["files"] + files
+                q["status"] = "답함"
+        all_text = " / ".join(f"{k}: {v.get('text', '')}" for k, v in answers.items() if v.get("text")) or p.get("text", "")
+        attachments = [f for v in answers.values() for f in v.get("files", []) if f.strip()]
+        replies = d.get("replies", []) + [{"event_id": ev.event_id, "date": self.today.isoformat(), "text": all_text,
                                            "attachments": attachments, "late": late}]
-        self.s.update_work_detail(w["work_id"], replies=replies)
-        self.s.audit(Actor.사람, d.get("agency", "대리점"), "소명 회신 접수", "작업", w["work_id"], None, None, "P4",
-                     ("기한 후 회신 · " if late else "") + f"증빙 {len(attachments)}건")
+        self.s.update_work_detail(w["work_id"], replies=replies, questions=qs)
+        answered = sum(q["status"] == "답함" for q in qs)
+        self.s.audit(Actor.사람, d.get("agency", "대리점"), "소명 회신 접수", "작업", w["work_id"], None, None, "P4·G39",
+                     ("기한 후 회신 · " if late else "") + f"질문 {len(qs)}개 중 답함 {answered}개 · 증빙 {len(attachments)}건")
         self.s.set_work_status(w["work_id"], WorkStatus.검토중, Actor.시스템, "시스템", "P4", "회신 접수 → 담당자 검토")
         self.s.set_due(w["work_id"], add_bdays(self.today, config.REVIEW_DAYS), "회신 후 회사 검토 기한 (T4)")
-        self._ai(w["work_id"], "소명요청", self._reply_facts(p.get("text", ""), attachments))
+        self._ai(w["work_id"], "소명요청", self._reply_facts(self.s.detail(w["work_id"])))
 
     def _bank(self, ev: Event) -> None:
         p = ev.payload
@@ -422,9 +449,10 @@ class Processor:
                                            "replies": d.get("replies", [])},
                                    rule="G8·T22")
             elif decision == Decision.추가자료요청:
-                self._open_inquiry(d.get("agency", ""), d.get("type", "추가자료"), [l["rebate_id"] for l in lines],
-                                   f"추가자료 요청: {note or ''}".strip(), parent=wid,
-                                   correction_events=d.get("correction_events"))
+                self._open_inquiry(d.get("agency", ""), "추가자료", [l["rebate_id"] for l in lines],
+                                   (note or "").strip() or "증빙 보완", parent=wid,
+                                   correction_events=d.get("correction_events"),
+                                   carry=[q | {"trigger": False} for q in d.get("questions", [])])
         elif kind == WorkKind.채권협의:
             held = [(l["rebate_id"], l["run_id"]) for l in lines if results.get(l["rebate_id"]) == ItemResult.보류]
             if held:
@@ -602,15 +630,86 @@ class Processor:
         return f"{v:,}" if isinstance(v, int) else str(v)
 
     # ------------------------------------------------------------ 작업 만들기
+    def _question(self, typ: str, agency: str, rebate_ids: list[str], reason: str, members: list[str],
+                  deposits: list[str], trigger: bool) -> dict:
+        tmpl, evidence = config.INQUIRY_QUESTIONS.get(typ, config.INQUIRY_QUESTIONS["추가자료"])
+        text = tmpl.format(members=", ".join(members), agency=agency, deposits=", ".join(deposits) or "-",
+                           rebates=", ".join(rebate_ids), reason=reason)
+        return {"id": "", "type": typ, "agency": agency, "text": text, "evidence": evidence, "status": "미답",
+                "answer": "", "files": [], "trigger": trigger}
+
+    def _group_deposits(self, members: list[str]) -> list[tuple[str, str]]:
+        """그룹 구성원과 얽힌 입금계좌 정황 (입금 번호, 입금한 대리점)."""
+        if not self.result or not self.result.evidence_by_period:
+            return []
+        latest = sorted(self.result.evidence_by_period)[-1]
+        out = []
+        for d in self.result.evidence_by_period.get(latest, []):
+            if d.payer_agency in members or set(d.account_owners) & set(members):
+                out.append((d.deposit_id, d.payer_agency))
+        return out
+
     def _open_inquiry(self, agency: str, typ: str, rebate_ids: list[str], reason: str,
-                      parent: Optional[str] = None, correction_events: Optional[list[str]] = None) -> str:
+                      parent: Optional[str] = None, correction_events: Optional[list[str]] = None,
+                      carry: Optional[list[dict]] = None) -> str:
+        """소명 요청. G39: 관련자 그룹이면 그룹 합본 1건 — 열려 있는(회신 전) 합본이 있으면 질문만 더하고,
+        없으면 그룹 질문(관계 사유·입금 정황·과거 관계) + 이번 사유로 새로 만든다. 질문마다 답함/미답."""
         lines = [(rid, self.s.claim(rid)["judged_run_id"]) for rid in rebate_ids]
-        detail = {"reason": reason, "type": typ, "agency": agency}
+        e = self.s.claim_eval(rebate_ids[0]) if rebate_ids else None
+        gid = e["group_id"] if e else None
+        members = e["group_members"].split(", ") if gid else [agency]
+        deps = self._group_deposits(members) if gid else []
+        trig = self._question(typ, agency, rebate_ids, reason, members,
+                              [x for x, payer in deps if payer == agency] or [x for x, _ in deps], True)
+        if gid and carry is None:
+            same = next((w for w in self.s.open_works() if w["kind"] == WorkKind.소명요청 and w["status"] == WorkStatus.열림
+                         and json.loads(w["detail"]).get("group") == gid), None)
+            if same:
+                wid, d = same["work_id"], json.loads(same["detail"])
+                have = {l["rebate_id"] for l in self.s.active_lines(wid)}
+                for rid, run in lines:
+                    if rid not in have:
+                        self.s.add_line(wid, rid, run, f"그룹 합본 소명에 추가: {agency} {typ}")
+                qs = d["questions"]
+                old = next((q for q in qs if q["type"] == typ and q["agency"] == agency), None)
+                if old:
+                    old["trigger"] = True
+                else:
+                    trig["id"] = f"Q{len(qs) + 1}"
+                    qs.append(trig)
+                ce = sorted(set(d.get("correction_events", [])) | set(correction_events or []))
+                extra = {"correction_events": ce} if ce else {}
+                self.s.update_work_detail(wid, questions=qs, types=sorted(set(d.get("types", [])) | {typ}),
+                                          reason=d.get("reason", "") + f" / {reason}", **extra)
+                self.s.audit(Actor.시스템, "시스템", "합본 소명에 질문 추가", "작업", wid, None, typ, "G39",
+                             f"{agency} {typ}: {reason}")
+                return wid
+        if carry is not None:
+            questions = [dict(q) for q in carry] + [trig]
+        else:
+            questions = []
+            if gid:
+                questions.append(self._question("관계", agency, rebate_ids, reason, members, [], False))
+                if deps and typ != "입금계좌":
+                    for payer in sorted({payer for _, payer in deps}):
+                        questions.append(self._question("입금계좌", payer, rebate_ids, reason, members,
+                                                        [x for x, p_ in deps if p_ == payer], False))
+                if self._gaps_by_group().get(gid):
+                    questions.append(self._question("과거관계", agency, rebate_ids, reason, members, [], False))
+            questions.append(trig)
+        for i, q in enumerate(questions, 1):
+            q["id"] = f"Q{i}"
+        prev = json.loads(self.s.work(parent)["detail"]) if parent and carry is not None else {}
+        detail = {"reason": reason, "type": typ, "agency": agency, "types": [typ], "questions": questions,
+                  "members": members}
+        if gid or prev.get("group"):
+            detail["group"] = gid or prev["group"]
         if correction_events:
             detail["correction_events"] = correction_events
-        return self.s.create_work(WorkKind.소명요청, f"{agency} {typ} 소명 요청", config.TEAM_SALES_SUPPORT, lines,
+        title = f"{detail['group']} 그룹 합본 소명 요청 — {agency} {typ}" if detail.get("group") else f"{agency} {typ} 소명 요청"
+        return self.s.create_work(WorkKind.소명요청, title, config.TEAM_SALES_SUPPORT, lines,
                                   due_date=add_bdays(self.today, config.INQUIRY_DAYS), parent_work_id=parent,
-                                  detail=detail, rule="R9" if typ == "정보변경" else "R5")
+                                  detail=detail, rule="R9·G39" if typ == "정보변경" else "R5·G39")
 
     def _open_ar(self, rebate_ids: list[str]) -> str:
         """채권관리팀 일괄 협의 1건 (J9) + 대리점별 상계 계산 (J5 대안 1)."""
@@ -859,8 +958,15 @@ class Processor:
                 "reference_signals": signals, "evidence_rows": len(deposits) if deposits else None,
                 "past_gap_count": past, "limits": limits, "floor": ai.floor_approval(set(flags))}
 
-    def _reply_facts(self, text: str, attachments: list[str]) -> dict:
-        return {"text": text, "attachments": attachments, "limits": [], "floor": ai.floor_reply(text, attachments)}
+    def _reply_facts(self, d: dict) -> dict:
+        """회신 판단에 줄 사실: 질문별 상태·답·증빙 (상태는 코드가 정한 값, AI는 바꿀 수 없음)."""
+        qs = [{k: q[k] for k in ("id", "type", "agency", "text", "status", "answer", "files", "evidence", "trigger")}
+              for q in d.get("questions", [])]
+        last = (d.get("replies") or [{}])[-1]
+        trig = [q for q in qs if q["trigger"]] or qs
+        floor = "인정" if trig and all(q["status"] == "답함" and q["files"] for q in trig) else "추가자료 요청"
+        return {"text": last.get("text", ""), "attachments": last.get("attachments", []), "questions": qs,
+                "correction": bool(d.get("correction_events")), "limits": [], "floor": floor}
 
     def _ai(self, work_id: str, kind: str, facts: dict) -> None:
         """AI 1차 검토 → 검증 단계 → 저장. 결과는 추천일 뿐이고 결정은 사람이 한다(M4)."""

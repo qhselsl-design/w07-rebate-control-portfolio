@@ -90,6 +90,8 @@ def headline(w) -> str:
     d = detail(w)
     kind = WorkKind(w["kind"])
     if kind == WorkKind.소명요청 and d.get("replies"):
+        if d.get("group"):
+            return f"{d['group']} 그룹 합본 소명 회신 왔음 ({d.get('agency', '')} {d.get('type', '')} 외)"
         return f"{d.get('agency', '')} {d.get('type', '')} 소명 회신 왔음"
     return w["title"]
 
@@ -129,6 +131,8 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
                 "조건부 승인이면 조건 이행 확인 작업이 생깁니다.")
     if kind == WorkKind.소명요청:
         who, typ = d.get("agency", ""), d.get("type", "")
+        if d.get("group"):
+            who, typ = f"{d['group']} 그룹({', '.join(d.get('members', []))})", "합본 소명"
         if not d.get("replies"):
             return (f"{who}에 보낸 {typ} 소명 요청 — 회신을 기다리는 중입니다",
                     "회신은 ③ 사건 입력 → 소명 회신 접수에서 받습니다. 기한까지 회신이 없으면 기한경과로 상위자에게 올라가고, "

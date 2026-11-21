@@ -10,6 +10,8 @@ AI는 추천만 하고 결정은 사람이 한다(needs_human 항상 True, M4). 
 """
 from __future__ import annotations
 
+import re
+
 from . import config, engine, verify
 
 MODEL_FAKE = "가짜(규칙 기반 문장)"
@@ -117,7 +119,50 @@ def brief_approval(facts: dict, rec: str) -> dict:
             "권고": f"{rec} — {reason}"}
 
 
+RELEASE_WORDS = re.compile(r"관계(가)?\s?없|무관|양도|해소|대표자?\s?(가\s?)?변경")
+
+
+def classify(q: dict) -> str:
+    """회신 항목 분류 3갈래 (C11-7): 변경 사유 확인 / 관계 해소 주장 / 불충분."""
+    if q["status"] != "답함":
+        return "불충분"
+    if RELEASE_WORDS.search(q.get("answer", "")):
+        return "관계 해소 주장"
+    return "변경 사유 확인" if q.get("files") else "불충분"
+
+
 def fake_reply(facts: dict) -> dict:
+    qs = facts.get("questions") or []
+    if not qs:
+        return _fake_reply_simple(facts)
+    items = [{"id": q["id"], "question": q["text"][:60], "status": q["status"],
+              "evidence": f"{len(q['files'])}개" if q["files"] else "없음", "class": classify(q), "trigger": q["trigger"]}
+             for q in qs]
+    trig = [i for i in items if i["trigger"]] or items
+    if facts.get("correction") and any(i["class"] == "관계 해소 주장" for i in trig):
+        rec = "관계해소상신"
+    elif all(i["class"] == "변경 사유 확인" for i in trig):
+        rec = "인정"
+    else:
+        rec = "추가자료 요청"
+    answered = sum(i["status"] == "답함" for i in items)
+    missing = [f"{i['id']} {'답변' if i['status'] != '답함' else '증빙'}" for i in trig if i["class"] == "불충분"]
+    note = [f"{i['id']} {i['class']}" for i in trig]
+    summary = (f"질문 {len(items)}개 중 답함 {answered}개, 미답 {len(items) - answered}개입니다. "
+               f"이번 결정에 쓰는 항목: {', '.join(note)}. "
+               + {"인정": "결정 항목의 사유와 증빙이 있어 인정을 추천합니다(합산은 유지).",
+                  "관계해소상신": "관계가 끊겼다는 주장이라 영업임원 확인(관계 해소 상신)을 추천합니다.",
+                  "추가자료 요청": "답변 또는 증빙이 부족해 추가자료 요청을 추천합니다."}[rec])
+    rest = [i for i in items if not i["trigger"] and i["status"] != "답함"]
+    if rest:
+        summary += f" 참고 항목 미답 {len(rest)}개({', '.join(i['id'] for i in rest)})는 6월 결재·사후검토에서 따로 봅니다."
+    return {"recommendation": rec, "summary": summary, "rules": ["P4", "G39", "R9" if facts.get("correction") else "R5"],
+            "evidence": [f"{i['id']} {i['status']} · 증빙 {i['evidence']} · {i['class']}" for i in items],
+            "missing_info": missing, "confidence": "중간", "needs_human": True, "limits": list(facts["limits"]),
+            "items": items}
+
+
+def _fake_reply_simple(facts: dict) -> dict:
     text, attachments = facts["text"], facts["attachments"]
     base = {"needs_human": True, "limits": list(facts["limits"])}
     if not text.strip():

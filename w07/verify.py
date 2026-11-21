@@ -172,6 +172,13 @@ def l1(kind: str, facts: dict, answer: dict) -> list[dict]:
         ok = bool(answer.get("limits"))
         out.append(_check("자료 한계 칸", ok, "수정", "자료 한계 적음" if ok else "자료 한계 칸이 비어 있음"))
 
+    if facts.get("questions") and answer.get("items") is not None:
+        st = {q["id"]: q["status"] for q in facts["questions"]}
+        wrong = [i["id"] for i in answer["items"] if st.get(i["id"]) != i.get("status")]
+        miss = sorted(set(st) - {i["id"] for i in answer["items"]})
+        out.append(_check("항목 대조(G39)", not wrong and not miss, "버림",
+                          ("상태가 사실과 다름: " + ", ".join(wrong) if wrong else "") + (" 빠진 항목: " + ", ".join(miss) if miss else "")
+                          if wrong or miss else f"질문 {len(st)}개 상태 일치"))
     if facts.get("condition_options") is not None and answer.get("conditions"):
         bad_c = [c for c in answer["conditions"] if c not in facts["condition_options"]]
         out.append(_check("조건 목록(G34)", not bad_c, "수정",
