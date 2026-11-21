@@ -1083,7 +1083,7 @@ class Processor:
             hist = [{"장려금 번호": r["rebate_id"], "월": r["period_ym"], "장려금": r["amount"], "매출": r["sales"],
                      "장려율%": round(r["amount"] / r["sales"] * 100, 1) if r["sales"] else None,
                      "200만원까지": engine.THRESHOLD_KRW - r["amount"], "원본 상태": r["orig_status"],
-                     "원본 결재자": r["orig_approver"], "지급일": r["payment_date"],
+                     "원본 결재자": r["orig_approver"] or "없음", "지급일": r["payment_date"] or "없음",
                      "이번 결재 대상": r["rebate_id"] in now} for r in rows if r["agency_id"] == aid]
             table.append({"대리점": aid, "등록일": vs[0].valid_from.isoformat() if vs else None,
                           "회차": hist, "마스터 변경": changes})

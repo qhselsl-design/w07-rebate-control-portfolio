@@ -425,18 +425,22 @@ def run(kind: str, facts: dict) -> dict:
 # 결정을 막지 않는 참고 정보이고, 숫자·번호는 코드가 이력표와 다시 대조한다.
 
 POINTS_MAX = 3
-POINTS_PROMPT_VERSION = "p2-20261122"  # p2: 항목별 위험도 추가
+POINTS_PROMPT_VERSION = "p3-20261122"  # p2: 항목별 위험도, p3: 이력표에 없는 해석 금지 + 지적 시 1회 다시 씀
 RISK_LEVELS = ["높음", "중간", "낮음"]
 
 POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 검토자입니다. 담당자가 바로 읽을 한국어로 씁니다.
 회사 규칙(금액 기준, 관련자 그룹 합산, 연체 채권, 정보 변경 보류 등)은 이미 코드가 판정했습니다.
 당신의 일은 규칙이 보지 않는 것, 즉 같은 대리점의 지난 회차 흐름과 마스터 변경 시점을 보고 담당자가 확인해 볼 만한 점을 찾는 것입니다.
 - 이력표에 있는 숫자·날짜·대리점 번호만 씁니다. 계산해서 새 숫자를 만들지 않습니다.
+- 이력표에 적힌 사실만 씁니다. 표에 없는 상태나 관계를 덧붙이지 않습니다.
+  예: 반려 기록만 있으면 '반려됐다'까지만 씁니다. '아직 남아 있다', '미해결', '이번 건과 연계', '의도적' 같은 말은 표에 근거가 없으므로 쓰지 않습니다.
+- 표에 없는 정보(반려 사유, 변경 사유 등)가 확인에 필요하면 '원본에 없음'이라고 밝힙니다.
 - '부정', '횡령', '사기', '과다 지급', '불법' 같은 단정 표현을 쓰지 않습니다. 정황으로만 씁니다.
 - 최대 3개. 의미 있는 점이 없으면 빈 목록을 냅니다. 억지로 채우지 않습니다.
 - 각 항목: agency(대리점 번호), point(무엇이 눈에 띄는지 한 문장), evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄),
   risk(지급 전에 확인이 얼마나 급한지: 높음=이번 지급 전에 꼭 확인, 중간=확인 권장, 낮음=참고), risk_reason(그렇게 본 이유 한 문장).
-  위험도는 부정 여부가 아니라 확인의 급한 정도입니다. 근거가 약하면 낮게 매깁니다."""
+  위험도는 부정 여부가 아니라 확인의 급한 정도입니다. 표에 적힌 사실만으로 매기고, 근거가 약하면 낮게 매깁니다.
+- '검사 지적'이 함께 오면 그 지적을 모두 고쳐 다시 씁니다."""
 
 POINTS_SCHEMA = {"type": "object", "properties": {"findings": {"type": "array", "items": {"type": "object", "properties": {
     "agency": {"type": "string"}, "point": {"type": "string"}, "evidence": {"type": "string"}, "check": {"type": "string"},
@@ -463,18 +467,32 @@ def find_points(hist: dict) -> dict:
     if config.AI_MODE != "gemini":
         return dict(base, status="미연결", model="-")
     path = config.AI_CACHE_DIR / f"{key}.json"
+    prompt = json.dumps(hist, ensure_ascii=False, sort_keys=True, default=str)
+    rewritten = False
     if path.exists():
-        got, status = json.loads(path.read_text(encoding="utf-8"))["answer"], "저장한 답"
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        got, status, rewritten = saved["answer"], "저장한 답", bool(saved.get("rewritten"))
     else:
         try:
-            got = _call(POINTS_SYSTEM, json.dumps(hist, ensure_ascii=False, sort_keys=True, default=str), POINTS_SCHEMA)
+            got = _call(POINTS_SYSTEM, prompt, POINTS_SCHEMA)
         except Exception as e:  # noqa: BLE001 — 실패해도 결재는 그대로 진행
             return dict(base, status="실패", error=type(e).__name__)
         status = "AI"
+        first = got.get("findings", []) if isinstance(got, dict) else []
+        _, bad = verify.check_points(hist, first[:POINTS_MAX * 2])
+        if bad:  # 검사 지적이 있으면 한 번 다시 쓰게 하고, 지적이 줄었을 때만 바꾼다
+            try:
+                second = _call(POINTS_SYSTEM, json.dumps({"이력표": hist, "검사 지적": [b["why"] for b in bad]},
+                                                         ensure_ascii=False, sort_keys=True, default=str), POINTS_SCHEMA)
+                items2 = second.get("findings", []) if isinstance(second, dict) else []
+                if len(verify.check_points(hist, items2[:POINTS_MAX * 2])[1]) < len(bad):
+                    got, rewritten = second, True
+            except Exception:  # noqa: BLE001
+                pass
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"kind": "확인할 점", "model": model, "prompt": POINTS_PROMPT_VERSION, "answer": got},
-                                   ensure_ascii=False, indent=1), encoding="utf-8")
+        path.write_text(json.dumps({"kind": "확인할 점", "model": model, "prompt": POINTS_PROMPT_VERSION, "answer": got,
+                                    "rewritten": rewritten}, ensure_ascii=False, indent=1), encoding="utf-8")
     items = got.get("findings", []) if isinstance(got, dict) else []
     keep, dropped = verify.check_points(hist, items[:POINTS_MAX * 2])
     keep.sort(key=lambda f: RISK_LEVELS.index(f["risk"]))  # 급한 것부터
-    return dict(base, status=status, findings=keep[:POINTS_MAX], dropped=dropped)
+    return dict(base, status=status, findings=keep[:POINTS_MAX], dropped=dropped, rewritten=rewritten)

@@ -117,6 +117,26 @@ class TestApprovalRuleAndPoints(GeminiCase):
         self.assertEqual(len(g.calls), n)  # 같은 이력표는 저장한 답
         self.assertEqual(finding(s2, "AP-0003")["status"], "저장한 답")
 
+    def test_unsupported_interpretation_rewritten_once(self):
+        calls = []
+
+        def points(body):
+            calls.append(body)
+            h = body.get("이력표", body)
+            aid, row = hist_pick(h)
+            text = (f"{row['월']} 회차 장려금 {row['장려금']:,}원 기록" if "검사 지적" in body
+                    else f"{row['월']} 회차가 남아 있어 이번 건과 연계하여 확인 필요")
+            return {"findings": [{"agency": aid, "point": text, "evidence": f"{row['월']} 기록", "check": "원본 확인",
+                                  "risk": "낮음", "risk_reason": "표에 적힌 사실만으로 판단"}]}
+        self.use(FakeGemini(points=points))
+        s = build()
+        f = finding(s, "AP-0003")
+        self.assertTrue(any("검사 지적" in c and any("이력표에 없는 해석" in w for w in c["검사 지적"]) for c in calls))
+        kept = json.loads(f["findings_json"])
+        self.assertEqual(len(kept), 1)
+        self.assertNotIn("남아 있", kept[0]["point"])
+        self.assertIn("표에 없는 상태나 관계를 덧붙이지 않습니다", ai.POINTS_SYSTEM)
+
     def test_points_failure_does_not_block(self):
         def down(system, *a, **k):
             if system == ai.POINTS_SYSTEM:

@@ -433,13 +433,17 @@ def run_checked(kind: str, facts: dict, produce: Callable[[Optional[list[str]]],
 # ---------------------------------------------------------------- 승인 건: AI가 찾은 확인할 점 검사 (11/22)
 
 PCT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+# 이력표가 말하지 않는 상태·관계 (11/22: 'D-017 5월 반려가 남아 있어 6월과 연계' 같은 덧붙임)
+UNSUPPORTED = re.compile(r"남아\s?있|미해결|해소되지\s?않|처리되지\s?않|연계|연관|관련성|의도|고의|숨기|회피|우회")
+NO_BASIS = re.compile(r"원본에\s?없|알\s?수\s?없|근거(가)?\s?없")  # '연계 여부는 원본에 없음'처럼 모른다고 밝힌 문장은 허용
 WON_PT = re.compile(r"(\d[\d,]*)\s*원(?!본)")  # '2026-05 원본 상태'의 05를 금액으로 읽지 않게
 DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
 
 
 def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
     """AI가 찾은 확인할 점을 항목마다 검사한다. 걸린 항목만 빼고(이유를 남김) 나머지는 그대로 쓴다.
-    검사: 형식(위험도는 높음·중간·낮음), 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음."""
+    검사: 형식(위험도는 높음·중간·낮음), 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음,
+    이력표에 없는 상태·관계(남아 있다, 연계, 의도 등)를 덧붙이지 않음. 해석이 맞는지 전부를 코드가 가릴 수는 없다."""
     ints, ids = allowed(hist)
     raw = json.dumps(hist, ensure_ascii=False, default=str)
     floats = {float(x) for x in re.findall(r"\d+\.\d+", raw)} | {float(n) for n in ints if n < 1000}
@@ -472,5 +476,7 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
                 bad.append(f"이력표에 없는 비율 {m.group(0)}")
         bad += [f"이력표에 없는 날짜 {d}" for d in DATE.findall(text) if d not in dates and d[:7] not in dates]
         bad += [f"단정 표현: {s.strip()[:40]}" for s in _sentences(text) if FORBIDDEN.search(s) and not NEGATION.search(s)]
+        bad += [f"이력표에 없는 해석 '{m.group(0)}': {s.strip()[:40]}" for s in _sentences(text)
+                for m in [UNSUPPORTED.search(s)] if m and not NO_BASIS.search(s)]
         (dropped.append({"item": it, "why": "; ".join(bad)}) if bad else keep.append(it))
     return keep, dropped
