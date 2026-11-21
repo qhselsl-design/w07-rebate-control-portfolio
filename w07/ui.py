@@ -256,9 +256,10 @@ def points_html(row) -> str:
     dropped = json.loads(row["dropped_json"])
     if items:
         body = "<ol>" + "".join(
-            f'<li>{risk_badge(f["risk"]) if f.get("risk") else ""}<b>{esc(f["agency"])}</b> {esc(f["point"])}'
+            f'<li>{risk_badge(f["risk"]) if f.get("risk") else ""}<b>{esc(f["agency"])}</b>'
+            f'<div>{esc(f["point"])}</div>'  # 확인 방법은 이 문장과 겹쳐 화면에서는 뺀다(보고서·원본에는 남음)
             + (f'<div class="e">위험도 이유: {esc(f["risk_reason"])}</div>' if f.get("risk_reason") else "")
-            + f'<div class="e">근거: {esc(f["evidence"])}</div><div class="e">확인: {esc(f["check"])}</div></li>' for f in items) + "</ol>"
+            + f'<div class="e">근거: {esc(f["evidence"])}</div></li>' for f in items) + "</ol>"
     else:
         body = "<div>확인할 점 없음 — 아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
     note = (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'
