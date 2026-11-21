@@ -157,7 +157,7 @@ with st.sidebar:
 head = st.columns([3, 2])
 with head[0]:
     st.markdown("#### 🧾 W07 판매장려금 지급통제")
-    st.caption("Corevia 대리점 판매장려금 · 규칙은 시스템, 1차 판단은 AI, 최종 결정은 사람")
+    st.caption("&nbsp;")
 with head[1]:
     text = dict(SCENES)[scene]
     if text:
@@ -251,15 +251,14 @@ elif page == PAGES[1]:
                 "JOIN claim c ON c.rebate_id=l.rebate_id WHERE l.work_id=? ORDER BY l.rebate_id", (wid,))
     evals = {l["rebate_id"]: s.claim_eval(l["rebate_id"], l["run_id"]) for l in lines}
 
-    st.markdown(f'<div class="w-small">{wid} · {w["kind"]} · 담당 {w["assignee"]} · 기한 {w["due_date"] or "-"} '
-                f'{ui.due_chip(w["due_date"], today, is_open)} · 상태 {w["status"]}'
-                + (f' · 상위 작업 {w["parent_work_id"]}' if w["parent_work_id"] else "") + "</div>", unsafe_allow_html=True)
+    st.markdown(f'<div class="w-small">{wid} · 담당: {w["assignee"]} '
+                f'{ui.due_chip(w["due_date"], today, is_open)}</div>', unsafe_allow_html=True)
 
     if kind == WorkKind.승인:  # 결재선은 한 줄로 (C12: 한도 초과 = 영업지원팀 상신 → 영업임원 승인)
         two_step = final_approver(w) != config.TEAM_SALES_SUPPORT
         at_submit = d.get("단계") == "상신"
         done = (w["decision"] or w["status"])
-        steps = ["판정 ✅", "AI 1차 검토 + 검증 ✅"]
+        steps = []
         if two_step:
             steps.append(f"{config.TEAM_SALES_SUPPORT} 상신 " + ("⏳" if at_submit and is_open else "✅"))
             steps.append(f"{final_approver(w)} 승인 " + ("·" if at_submit and is_open else "⏳" if is_open else f"✅ {done}"))
@@ -291,15 +290,13 @@ elif page == PAGES[1]:
                 f'{ui.chip("사실 정확도 " + r["fact_conf"], ui.conf_color(r["fact_conf"]))}'
                 f'{ui.chip("권고 확신 " + r["rec_conf"], ui.conf_color(r["rec_conf"]))}'
                 f'{ui.chip("검증 " + r["verdict"], "grn" if r["verdict"] == "통과" else "yel" if r["verdict"] == "사람 확인" else "red")}'
-                f'<span class="w-small"> 추천만, 결정은 담당자 · {ui.esc(r["source"])}</span>'
                 f'<ul>{"".join(f"<li>{ui.esc(b)}</li>" for b in bullets[:6] if b)}</ul>'
                 + (f'<div class="w-small">권고 근거: {ui.esc(brief["권고"])}</div>' if brief.get("권고") else "")
                 + '</div>', unsafe_allow_html=True)
             if facts.get("options"):
                 st.markdown("**선택지별 결과** <span class='w-small'>(시스템 계산)</span>", unsafe_allow_html=True)
                 st.markdown("\n".join(f"- **{o['choice']}** — {o['result']}" for o in facts["options"]))
-            label = "AI 결재 브리핑 전체(원본, 수정 불가) · " if brief else ""
-            with st.expander(f"{label}반대 해석 · 자료 한계 · 검증 {sum(c['ok'] for c in v['checks'])}/{len(v['checks'])} 통과 · 신뢰도 이유"):
+            with st.expander(f"AI 판단 근거 (검증 결과 {sum(c['ok'] for c in v['checks'])}/{len(v['checks'])} 통과)"):
                 if brief:
                     st.markdown(f"**왜 왔는지** — {brief.get('왜 왔는지', '')}")
                     if brief.get("연결 경로"):
@@ -310,7 +307,7 @@ elif page == PAGES[1]:
                     st.markdown("**자료 한계**\n" + "\n".join(f"- {t}" for t in j["limits"]))
                 st.markdown("**검증 결과**")
                 for c in v["checks"]:
-                    st.markdown(f"{'✅' if c['ok'] else '❌'} **{c['name']}** — {c['detail']}")
+                    st.markdown(ui.check_line(c))
                 st.markdown("**신뢰도 이유**\n" + "\n".join(f"- {t}" for t in v["reasons"]))
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 검사 규칙 {v['prompt_version']} · AI 기록 {r['ai_id']} · "
                            f"입력 기록 {r['input_key']} · 신뢰도는 AI 자기 평가가 아니라 검사 결과로 코드가 계산")

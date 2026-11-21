@@ -81,6 +81,32 @@ def due_chip(due: str | None, today: date, is_open: bool = True) -> str:
     return chip(label, "yel" if d <= 2 else "blu")
 
 
+# 검증 항목을 담당자 말로 (화면 표시만 바꾼다. 검사 이름은 테스트·이력에서 그대로 쓴다)
+CHECK_PLAIN = {
+    "형식": "답 형식이 맞음",
+    "사람 확정 표시(M4)": "최종 결정은 사람이 하도록 표시됨",
+    "규칙 바닥선": "회사 규칙보다 느슨하게 추천하지 않음",
+    "숫자 대조": "AI가 쓴 금액·숫자가 실제 데이터와 같음",
+    "인용 대조": "AI가 든 건 번호가 실제로 있음",
+    "금지 표현(M6)": "'부정'처럼 단정하는 말이 없음",
+    "고정 문구: 정황 ≠ 부정": "정황일 뿐 부정이 아니라고 밝힘",
+    "고정 문구: 과거 건 현재 기준": "과거 건을 현재 기준으로 봤다고 밝힘",
+    "자료 한계 칸": "자료로 알 수 없는 점을 적음",
+    "항목 대조(G39)": "질문별 답함·미답 분류가 실제와 맞음",
+    "조건 목록(G34)": "승인 조건이 허용된 목록 안에 있음",
+    "결재 브리핑 칸": "결재 브리핑 칸을 다 채움",
+    "반대 해석(G33)": "반대로 볼 여지도 적음",
+    "계좌번호 대조(코드)": "첨부 계좌번호를 정정 값과 대조함",
+}
+
+
+def check_line(c: dict) -> str:
+    """✅ 쉬운 말 한 줄. 통과하지 못한 항목만 이유를 붙인다."""
+    name = c["name"]
+    plain = CHECK_PLAIN.get(name) or ("검증 AI 지적: " + name.split(". ", 1)[-1] if name.startswith("L2 ") else name)
+    return f"✅ {plain}" if c["ok"] else f"❌ {plain} — {c['detail']}"
+
+
 def detail(w) -> dict:
     return json.loads(w["detail"])
 
