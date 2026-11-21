@@ -12,3 +12,6 @@ data/session/
 # 비밀 정보 (Claude API 키 등) — 절대 저장소에 올리지 않음
 .env
 .streamlit/secrets.toml
+
+# AI 같은 입력 저장 답 (시연용 답은 data/scenario 쪽에 따로 보관)
+data/ai_cache/

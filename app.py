@@ -194,7 +194,8 @@ if page == PAGES[0]:
         rows.append({"작업": w["work_id"], "종류": w["kind"], "제목": w["title"], "담당": w["assignee"],
                      "내 일": "★" if w["assignee"] == role else "", "건수": n, "금액": won(amt), "_amt": amt,
                      "기한": w["due_date"], "D-day": dday(w["due_date"], today), "상태": w["status"],
-                     "AI 추천": r["recommendation"] if r else ""})
+                     "AI 추천": r["recommendation"] if r else "",
+                     "AI 신뢰도": f"사실 {r['fact_conf']} · 권고 {r['rec_conf']}" if r else ""})
     rows.sort(key=lambda x: (x["기한"] or "9999", -x["_amt"]))
     if rows:
         st.dataframe(pd.DataFrame(rows).drop(columns="_amt"), hide_index=True, width="stretch")
@@ -239,7 +240,8 @@ elif page == PAGES[1]:
         steps = st.columns(5 if two_step else 4)
         steps[0].container(border=True).markdown("**판정**  \n시스템 · 규칙 R1~R10  \n✅ 완료")
         r = ai_of(s, wid)
-        steps[1].container(border=True).markdown(f"**1차 검토**  \nAI(가짜)  \n💬 {r['recommendation'] if r else '-'}")
+        steps[1].container(border=True).markdown(f"**1차 검토**  \nAI(가짜) + 검증  \n💬 {r['recommendation'] if r else '-'}"
+                                                         + (f" · {r['verdict']}" if r else ""))
         done = "✅ " + (w["decision"] or w["status"])
         if two_step:
             at_submit = d.get("단계") == "상신"
@@ -292,13 +294,34 @@ elif page == PAGES[1]:
         r = ai_of(s, wid)
         if r:
             j = json.loads(r["raw_json"])
+            v = json.loads(r["verify_json"])
+            badge = {"높음": "🟢", "중간": "🟡", "낮음": "🔴", "없음": "⚪"}
             with st.container(border=True):
-                st.markdown("🤖 **AI 1차 검토** · 가짜 AI(규칙 기반 예시 문구) · 추천만 하고 결정은 사람")
-                st.markdown(f"추천: **{j['recommendation']}** (확신 {j['confidence']})")
+                st.markdown(f"🤖 **AI 1차 검토** · {r['source']} · 추천만 하고 결정은 사람(M4)")
+                st.markdown(f"추천: **{j['recommendation']}**")
+                c1, c2, c3 = st.columns(3)
+                c1.metric("검증", v["verdict"])
+                c2.metric("사실 정확도", f"{badge.get(r['fact_conf'], '')} {r['fact_conf']}")
+                c3.metric("권고 확신", f"{badge.get(r['rec_conf'], '')} {r['rec_conf']}")
                 st.write(j["summary"])
+                if j.get("counter"):
+                    st.markdown("**반대 해석 (G33)**")
+                    for t in j["counter"]:
+                        st.markdown(f"- {t}")
+                if j.get("limits"):
+                    st.markdown("**자료 한계**")
+                    for t in j["limits"]:
+                        st.markdown(f"- {t}")
                 st.caption("근거 규칙: " + ", ".join(j["rules"]))
                 if j["missing_info"]:
                     st.caption("부족한 정보: " + ", ".join(j["missing_info"]))
+                with st.expander(f"검증 결과 ({sum(c['ok'] for c in v['checks'])}/{len(v['checks'])} 통과) · 왜 이 신뢰도인지"):
+                    for c in v["checks"]:
+                        st.markdown(f"{'✅' if c['ok'] else '❌'} **{c['name']}** — {c['detail']}")
+                    st.markdown("**신뢰도 이유**")
+                    for t in v["reasons"]:
+                        st.markdown(f"- {t}")
+                    st.caption(f"검사 규칙 {v['prompt_version']} · 입력 기록 {r['input_key']} · 신뢰도는 AI 자기 평가가 아니라 검사 결과로 코드가 계산")
 
     hist = s.q("SELECT * FROM audit_log WHERE target_id=? OR (action='건별 결과' AND reason LIKE ?) ORDER BY log_id",
                (wid, f"{wid} %"))

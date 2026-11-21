@@ -293,7 +293,7 @@ class Processor:
                      ("기한 후 회신 · " if late else "") + f"증빙 {len(attachments)}건")
         self.s.set_work_status(w["work_id"], WorkStatus.검토중, Actor.시스템, "시스템", "P4", "회신 접수 → 담당자 검토")
         self.s.set_due(w["work_id"], add_bdays(self.today, config.REVIEW_DAYS), "회신 후 회사 검토 기한 (T4)")
-        self._ai(w["work_id"], ai.review_reply(p.get("text", ""), attachments))
+        self._ai(w["work_id"], "소명요청", self._reply_facts(p.get("text", ""), attachments))
 
     def _bank(self, ev: Event) -> None:
         p = ev.payload
@@ -655,7 +655,7 @@ class Processor:
                                           합계=sum(self.s.claim(l["rebate_id"])["amount"] for l in active))
                 evals = [dict(self.s.claim_eval(l["rebate_id"])) | {"amount": self.s.claim(l["rebate_id"])["amount"]}
                          for l in active]
-                self._ai(wid, ai.review_approval(open_same["title"], evals, self._gaps_by_group()))
+                self._ai(wid, "승인", self._approval_facts(open_same["title"], evals))
                 continue
             again = any(self.s.one("SELECT 1 FROM work_claim l JOIN work_item w ON w.work_id=l.work_id "
                                    "WHERE l.rebate_id=? AND w.kind=?", (c["rebate_id"], str(WorkKind.승인)))
@@ -679,7 +679,7 @@ class Processor:
                                      [(c["rebate_id"], c["judged_run_id"]) for c in claims],
                                      due_date=due, detail=detail, rule="R4·C12" if need == config.TEAM_SALES_EXEC else "R4")
             evals = [dict(self.s.claim_eval(c["rebate_id"])) | {"amount": c["amount"]} for c in claims]
-            self._ai(wid, ai.review_approval(title, evals, self._gaps_by_group()))
+            self._ai(wid, "승인", self._approval_facts(title, evals))
 
     def _gaps_by_group(self) -> dict[str, tuple[int, int]]:
         out = {}
@@ -689,13 +689,61 @@ class Processor:
             out[r["group_id"]] = (r["n"], r["amt"])
         return out
 
-    def _ai(self, work_id: str, review: dict) -> None:
+    def _approval_facts(self, title: str, evals: list[dict]) -> dict:
+        """AI에게 줄 사실 (§4.11). 숫자는 모두 시스템 값이고, 검증(verify.py)은 이 값으로 대조한다."""
+        flags = sorted({f for e in evals for f in e["flags"].split(", ") if f})
+        gaps = self._gaps_by_group()
+        claims, groups = [], {}
+        for e in sorted(evals, key=lambda e: e["rebate_id"]):
+            c = self.s.claim(e["rebate_id"])
+            claims.append({"rebate_id": e["rebate_id"], "agency_id": c["agency_id"], "period": c["period_ym"],
+                           "amount": e["amount"], "group_id": e["group_id"], "flags": [f for f in e["flags"].split(", ") if f]})
+            if e["group_id"] and e["group_id"] not in groups:
+                n, amt = gaps.get(e["group_id"], (0, 0))
+                groups[e["group_id"]] = {"group_id": e["group_id"], "members": e["group_members"].split(", "),
+                                         "group_sum": e["group_sum"], "required_approver": e["required_approver"],
+                                         "gap_count": n, "gap_amount": amt}
+        ar = sum(e["overdue_ar"] for e in evals if e["group_id"] is None) + sum(
+            {e["group_id"]: e["overdue_ar"] for e in evals if e["group_id"]}.values())
+        deposits = []
+        if engine.FLAG_DEPOSIT in flags and self.result:
+            agencies = {c["agency_id"] for c in claims if engine.FLAG_DEPOSIT in c["flags"]}
+            agencies |= {m for g in groups.values() for m in g["members"]}
+            for p in sorted({c["period"] for c in claims}):
+                for d in self.result.evidence_by_period.get(p, []):
+                    if (d.payer_agency in agencies or set(d.account_owners) & agencies) and                             d.deposit_id not in {x["deposit_id"] for x in deposits}:
+                        deposits.append({"deposit_id": d.deposit_id, "payer": d.payer_agency,
+                                         "amount": d.amount, "account_owners": list(d.account_owners)})
+        signals = ["입금계좌 정황"] if deposits else []
+        limits = []
+        past = sum(g["gap_count"] for g in groups.values())
+        if past:
+            limits.append("승인 당시 마스터 이력 없음(D1): 1~5월 건은 현재 마스터 기준으로 다시 본 결과")
+        if deposits:
+            limits.append(f"입금 기록은 일부만 있음(입금 파일 {len(self.deposits)}건)")
+        return {"title": title, "count": len(evals), "total": sum(e["amount"] for e in evals),
+                "threshold": engine.THRESHOLD_KRW, "flags": flags, "claims": claims, "groups": list(groups.values()),
+                "overdue_ar": ar, "deposits": deposits, "deposit_file_rows": len(self.deposits),
+                "reference_signals": signals, "evidence_rows": len(deposits) if deposits else None,
+                "past_gap_count": past, "limits": limits, "floor": ai.floor_approval(set(flags))}
+
+    def _reply_facts(self, text: str, attachments: list[str]) -> dict:
+        return {"text": text, "attachments": attachments, "limits": [], "floor": ai.floor_reply(text, attachments)}
+
+    def _ai(self, work_id: str, kind: str, facts: dict) -> None:
+        """AI 1차 검토 → 검증 단계 → 저장. 결과는 추천일 뿐이고 결정은 사람이 한다(M4)."""
+        res = ai.run(kind, facts)
+        review, v = res["answer"], res["verify"]
         ai_id = self.s.next_id("AI", "ai_review", "ai_id")
-        self.s.x("INSERT INTO ai_review VALUES (?,?,?,?,?,?,?,?)",
-                 (ai_id, work_id, config.AI_MODE, ai.MODEL_FAKE, self.s.event_id, self.today.isoformat(),
-                  review["recommendation"], json.dumps(review, ensure_ascii=False, sort_keys=True)))
-        self.s.audit(Actor.AI, ai.MODEL_FAKE, "AI 1차 검토", "작업", work_id, None, review["recommendation"], "J12",
-                     review["summary"][:200], ai_id=ai_id)
+        self.s.x("INSERT INTO ai_review VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (ai_id, work_id, config.AI_MODE, res["model"], self.s.event_id, self.today.isoformat(),
+                  review["recommendation"], json.dumps(review, ensure_ascii=False, sort_keys=True),
+                  res["source"], v["verdict"], v["fact_accuracy"], v["rec_confidence"],
+                  json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str),
+                  json.dumps(v, ensure_ascii=False, sort_keys=True), res["key"]))
+        self.s.audit(Actor.AI, res["model"], "AI 1차 검토", "작업", work_id, None, review["recommendation"], "J12",
+                     f"검증 {v['verdict']} · 사실 정확도 {v['fact_accuracy']} · 권고 확신 {v['rec_confidence']} · "
+                     + review["summary"][:150], ai_id=ai_id)
 
     def _reject_claim(self, rid: str, by: str, reason: str) -> None:
         for o in self.s.open_works_of_claim(rid):

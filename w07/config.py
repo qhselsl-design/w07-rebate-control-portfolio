@@ -42,5 +42,6 @@ TEAM_AR = "채권관리팀"  # R7 확장 [가정]
 # 기한 경과 시 올라가는 담당 [가정]: 원본에 규정 없음. 영업 쪽은 영업임원, 그 밖은 내부통제 담당으로 둔다
 ESCALATE_TO = {TEAM_SALES_SUPPORT: TEAM_SALES_EXEC, TEAM_SALES_EXEC: "내부통제담당", TEAM_AR: "내부통제담당"}
 
-# AI (J12): 11/19는 가짜(규칙 기반 문장). 실제 API는 12/1~12/3 교체
+# AI (J12, G42): 11/21은 가짜(규칙 기반 문장) + 검증 단계(verify.py). 11/22 Gemini 연결
 AI_MODE = "가짜"
+AI_CACHE_DIR = APP_DIR / "data" / "ai_cache"  # 같은 입력은 저장한 답을 쓴다 (git 제외, 시연용 답은 따로 보관)

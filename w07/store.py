@@ -64,7 +64,9 @@ CREATE TABLE work_claim (
 );
 CREATE TABLE ai_review (
     ai_id TEXT PRIMARY KEY, work_id TEXT NOT NULL, mode TEXT NOT NULL, model TEXT NOT NULL,
-    event_id TEXT NOT NULL, biz_date TEXT NOT NULL, recommendation TEXT NOT NULL, raw_json TEXT NOT NULL
+    event_id TEXT NOT NULL, biz_date TEXT NOT NULL, recommendation TEXT NOT NULL, raw_json TEXT NOT NULL,
+    source TEXT NOT NULL, verdict TEXT NOT NULL, fact_conf TEXT NOT NULL, rec_conf TEXT NOT NULL,
+    facts_json TEXT NOT NULL, verify_json TEXT NOT NULL, input_key TEXT NOT NULL
 );
 CREATE TABLE payment (
     payment_id TEXT PRIMARY KEY, rebate_id TEXT NOT NULL, amount INTEGER NOT NULL, account TEXT,
