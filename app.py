@@ -189,9 +189,7 @@ if page == PAGES[0]:
             ai_part = " · 규칙 추천 " + ui.chip(r["recommendation"], ui.rec_color(r["recommendation"]))
             pt = s.one("SELECT status, findings_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid_,))
             if pt and pt["status"] in ("AI", "저장한 답") and json.loads(pt["findings_json"]):
-                top = ui.points_top(pt)
-                ai_part += (" · " + ui.chip(f"AI 확인할 점 {len(json.loads(pt['findings_json']))}개"
-                                            + (f" · 최고 위험도 {top}" if top else ""), ui.RISK_COLOR.get(top, "gry")))
+                ai_part += " · " + ui.chip(f"AI 확인할 점 {len(json.loads(pt['findings_json']))}개", "gry")
         elif r:
             ai_part = (" · AI 추천 " + ui.chip(f"{r['recommendation']} · 확신 {r['rec_conf']}", ui.rec_color(r["recommendation"])))
         with st.container(border=True):
