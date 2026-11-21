@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import ai, config, engine
+from . import ai, attachments, config, engine
 from .enums import (
     DECISIONS_BY_KIND,
     OPEN_WORK,
@@ -959,14 +959,53 @@ class Processor:
                 "past_gap_count": past, "limits": limits, "floor": ai.floor_approval(set(flags))}
 
     def _reply_facts(self, d: dict) -> dict:
-        """회신 판단에 줄 사실: 질문별 상태·답·증빙 (상태는 코드가 정한 값, AI는 바꿀 수 없음)."""
-        qs = [{k: q[k] for k in ("id", "type", "agency", "text", "status", "answer", "files", "evidence", "trigger")}
-              for q in d.get("questions", [])]
+        """회신 판단에 줄 사실: 질문별 상태·답·증빙 (상태는 코드가 정한 값, AI는 바꿀 수 없음).
+        실제로 올린 파일(attachments 참조)은 files에 따로 적고, 보관 뒤 내용이 바뀐 파일은 증빙으로 치지 않는다.
+        파일 내용과 맞춰 볼 정정 내용(전·후 값, 발생일·적용일, 상호·대표자)도 함께 준다."""
+        qs, files = [], []
+        for q0 in d.get("questions", []):
+            q = {k: q0[k] for k in ("id", "type", "agency", "text", "status", "answer", "files", "evidence", "trigger")}
+            usable, tampered = [], []
+            for f in q["files"]:
+                if not attachments.is_ref(f):
+                    usable.append(f)
+                    continue
+                item = attachments.parse(f)[0]
+                files.append({"질문": q["id"], "name": item["name"], "sha256": item["sha256"], "상태": item["status"],
+                              "내용 전달": item["status"] == attachments.OK})
+                (tampered if item["status"] == attachments.TAMPERED else usable).append(item["name"])
+            q["files"] = usable
+            if tampered:
+                q["tampered"] = tampered
+            qs.append(q)
         last = (d.get("replies") or [{}])[-1]
         trig = [q for q in qs if q["trigger"]] or qs
         floor = "인정" if trig and all(q["status"] == "답함" and q["files"] for q in trig) else "추가자료 요청"
-        return {"text": last.get("text", ""), "attachments": last.get("attachments", []), "questions": qs,
-                "correction": bool(d.get("correction_events")), "limits": [], "floor": floor}
+        limits = [f"보관 뒤 내용이 바뀐 첨부: {', '.join(n for q in qs for n in q.get('tampered', []))} (증빙에서 제외)"]             if any(q.get("tampered") for q in qs) else []
+        out = {"text": last.get("text", ""), "attachments": [attachments.display(a) for a in last.get("attachments", [])],
+               "questions": qs, "correction": bool(d.get("correction_events")), "limits": limits, "floor": floor}
+        if files:
+            out["files"] = files
+        detail = self._correction_detail(d.get("correction_events") or [])
+        if detail:
+            out["correction_detail"] = detail
+        return out
+
+    def _correction_detail(self, event_ids: list[str]) -> list[dict]:
+        """정정 사건의 바뀐 값 (첨부 파일 대조용). 원본 값은 마스터 이력에서 가져온다."""
+        names = {"name": "상호", "representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
+        allv = list(self.ds.agencies) + self.corrections
+        out = []
+        for a in [x for x in self.corrections if x.event_id in set(event_ids)]:
+            prev = max((x for x in allv if x.agency_id == a.agency_id and x.valid_from < a.valid_from),
+                       key=lambda x: x.valid_from, default=None)
+            row = self.s.one("SELECT occurred_at FROM event WHERE event_id=?", (a.event_id,))
+            for k, nm in names.items():
+                if prev is not None and getattr(prev, k) != getattr(a, k):
+                    out.append({"대리점": a.agency_id, "상호": a.name, "대표자": a.representative, "항목": nm,
+                                "전": getattr(prev, k), "후": getattr(a, k), "적용일": a.valid_from.isoformat(),
+                                "발생일": row["occurred_at"] if row else None})
+        return out
 
     def _ai(self, work_id: str, kind: str, facts: dict) -> None:
         """AI 1차 검토 → 검증 단계 → 저장. 결과는 추천일 뿐이고 결정은 사람이 한다(M4)."""

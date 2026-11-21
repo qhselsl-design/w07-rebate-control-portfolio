@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import os
+import tomllib
 from datetime import date
 from pathlib import Path
 
@@ -42,9 +44,37 @@ TEAM_AR = "채권관리팀"  # R7 확장 [가정]
 # 기한 경과 시 올라가는 담당 [가정]: 원본에 규정 없음. 영업 쪽은 영업임원, 그 밖은 내부통제 담당으로 둔다
 ESCALATE_TO = {TEAM_SALES_SUPPORT: TEAM_SALES_EXEC, TEAM_SALES_EXEC: "내부통제담당", TEAM_AR: "내부통제담당"}
 
-# AI (J12, G42): 11/21은 가짜(규칙 기반 문장) + 검증 단계(verify.py). 11/22 Gemini 연결
-AI_MODE = "가짜"
+# AI (J12, C20): '가짜'(규칙 기반 문장) 또는 'gemini'(11/22 연결). 결과는 모두 검증 단계(verify.py)를 거친다.
+# 값은 환경변수 → .env → .streamlit/secrets.toml → 기본값 순서로 읽는다. 키는 코드·저장소에 쓰지 않는다.
+ENV_FILE = APP_DIR / ".env"
+SECRETS_FILE = APP_DIR / ".streamlit" / "secrets.toml"
+
+
+def _setting(name: str, default: str = "") -> str:
+    if os.environ.get(name):
+        return os.environ[name]
+    try:
+        for line in ENV_FILE.read_text(encoding="utf-8-sig").splitlines():
+            k, sep, v = line.partition("=")
+            if sep and k.strip() == name and not k.strip().startswith("#"):
+                return v.strip().strip('"').strip("'") or default
+    except OSError:
+        pass
+    try:
+        with SECRETS_FILE.open("rb") as f:
+            return str(tomllib.load(f).get(name) or default)
+    except (OSError, tomllib.TOMLDecodeError):
+        return default
+
+
+AI_MODE = _setting("W07_AI_MODE", "가짜")  # '가짜' 또는 'gemini'
+GEMINI_API_KEY = _setting("GEMINI_API_KEY")
+GEMINI_MODEL = _setting("GEMINI_MODEL", "gemini-3.5-flash-lite")  # 1차 (C20). 품질이 부족하면 3.8 Flash
+AI_REPEATS = int(_setting("W07_AI_REPEATS", "2"))  # L3 반복 비교 횟수 (영업임원 결재 같은 중요한 건만, §4.11)
+AI_L2 = _setting("W07_AI_L2", "true").strip().lower() in ("true", "1", "yes")  # L2 검증 AI 켜기
 AI_CACHE_DIR = APP_DIR / "data" / "ai_cache"  # 같은 입력은 저장한 답을 쓴다 (git 제외, 시연용 답은 따로 보관)
+# 소명 증빙 첨부 파일 보관함 (git 제외). 내용 해시 이름으로 한 번만 쓰고 읽기 전용. 테스트는 환경변수로 임시 폴더를 쓴다
+ATTACH_DIR = Path(os.environ.get("W07_ATTACH_DIR") or APP_DIR / "data" / "attachments")
 
 # C19 G-01 그룹 결재 (AI위임방안 §4.11)
 # G34 조건부 승인 조건 목록. '기타'는 "기타: 내용 / 충족 기준: 기준" 형식으로 충족 기준을 함께 적는다
