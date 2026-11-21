@@ -1,7 +1,6 @@
 """Gemini 연결 시험 (11/22, C20). 실제 API는 부르지 않고 ai._call을 바꿔 끼운다.
 
-검사: 결과 형식·출처 표시, 같은 입력 저장 답(다시 만들 때 호출 없음), 규칙보다 느슨하면 버림,
-L2 검증 AI 지적 → 1회 다시 씀, L3 반복 결론이 다르면 신뢰도 낮음, 호출 실패 → 규칙 문장,
+검사: 승인 건은 시스템 규칙 추천만(AI 호출 없음), AI가 찾은 확인할 점의 숫자·번호 대조와 저장 답, 호출 실패해도 결재 진행,
 첨부 파일 내용·정정 값 전달, 보관 뒤 바뀐 파일은 보내지 않고 증빙에서 뺌, 입력할 때 없는 파일 거부.
 실행: python -m unittest discover -s tests -t .
 """
@@ -13,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.test_workflow import S2_CORRECT, build, ev
-from w07 import ai, attachments, config, session
+from tests.test_workflow import DS, S2_CORRECT, build, ev
+from w07 import ai, attachments, config, session, verify, workflow
 from w07.enums import EventType
 from w07.workflow import scenario_events
 
@@ -24,13 +23,15 @@ PDF = b"%PDF-1.4 [synthetic] account change confirmation " + os.urandom(8)
 class FakeGemini:
     """작성 AI는 규칙 초안을 그대로 돌려주고(검사 통과용), 검증 AI는 기본으로 모두 통과."""
 
-    def __init__(self, writer=None, checker=None):
+    def __init__(self, writer=None, checker=None, points=None):
         self.calls = []
-        self.writer, self.checker = writer, checker
+        self.writer, self.checker, self.points = writer, checker, points
 
     def __call__(self, system, prompt, schema, blobs=None, temperature=0.0):
         body = json.loads(prompt)
         self.calls.append({"system": system, "body": body, "blobs": blobs or [], "temperature": temperature})
+        if system == ai.POINTS_SYSTEM:
+            return (self.points or (lambda b: {"findings": []}))(body)
         if system == ai.CHECKER:
             return (self.checker or (lambda b: {"items": [{"no": n, "ok": True, "reason": "문제 없음"} for n in range(1, 7)],
                                                 "verdict": "통과"}))(body)
@@ -66,72 +67,86 @@ class GeminiCase(unittest.TestCase):
         return fake
 
 
-class TestApproval(GeminiCase):
-    def test_result_source_and_cache(self):
-        g = self.use(FakeGemini())
+def finding(s, wid):
+    return s.one("SELECT * FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC", (wid,))
+
+
+def hist_pick(body):
+    """이력표에서 실제 값 하나를 골라 근거로 쓴다(검사 통과용)."""
+    a = body["대리점 이력"][0]
+    row = a["회차"][0]
+    return a["대리점"], row
+
+
+class TestApprovalRuleAndPoints(GeminiCase):
+    """11/22: 승인 건은 AI 추천 없이 시스템 규칙 추천만. AI는 '확인할 점'만 찾는다(지시문에 패턴 예시 없음)."""
+
+    def points(self, body):
+        aid, row = hist_pick(body)
+        return {"findings": [
+            {"agency": aid, "point": "지난 회차와 비교해 볼 점", "evidence": f"{row['월']} 장려금 {row['장려금']:,}원, 장려율 {row['장려율%']}%",
+             "check": "산정 내역 확인"},
+            {"agency": aid, "point": "지어낸 숫자", "evidence": "장려금 123,456,789원", "check": "-"},
+            {"agency": "D-999", "point": "없는 대리점", "evidence": "-", "check": "-"}]}
+
+    def test_approval_uses_rule_only(self):
+        g = self.use(FakeGemini(points=self.points))
         s = build()
-        r, ans, v = review(s, "AP-0003")
-        self.assertEqual((r["source"], r["verdict"], ans["needs_human"]), ("Gemini", "통과", True))
-        self.assertTrue(r["model"].startswith("Gemini "))
-        self.assertTrue(ans["brief"]["왜 왔는지"])  # 코드가 정한 칸은 규칙 값 유지
-        self.assertIn("L2 검증 AI 통과", v["reasons"])
-        # AP-0003(영업임원 결재): 작성 1 + 반복 2 + 검증 1. 정상 묶음 AP-0001·0002는 작성 1씩, 검증 없음
-        self.assertEqual((len(g.writers()), len(g.checkers())), (5, 1))
-        self.assertEqual(sorted(c["temperature"] for c in g.writers()), [0.0, 0.0, 0.0, 0.7, 0.7])
+        r, ans, _ = review(s, "AP-0003")
+        self.assertEqual((r["source"], r["model"], ans["recommendation"]), ("시스템 규칙", "시스템 규칙", "조건부승인"))
+        self.assertEqual([c for c in g.writers() if c["body"].get("검토 종류") == "승인"], [])  # 승인 건 AI 추천 호출 없음
+        self.assertTrue(ans["brief"]["왜 왔는지"])
+
+    def test_points_checked_kept_and_dropped(self):
+        g = self.use(FakeGemini(points=self.points))
+        s = build()
+        f = finding(s, "AP-0003")
+        self.assertEqual(f["status"], "AI")
+        kept, dropped = json.loads(f["findings_json"]), json.loads(f["dropped_json"])
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(sorted(len(x["why"]) > 0 for x in dropped), [True, True])
+        self.assertTrue(any("없는 금액" in x["why"] for x in dropped))
+        self.assertTrue(any("없는 대리점" in x["why"] for x in dropped))
+        self.assertIn("마스터 변경", f["scope"])
+        self.assertNotIn("장려율이 꾸준히", ai.POINTS_SYSTEM)  # 지시문에 패턴 예시를 넣지 않는다
         n = len(g.calls)
         s2 = build()
-        self.assertEqual(len(g.calls), n)  # 다시 만들어도 호출 없음
-        self.assertEqual(review(s2, "AP-0003")[0]["source"], "Gemini(저장한 답)")
+        self.assertEqual(len(g.calls), n)  # 같은 이력표는 저장한 답
+        self.assertEqual(finding(s2, "AP-0003")["status"], "저장한 답")
 
-    def test_looser_than_rule_is_discarded(self):
-        def loose(body, got, t):
-            return dict(got, recommendation="승인") if body["사실"].get("options") else got
-        self.use(FakeGemini(writer=loose))
-        r, ans, v = review(build(), "AP-0003")
-        self.assertEqual((r["source"], ans["recommendation"]), ("규칙 문장(검사 실패)", "조건부승인"))
-        self.assertIn("규칙 바닥선", json.dumps(v["discarded"], ensure_ascii=False))
-
-    def test_l2_finding_triggers_one_rewrite(self):
-        seen = []
-
-        def checker(body):
-            seen.append(1)
-            bad = len(seen) == 1
-            return {"items": [{"no": 4, "ok": not bad, "reason": "승인 당시 관련자였다고 단정" if bad else "문제 없음"}],
-                    "verdict": "수정 필요" if bad else "통과"}
-        g = self.use(FakeGemini(checker=checker))
-        r, ans, v = review(build(), "AP-0003")
-        self.assertEqual(r["verdict"], "통과")
-        self.assertEqual(v["reasons"][0], "검사 지적 후 1회 다시 씀")
-        self.assertTrue(any("승인 당시 관련자였다고 단정" in str(c["body"].get("검사 지적")) for c in g.writers()))
-
-    def test_l2_severe_finding_left_goes_to_human_with_low_confidence(self):
-        always_bad = lambda b: {"items": [{"no": 3, "ok": False, "reason": "그룹 합산 해제를 권함"}], "verdict": "수정 필요"}
-        self.use(FakeGemini(checker=always_bad))
-        r, ans, v = review(build(), "AP-0003")
-        self.assertEqual((r["verdict"], r["rec_conf"]), ("사람 확인", "낮음"))
-
-    def test_l2_citing_unknown_id_is_ignored(self):
-        ghost = lambda b: {"items": [{"no": 1, "ok": False, "reason": "RB-99999 근거 없음"}], "verdict": "수정 필요"}
-        self.use(FakeGemini(checker=ghost))
-        r, _, _ = review(build(), "AP-0003")
-        self.assertEqual(r["verdict"], "통과")
-
-    def test_repeats_disagree_lowers_confidence(self):
-        def shaky(body, got, t):
-            return dict(got, recommendation="보류") if t > 0 and body["사실"].get("options") else got
-        self.use(FakeGemini(writer=shaky))
-        r, _, v = review(build(), "AP-0003")
-        self.assertEqual(r["rec_conf"], "낮음")
-        self.assertTrue(any("의견 갈림" in x for x in v["reasons"]))
-
-    def test_call_failure_uses_rule_sentence(self):
-        def down(*a, **k):
-            raise RuntimeError("503 UNAVAILABLE")
+    def test_points_failure_does_not_block(self):
+        def down(system, *a, **k):
+            if system == ai.POINTS_SYSTEM:
+                raise RuntimeError("503 UNAVAILABLE")
+            return FakeGemini()(system, *a, **k)
         self.use(down)
-        r, ans, v = review(build(), "AP-0003")
-        self.assertEqual((r["source"], r["model"]), ("규칙 문장(AI 실패)", "규칙"))
-        self.assertEqual(ans["recommendation"], "조건부승인")
+        s = build()
+        self.assertEqual(finding(s, "AP-0003")["status"], "실패")
+        self.assertEqual(review(s, "AP-0003")[1]["recommendation"], "조건부승인")
+
+
+class TestScenarioB(GeminiCase):
+    """B 사례(data/scenario/01): 단독 대리점 D-018이 6월 지급 직전 정산계좌 변경. 규칙은 막지 않고, 이력표에 변경이 들어간다."""
+
+    def test_b_change_reaches_points_and_refreshes(self):
+        self.use(FakeGemini())
+        s = workflow.rebuild(":memory:", events=scenario_events(session_file=None), ds=DS)
+        rows = s.q("SELECT * FROM ai_finding WHERE work_id=(SELECT l.work_id FROM work_claim l JOIN claim c "
+                   "ON c.rebate_id=l.rebate_id WHERE c.agency_id='D-018' AND c.period_ym='2026-06' AND l.work_id LIKE 'AP-%') "
+                   "ORDER BY finding_id")
+        before, after = (json.loads(r["facts_json"]) for r in (rows[0], rows[-1]))
+        pick = lambda h: next(a for a in h["대리점 이력"] if a["대리점"] == "D-018")["마스터 변경"]
+        self.assertEqual(pick(before), [])  # 원본적재 때는 변경 전
+        self.assertEqual(pick(after), [{"바뀐 항목": ["정산계좌"], "발생일": "2026-06-24", "적용일": "2026-06-25"}])
+        flags = s.one("SELECT e.flags FROM claim c JOIN claim_eval e ON e.rebate_id=c.rebate_id AND e.run_id=c.last_run_id "
+                      "WHERE c.agency_id='D-018' AND c.period_ym='2026-06'")["flags"]
+        self.assertNotIn("정보변경소명필요", flags)  # R9는 그룹 이탈만 본다 → 규칙은 막지 않음
+
+    def test_won_check_ignores_wonbon(self):
+        hist = {"대리점 이력": [{"대리점": "D-001", "회차": [{"월": "2026-05", "장려금": 1000, "원본 상태": "반려"}], "마스터 변경": []}]}
+        keep, dropped = verify.check_points(hist, [{"agency": "D-001", "point": "2026-05 원본 상태 반려", "evidence": "2026-05 원본 상태",
+                                                    "check": "반려 사유 확인"}])
+        self.assertEqual((len(keep), dropped), (1, []))
 
 
 def trigger_id(s):
@@ -229,8 +244,9 @@ class TestSubmitRace(unittest.TestCase):
 class TestFakeModeUntouched(unittest.TestCase):
     def test_fake_mode_never_calls_gemini(self):
         with mock.patch.object(ai, "_call", side_effect=AssertionError("가짜 모드에서 호출됨")):
-            r, _, _ = review(build(), "AP-0003")
-        self.assertEqual(r["source"], "가짜 AI(규칙 문장)")
+            s = build()
+        self.assertEqual(review(s, "AP-0003")[0]["source"], "시스템 규칙")
+        self.assertEqual(finding(s, "AP-0003")["status"], "미연결")
 
 
 if __name__ == "__main__":

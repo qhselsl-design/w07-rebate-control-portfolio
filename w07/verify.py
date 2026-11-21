@@ -428,3 +428,48 @@ def run_checked(kind: str, facts: dict, produce: Callable[[Optional[list[str]]],
         return {"answer": answer, "verify": v, "source": "규칙 문장(검사 실패)", "model": "규칙", "key": key}
 
     return {"answer": answer, "verify": v, "source": source, "model": model, "key": key}
+
+
+# ---------------------------------------------------------------- 승인 건: AI가 찾은 확인할 점 검사 (11/22)
+
+PCT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+WON_PT = re.compile(r"(\d[\d,]*)\s*원(?!본)")  # '2026-05 원본 상태'의 05를 금액으로 읽지 않게
+DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
+
+
+def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
+    """AI가 찾은 확인할 점을 항목마다 검사한다. 걸린 항목만 빼고(이유를 남김) 나머지는 그대로 쓴다.
+    검사: 형식, 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음."""
+    ints, ids = allowed(hist)
+    raw = json.dumps(hist, ensure_ascii=False, default=str)
+    floats = {float(x) for x in re.findall(r"\d+\.\d+", raw)} | {float(n) for n in ints if n < 1000}
+    dates = set(DATE.findall(raw))
+    agencies = {a["대리점"] for a in hist.get("대리점 이력", [])}
+    keep, dropped = [], []
+    for it in items:
+        if not isinstance(it, dict) or not all(isinstance(it.get(k), str) and it[k].strip()
+                                               for k in ("agency", "point", "evidence", "check")):
+            dropped.append({"item": it, "why": "형식 오류"})
+            continue
+        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check"))
+        bad = []
+        if it["agency"].strip() not in agencies:
+            bad.append(f"이력표에 없는 대리점 {it['agency']}")
+        bad += [f"없는 번호 {x}" for x in sorted(set(CITE.findall(text)) - ids - agencies)]
+        for m in WON_PT.finditer(text):
+            if _num(m.group(1)) not in ints:
+                bad.append(f"이력표에 없는 금액 {m.group(0)}")
+        for m in MAN.finditer(text):
+            n = _num(m.group(1))
+            if not any(a >= 10_000 and (a // 10_000 == n or round(a / 10_000) == n) for a in ints):
+                bad.append(f"이력표에 없는 금액 {m.group(0)}")
+        for m in COUNT.finditer(text):
+            if _num(m.group(1)) not in ints:
+                bad.append(f"이력표에 없는 건수 {m.group(0)}")
+        for m in PCT.finditer(text):
+            if float(m.group(1)) not in floats:
+                bad.append(f"이력표에 없는 비율 {m.group(0)}")
+        bad += [f"이력표에 없는 날짜 {d}" for d in DATE.findall(text) if d not in dates and d[:7] not in dates]
+        bad += [f"단정 표현: {s.strip()[:40]}" for s in _sentences(text) if FORBIDDEN.search(s) and not NEGATION.search(s)]
+        (dropped.append({"item": it, "why": "; ".join(bad)}) if bad else keep.append(it))
+    return keep, dropped

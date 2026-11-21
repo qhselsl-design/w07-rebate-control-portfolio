@@ -506,7 +506,7 @@ class Processor:
         self.s.update_work_detail(wid, 단계="승인", 상신자=by, 상신일=self.today.isoformat(), 상신의견=note or "",
                                   상신={"의견": self.pending_opinion, "판단": note or "", "AI 원본": ai_row["ai_id"] if ai_row else None,
                                        "위험 조건": d.get("위험 조건", [])})
-        self.s.audit(Actor.사람, by, "AI 브리핑 의견", "작업", wid, None, self.pending_opinion, "G32",
+        self.s.audit(Actor.사람, by, "브리핑 의견", "작업", wid, None, self.pending_opinion, "G32",
                      (f"위험 조건({', '.join(d.get('위험 조건', []))}) · 직접 판단: " if d.get("위험 조건") else "")
                      + (note or "")[:150])
         self.s.set_due(wid, add_bdays(self.today, config.EXEC_APPROVAL_DAYS), "상신 → 영업임원 승인 기한")
@@ -805,7 +805,7 @@ class Processor:
 
     # ------------------------------------------------------------ C19 그룹 결재 검사 (AI위임방안 §4.11, G32·G34)
     def _check_c19(self, w, p: dict, decision: Decision, note: Optional[str], condition: Optional[str]) -> None:
-        """상신 의견(G32), 영업임원 사실 확인, AI와 다른 결정의 사유, 조건 목록(G34). 화면이 아니라 처리기에서 막는다."""
+        """상신 의견(G32), 영업임원 사실 확인, 규칙 추천과 다른 결정의 사유, 조건 목록(G34). 화면이 아니라 처리기에서 막는다."""
         wid, d = w["work_id"], json.loads(w["detail"])
         self.pending_opinion, self.pending_c19 = None, None
         ai_row = self.s.one("SELECT * FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (wid,))
@@ -819,7 +819,7 @@ class Processor:
         if decision == Decision.상신:
             op = (p.get("opinion") or "").strip()
             if op not in config.OPINIONS:
-                raise WorkflowError(f"{wid}: 상신에는 AI 브리핑에 대한 의견(동의/수정/반대)이 필요합니다 (G32)")
+                raise WorkflowError(f"{wid}: 상신에는 브리핑에 대한 의견(동의/수정/반대)이 필요합니다 (G32)")
             risk = d.get("위험 조건", [])
             if risk and len((note or "").strip()) < config.RISK_NOTE_MIN:
                 raise WorkflowError(f"{wid}: 위험 조건 건({', '.join(risk)})은 영업지원팀 직접 판단을 "
@@ -843,10 +843,10 @@ class Processor:
         rec = json.loads(ai_row["raw_json"])["recommendation"] if ai_row else None
         same = rec is None or rec.replace(" ", "") == decision.value.replace(" ", "")
         if not same and not note:
-            raise WorkflowError(f"{wid}: AI 권고({rec})와 다른 결정({decision})에는 사유가 필요합니다 (C19)")
-        self.pending_c19 = {"일치": "AI 권고와 같음" if same else "AI 권고와 다름",
-                            "내용": f"사실 확인 {len(need)}개 · AI 권고 {rec or '-'} → 결정 {decision}"
-                                    + (f" · AI 원본 {ai_row['ai_id']}" if ai_row else "")}
+            raise WorkflowError(f"{wid}: 규칙 추천({rec})와 다른 결정({decision})에는 사유가 필요합니다 (C19)")
+        self.pending_c19 = {"일치": "규칙 추천과 같음" if same else "규칙 추천과 다름",
+                            "내용": f"사실 확인 {len(need)}개 · 규칙 추천 {rec or '-'} → 결정 {decision}"
+                                    + (f" · 브리핑 원본 {ai_row['ai_id']}" if ai_row else "")}
 
     def _check_conditions(self, wid: str, condition: str) -> None:
         """G34: 조건은 목록에서 고르고, 기타는 충족 기준을 함께 적는다. 시스템이 이미 막는 조건은 받지 않는다."""
@@ -863,7 +863,7 @@ class Processor:
                                 f"'기타: 내용 / 충족 기준: 기준' 형식으로 적어야 합니다 (G34)")
 
     def _refresh_briefs(self) -> None:
-        """§4.11 최신 확인: 결정 전 결재의 대상 건이 AI 브리핑을 만들 때와 달라졌으면(정정·보류로 빠짐 등) 다시 만든다.
+        """§4.11 최신 확인: 결정 전 결재의 대상 건이 브리핑을 만들 때와 달라졌으면(정정·보류로 빠짐 등) 다시 만든다.
         이전 브리핑은 지우지 않고 남는다(원본 보존)."""
         for w in self.s.open_works():
             if w["kind"] != WorkKind.승인 or w["decision"] is not None:
@@ -871,8 +871,17 @@ class Processor:
             r = self.s.one("SELECT facts_json FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (w["work_id"],))
             active = self.s.active_lines(w["work_id"])
             now = sorted(l["rebate_id"] for l in active)
-            before = sorted(c["rebate_id"] for c in json.loads(r["facts_json"]).get("claims", [])) if r else None
-            if not active or now == before:
+            claims_before = json.loads(r["facts_json"]).get("claims", []) if r else []
+            before = sorted(c["rebate_id"] for c in claims_before) if r else None
+            if active and now == before:
+                # 대상 건은 그대로여도 이력표(마스터 변경 등)가 바뀌었으면 확인할 점만 다시 찾는다(B 사례가 나중에 들어올 때)
+                pt = self.s.one("SELECT facts_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1",
+                                (w["work_id"],))
+                hist = json.loads(json.dumps(self._history_facts(claims_before), ensure_ascii=False, sort_keys=True, default=str))
+                if pt is None or json.loads(pt["facts_json"]) != hist:
+                    self._points(w["work_id"], {"claims": claims_before})
+                continue
+            if not active:
                 continue
             evals = [dict(self.s.claim_eval(rid)) | {"amount": self.s.claim(rid)["amount"]} for rid in now]
             self._ai(w["work_id"], "승인", self._approval_facts(w["title"], evals))
@@ -1018,14 +1027,68 @@ class Processor:
                   res["source"], v["verdict"], v["fact_accuracy"], v["rec_confidence"],
                   json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str),
                   json.dumps(v, ensure_ascii=False, sort_keys=True), res["key"]))
-        if kind == "승인" and facts.get("fact_checks") is not None and facts.get("options"):
-            risk = list(facts["risk"])
-            if v["rec_confidence"] in ("낮음", "없음") or v["verdict"] in ("사람 확인", "버림"):
-                risk.append("AI 신뢰도 낮음·의견 갈림")
-            self.s.update_work_detail(work_id, **{"위험 조건": risk, "사실 확인": facts["fact_checks"]})
+        if kind == "승인":
+            if facts.get("fact_checks") is not None and facts.get("options"):
+                self.s.update_work_detail(work_id, **{"위험 조건": list(facts["risk"]), "사실 확인": facts["fact_checks"]})
+            self.s.audit(Actor.시스템, "시스템", "규칙 추천", "작업", work_id, None, review["recommendation"], "J12",
+                         review["summary"][:150], ai_id=ai_id)
+            self._points(work_id, facts)
+            return
         self.s.audit(Actor.AI, res["model"], "AI 1차 검토", "작업", work_id, None, review["recommendation"], "J12",
                      f"검증 {v['verdict']} · 사실 정확도 {v['fact_accuracy']} · 권고 확신 {v['rec_confidence']} · "
                      + review["summary"][:150], ai_id=ai_id)
+
+    def _points(self, work_id: str, facts: dict) -> None:
+        """승인 건: AI가 찾은 확인할 점 (A 지난 회차 흐름 + B 마스터 변경 시점). 결정을 막지 않는 참고 정보."""
+        hist = self._history_facts(facts.get("claims", []))
+        res = ai.find_points(hist)
+        fid = self.s.next_id("AF", "ai_finding", "finding_id")
+        self.s.x("INSERT INTO ai_finding VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                 (fid, work_id, self.s.event_id, self.today.isoformat(), res["status"], res["model"],
+                  json.dumps(res["findings"], ensure_ascii=False), json.dumps(res["dropped"], ensure_ascii=False),
+                  res["scope"], json.dumps(hist, ensure_ascii=False, sort_keys=True, default=str), res["key"]))
+        if res["status"] in ("AI", "저장한 답"):
+            self.s.audit(Actor.AI, res["model"], "AI 확인할 점", "작업", work_id, None, f"{len(res['findings'])}개", "J12",
+                         " / ".join(f"{f['agency']} {f['point']}" for f in res["findings"])[:200]
+                         + (f" · 검사에서 뺀 항목 {len(res['dropped'])}개" if res["dropped"] else ""))
+
+    def _history_facts(self, claims: list[dict]) -> dict:
+        """AI에게 줄 이력표. 숫자는 모두 시스템 값(원본 장려금·마스터 이력)이고, 검사는 이 표로 대조한다."""
+        agencies = sorted({c["agency_id"] for c in claims})
+        period = max((c["period"] for c in claims), default=None)
+        if not agencies or not period:
+            return {"이번 결재": None, "대리점 이력": []}
+        ph = ",".join("?" * len(agencies))
+        rows = self.s.q(f"SELECT rebate_id, agency_id, period_ym, sales, amount, orig_status, orig_approver, payment_date "
+                        f"FROM claim WHERE agency_id IN ({ph}) AND period_ym <= ? ORDER BY agency_id, period_ym",
+                        (*agencies, period))
+        rates = [round(r["amount"] / r["sales"] * 100, 1) for r in self.s.q(
+            "SELECT amount, sales FROM claim WHERE period_ym <= ? AND sales > 0", (period,))]
+        rates.sort()
+        median = rates[len(rates) // 2] if rates else None
+        versions = list(self.ds.agencies) + self.corrections
+        occurred = {r["event_id"]: r["occurred_at"] for r in self.s.q("SELECT event_id, occurred_at FROM event")}
+        names = {"name": "상호", "representative": "대표자", "business_reg_no": "사업자번호", "address": "주소",
+                 "bank_account": "정산계좌", "rebate_eligible": "장려금 대상 여부"}
+        now = {c["rebate_id"] for c in claims}
+        table = []
+        for aid in agencies:
+            vs = sorted((v for v in versions if v.agency_id == aid and v.valid_from <= self.today), key=lambda v: v.valid_from)
+            changes = []
+            for a, b in zip(vs, vs[1:]):
+                diff = [nm for k, nm in names.items() if getattr(a, k) != getattr(b, k)]
+                if diff:
+                    changes.append({"적용일": b.valid_from.isoformat(), "발생일": occurred.get(b.event_id),
+                                    "바뀐 항목": diff})
+            hist = [{"장려금 번호": r["rebate_id"], "월": r["period_ym"], "장려금": r["amount"], "매출": r["sales"],
+                     "장려율%": round(r["amount"] / r["sales"] * 100, 1) if r["sales"] else None,
+                     "200만원까지": engine.THRESHOLD_KRW - r["amount"], "원본 상태": r["orig_status"],
+                     "원본 결재자": r["orig_approver"], "지급일": r["payment_date"],
+                     "이번 결재 대상": r["rebate_id"] in now} for r in rows if r["agency_id"] == aid]
+            table.append({"대리점": aid, "등록일": vs[0].valid_from.isoformat() if vs else None,
+                          "회차": hist, "마스터 변경": changes})
+        return {"이번 결재": f"{period} 장려금", "전체 장려율 중앙값%": median,
+                "영업임원 결재 기준": f"그룹 월 합산 {engine.THRESHOLD_KRW:,}원 초과", "대리점 이력": table}
 
     def _reject_claim(self, rid: str, by: str, reason: str) -> None:
         for o in self.s.open_works_of_claim(rid):

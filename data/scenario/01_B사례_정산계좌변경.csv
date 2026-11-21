@@ -1,0 +1,2 @@
+event_id|event_type|occurred_at|received_at|effective_from|source|original_ref|reason|agency_id|agency_name|representative_name|business_reg_no|address|bank_account_no|rebate_eligible
+EV-20260701-002|마스터정정|2026-06-24|2026-07-01|2026-06-25|모의|m_agency_cv.csv#D-018|B 사례(11/22): 관련자 그룹이 없는 단독 대리점이 6월 지급 직전에 정산계좌를 바꾼 경우. 규칙(R9)은 그룹 이탈만 보므로 승인으로 올라가고, AI가 찾은 확인할 점에서 보이는지 시험한다. 새 계좌번호는 합성값|D-018|한라인상사18|한건우|567-60-15832|대구시 산업로 258|신한 555-00-000018|True

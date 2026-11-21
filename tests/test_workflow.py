@@ -15,7 +15,7 @@ from w07.store import StoreError
 from w07.workflow import WorkflowError
 
 DS = load_original()
-BASE = workflow.scenario_events(session_file=None)  # 원본적재 사건만
+BASE = [e for e in workflow.scenario_events(session_file=None) if e.event_type == "원본적재"]  # 원본적재 사건만 (B 사례 시나리오는 따로 시험)
 JUL1 = date(2026, 7, 1)
 
 # 결정목록 §4: 6월 정상 19건 (사용자 원본 대조 대기, C2)
@@ -43,7 +43,7 @@ def decide(seq, work_id, decision, by, items="", condition="", note="", received
 
 
 def submit(seq, work_id="AP-0003", items="", note="", received=JUL1, opinion="동의"):
-    """C12: 한도 초과 결재는 영업지원팀이 먼저 검토·상신한다. G32: AI 브리핑 의견 + 위험 건은 직접 판단."""
+    """C12: 한도 초과 결재는 영업지원팀이 먼저 검토·상신한다. G32: 브리핑 의견 + 위험 건은 직접 판단."""
     return decide(seq, work_id, "상신", "영업지원팀", items=items, note=(note + " / " if note else "") + JUDGE,
                   received=received, opinion=opinion)
 
@@ -297,13 +297,13 @@ class TestC19GroupApproval(unittest.TestCase):
                                             note="x", checked=checked))
 
     def test_differs_from_ai_needs_reason_and_is_logged(self):
-        with self.assertRaises(WorkflowError):  # AI 권고 = 조건부승인, 결정 = 승인, 사유 없음
+        with self.assertRaises(WorkflowError):  # 규칙 추천 = 조건부승인, 결정 = 승인, 사유 없음
             build(submit(2), decide(3, "AP-0003", "승인", "영업임원"))
         s = build(submit(2), decide(3, "AP-0003", "승인", "영업임원", note="채권 협의로 충분"))
         log = s.one("SELECT * FROM audit_log WHERE action='C19 결재 기록'")
-        self.assertEqual(log["after"], "AI 권고와 다름")
+        self.assertEqual(log["after"], "규칙 추천과 다름")
         s2 = build(submit(2), decide(3, "AP-0003", "조건부 승인", "영업임원", condition="소명 회신 제출"))
-        self.assertEqual(s2.one("SELECT after FROM audit_log WHERE action='C19 결재 기록'")["after"], "AI 권고와 같음")
+        self.assertEqual(s2.one("SELECT after FROM audit_log WHERE action='C19 결재 기록'")["after"], "규칙 추천과 같음")
 
     def test_condition_list(self):
         for cond in ("채권관리팀 협의 완료 후 지급", "기타: 거래 확인서", "적당히 확인"):

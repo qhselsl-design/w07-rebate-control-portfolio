@@ -87,10 +87,18 @@ def show_flash() -> None:
         return
     with st.container(border=True):
         st.success(f"**처리됨: {label}** · 이력 {body.lines}줄 추가")
-        for a in body.ai:  # 새 AI 1차 검토는 맨 위에 크게: 결과가 다른 화면에만 있으면 반응이 없어 보인다
+        for a in body.ai:  # 새 1차 검토는 맨 위에 크게: 결과가 다른 화면에만 있으면 반응이 없어 보인다
+            if a["source"] == "시스템 규칙":
+                st.info(f"**시스템 규칙 추천 ({a['work_id']}): {a['rec']}**\n\n{a['summary']}\n\n"
+                        f"결정은 담당자가 합니다 → **② 결재·작업**에서 {a['work_id']}를 여세요.")
+                continue
             st.info(f"**AI 1차 추천 ({a['work_id']}): {a['rec']}** · 검증 {a['verdict']} · 사실 정확도 {a['fact']} · "
                     f"권고 확신 {a['conf']} · {a['source']}\n\n{a['summary']}\n\n"
                     f"결정은 담당자가 합니다 → **② 결재·작업**에서 {a['work_id']}를 여세요.")
+        for pt in body.points:
+            if pt["status"] in ("AI", "저장한 답") and pt["findings"]:
+                st.warning(f"**AI가 찾은 확인할 점 ({pt['work_id']}): {len(pt['findings'])}개** — "
+                           + " / ".join(f"{f['agency']} {f['point']}" for f in pt["findings"]))
         cols = st.columns(3)
         with cols[0]:
             st.markdown("**처리 내용**")
@@ -177,7 +185,12 @@ if page == PAGES[0]:
         n_, amt_ = work_amount(s, wid_)
         r = ai_of(s, wid_)
         ai_part = ""
-        if r:
+        if r and r["source"] == "시스템 규칙":
+            ai_part = " · 규칙 추천 " + ui.chip(r["recommendation"], ui.rec_color(r["recommendation"]))
+            pt = s.one("SELECT status, findings_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid_,))
+            if pt and pt["status"] in ("AI", "저장한 답") and json.loads(pt["findings_json"]):
+                ai_part += " · " + ui.chip(f"AI 확인할 점 {len(json.loads(pt['findings_json']))}개", "yel")
+        elif r:
             ai_part = (" · AI 추천 " + ui.chip(f"{r['recommendation']} · 확신 {r['rec_conf']}", ui.rec_color(r["recommendation"])))
         with st.container(border=True):
             c1, c2 = st.columns([6, 1], vertical_alignment="center")
@@ -218,8 +231,8 @@ if page == PAGES[0]:
             r = ai_of(s, w["work_id"])
             rows.append({"작업": w["work_id"], "제목": w["title"], "담당": w["assignee"], "금액": ui.man(amt_), "_amt": amt_,
                          "기한": w["due_date"], "D-day": dday(w["due_date"], today), "상태": w["status"],
-                         "AI 추천": r["recommendation"] if r else "",
-                         "AI 신뢰도": f"사실 {r['fact_conf']} · 권고 {r['rec_conf']}" if r else ""})
+                         "추천": ((("규칙 " if r["source"] == "시스템 규칙" else "AI ") + r["recommendation"]) if r else ""),
+                         "AI 신뢰도": ("-" if r["source"] == "시스템 규칙" else f"사실 {r['fact_conf']} · 권고 {r['rec_conf']}") if r else ""})
         rows.sort(key=lambda x: (x["기한"] or "9999", -x["_amt"]))
         if rows:
             st.dataframe(pd.DataFrame(rows).drop(columns="_amt"), hide_index=True, width="stretch")
@@ -276,6 +289,7 @@ elif page == PAGES[1]:
     brief = (j or {}).get("brief") or {}
     stage = d.get("단계")  # 상신(영업지원팀) / 승인(상신 뒤 영업임원) / None(전결)
     risk = d.get("위험 조건", [])
+    rec_name = "규칙 추천" if kind == WorkKind.승인 else "AI 추천"
     with st.container(border=True):
         st.markdown(f'<div class="w-q">{ui.esc(q)}</div><div class="w-sub">{ui.esc(consequence)}</div>',
                     unsafe_allow_html=True)
@@ -285,6 +299,33 @@ elif page == PAGES[1]:
             else:
                 bullets = [x.strip() for x in j["summary"].rstrip(".").split(";") if x.strip()]
             bullets += [f"확인할 점: {x}" for x in j.get("missing_info", [])]
+        if j and kind == WorkKind.승인:
+            st.markdown(
+                f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>시스템 규칙 추천: {ui.esc(j["recommendation"])}</b>'
+                f'<ul>{"".join(f"<li>{ui.esc(b)}</li>" for b in bullets[:6] if b)}</ul>'
+                + (f'<div class="w-small">추천 근거: {ui.esc(brief["권고"])}</div>' if brief.get("권고") else "")
+                + '</div>', unsafe_allow_html=True)
+            if facts.get("options"):
+                st.markdown("**선택지별 결과** <span class='w-small'>(시스템 계산)</span>", unsafe_allow_html=True)
+                st.markdown("\n".join(f"- **{o['choice']}** — {o['result']}" for o in facts["options"]))
+            if brief.get("연결 경로") or j.get("counter") or j.get("limits"):
+                with st.expander("규칙 판단 근거"):
+                    if brief:
+                        st.markdown(f"**왜 왔는지** — {brief.get('왜 왔는지', '')}")
+                        if brief.get("연결 경로"):
+                            st.markdown("**연결 경로**\n" + "\n".join(f"- {x}" for x in brief["연결 경로"]))
+                    if j.get("counter"):
+                        st.markdown("**반대 해석**\n" + "\n".join(f"- {t}" for t in j["counter"]))
+                    if j.get("limits"):
+                        st.markdown("**자료 한계**\n" + "\n".join(f"- {t}" for t in j["limits"]))
+                    st.caption(f"근거 규칙 {', '.join(j['rules'])} · 기록 {r['ai_id']}")
+            st.markdown(ui.points_html(s.one("SELECT * FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))),
+                        unsafe_allow_html=True)
+            if brief:
+                st.download_button("예외사항 보고서 내려받기 (.md)", report.exception_report(s, wid),
+                                   file_name=f"예외사항보고서_{wid}_{today:%Y%m%d}.md", mime="text/markdown",
+                                   key=f"rep-{wid}")
+        elif j:
             st.markdown(
                 f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
                 f'{ui.chip("사실 정확도 " + r["fact_conf"], ui.conf_color(r["fact_conf"]))}'
@@ -316,12 +357,12 @@ elif page == PAGES[1]:
                                    file_name=f"예외사항보고서_{wid}_{today:%Y%m%d}.md", mime="text/markdown",
                                    key=f"rep-{wid}")
 
-        # 영업지원팀 의견은 AI 원본과 따로 보여 준다(G32: 원본 보존, 의견은 덧붙이기)
+        # 영업지원팀 의견은 브리핑 원본과 따로 보여 준다(G32: 원본 보존, 의견은 덧붙이기)
         sub = d.get("상신")
         if sub:
             st.markdown(f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>영업지원팀 상신 의견</b> '
-                        f'{ui.chip("AI 브리핑에 " + sub["의견"], "grn" if sub["의견"] == "동의" else "yel")}'
-                        f'<span class="w-small"> {ui.esc(d.get("상신일", ""))} · AI 원본 {ui.esc(sub.get("AI 원본") or "-")}</span>'
+                        f'{ui.chip("브리핑에 " + sub["의견"], "grn" if sub["의견"] == "동의" else "yel")}'
+                        f'<span class="w-small"> {ui.esc(d.get("상신일", ""))} · 브리핑 원본 {ui.esc(sub.get("AI 원본") or "-")}</span>'
                         f'<div>{ui.esc(sub["판단"]) or ("(규칙 도입 전 상신이라 의견·판단 기록이 없습니다)" if sub["의견"].startswith("기록 없음") else "(판단 생략 — 기본 건)")}</div></div>',
                         unsafe_allow_html=True)
 
@@ -338,7 +379,7 @@ elif page == PAGES[1]:
                 if risk:
                     st.markdown("**위험 조건 건** " + " ".join(ui.chip(x, "red") for x in risk)
                                 + " <span class='w-small'>→ 영업지원팀 직접 판단 필수 (G32)</span>", unsafe_allow_html=True)
-                opinion = st.radio("AI 브리핑에 대한 의견", list(config.OPINIONS), index=None, horizontal=True,
+                opinion = st.radio("규칙 브리핑에 대한 의견", list(config.OPINIONS), index=None, horizontal=True,
                                    key=f"op-{wid}")
             checked = []
             if stage == "승인" and d.get("사실 확인"):
@@ -381,11 +422,11 @@ elif page == PAGES[1]:
                 else:
                     label = "덧붙일 의견 (선택 — 기본 건은 생략 가능)"
                 note = st.text_area(label, key=f"note-{wid}", height=90,
-                                    placeholder="AI 브리핑은 고칠 수 없습니다. 의견은 여기 덧붙여 영업임원에게 따로 보입니다.")
+                                    placeholder="브리핑은 고칠 수 없습니다. 의견은 여기 덧붙여 영업임원에게 따로 보입니다.")
                 st.caption(f"{len(note.strip())}자")
             else:
-                label = "사유 (필수" + (" — AI 추천과 다르게 골랐습니다" if differs else "") + ")" if need_note else "사유 (선택)"
-                note = st.text_input(label, key=f"note-{wid}", placeholder="AI와 다르게 고르거나 보류·반려·인정할 때는 필수")
+                label = "사유 (필수" + (f" — {rec_name}과 다르게 골랐습니다" if differs else "") + ")" if need_note else "사유 (선택)"
+                note = st.text_input(label, key=f"note-{wid}", placeholder=f"{rec_name}과 다르게 고르거나 보류·반려·인정할 때는 필수")
             extend = None
             if kind == WorkKind.에스컬레이션 and d.get("type") != "관계해소":
                 extend = st.date_input("원래 작업 기한 연장일 (선택)", value=None, key=f"ext-{wid}")
@@ -394,10 +435,10 @@ elif page == PAGES[1]:
             if not decision:
                 why_blocked.append("결정을 고르세요")
             if differs and not note.strip():
-                why_blocked.append("AI 추천과 다르게 고르면 사유가 필요합니다")
+                why_blocked.append(f"{rec_name}과 다르게 고르면 사유가 필요합니다")
             if stage == "상신" and decision == "상신":
                 if not opinion:
-                    why_blocked.append("AI 브리핑 의견(동의/수정/반대)을 고르세요")
+                    why_blocked.append("브리핑 의견(동의/수정/반대)을 고르세요")
                 if risk and len(note.strip()) < config.RISK_NOTE_MIN:
                     why_blocked.append(f"위험 조건 건은 직접 판단을 {config.RISK_NOTE_MIN}자 이상 적어야 합니다")
             if stage == "승인" and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):

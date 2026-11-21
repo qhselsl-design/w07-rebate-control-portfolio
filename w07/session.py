@@ -148,7 +148,8 @@ class Effects:
     items: list[str] = field(default_factory=list)
     works: list[str] = field(default_factory=list)
     claims: list[str] = field(default_factory=list)
-    ai: list[dict] = field(default_factory=list)  # 이 사건으로 새로 나온 AI 1차 검토 (화면에 크게 보여 줌)
+    ai: list[dict] = field(default_factory=list)  # 이 사건으로 새로 나온 1차 검토 (화면에 크게 보여 줌)
+    points: list[dict] = field(default_factory=list)  # 이 사건으로 새로 나온 AI가 찾은 확인할 점 (승인 건)
     lines: int = 0
 
 
@@ -181,6 +182,8 @@ def effects(store: Store, event_id: str) -> Effects:
                      "WHERE event_id=? ORDER BY ai_id", (event_id,)):
         out.ai.append({"work_id": r["work_id"], "rec": r["recommendation"], "source": r["source"], "verdict": r["verdict"],
                        "fact": r["fact_conf"], "conf": r["rec_conf"], "summary": json.loads(r["raw_json"])["summary"]})
+    for r in store.q("SELECT work_id, status, findings_json FROM ai_finding WHERE event_id=? ORDER BY finding_id", (event_id,)):
+        out.points.append({"work_id": r["work_id"], "status": r["status"], "findings": json.loads(r["findings_json"])})
     agg: dict[tuple, list[str]] = {}
     for r in claim_rows:
         agg.setdefault((r["before"], r["after"]), []).append(r["target_id"])

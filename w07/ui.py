@@ -31,6 +31,8 @@ CSS = """
 .w-small { font-size:0.8rem; color:#888; }
 .w-old { text-decoration:line-through; color:#999; }
 .w-flow { font-size:0.9rem; margin:4px 0 8px 0; }
+.w-pt { background:var(--w-yel-bg); color:var(--w-ink); border-left:4px solid var(--w-yel); border-radius:8px; padding:12px 16px; margin:10px 0; }
+.w-pt ol { margin:6px 0 0 0; padding-left:20px; } .w-pt li { margin:6px 0; } .w-pt .e { font-size:0.86rem; color:#555; }
 </style>
 """
 
@@ -216,3 +218,25 @@ def status_chip(status: str) -> str:
 def head(q: str, sub: str = "") -> str:
     """화면 맨 위 질문 한 문장 + 설명 (시안 원칙 2)."""
     return f'<div class="w-q">{esc(q)}</div>' + (f'<div class="w-sub">{esc(sub)}</div>' if sub else "")
+
+
+def points_html(row) -> str:
+    """승인 건: AI가 찾은 확인할 점 상자. 참고 정보이며 결정을 막지 않는다. 없을 때도 AI가 본 범위를 밝힌다."""
+    head = '<div class="w-pt"><b>AI가 찾은 확인할 점</b> <span class="w-small">참고용 · 결정은 담당자</span>'
+    if row is None:
+        return head + '<div class="w-small">아직 만들지 않았습니다.</div></div>'
+    scope = f'<div class="w-small">AI가 본 범위: {esc(row["scope"])}</div>'
+    if row["status"] == "미연결":
+        return head + '<div>AI 미연결 — Gemini 연결이 없어 확인할 점을 찾지 않았습니다.</div>' + scope + "</div>"
+    if row["status"] == "실패":
+        return head + '<div>AI 호출 실패 — 이번에는 확인할 점을 찾지 못했습니다. 결재는 그대로 진행할 수 있습니다.</div>' + scope + "</div>"
+    items = json.loads(row["findings_json"])
+    dropped = json.loads(row["dropped_json"])
+    if items:
+        body = "<ol>" + "".join(
+            f'<li><b>{esc(f["agency"])}</b> {esc(f["point"])}'
+            f'<div class="e">근거: {esc(f["evidence"])}</div><div class="e">확인: {esc(f["check"])}</div></li>' for f in items) + "</ol>"
+    else:
+        body = "<div>확인할 점 없음 — 아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
+    note = (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'
+    return head + body + scope.replace("</div>", note + "</div>") + "</div>"
