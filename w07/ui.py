@@ -31,8 +31,12 @@ CSS = """
 .w-small { font-size:0.8rem; color:#888; }
 .w-old { text-decoration:line-through; color:#999; }
 .w-flow { font-size:0.9rem; margin:4px 0 8px 0; }
-.w-pt { background:var(--w-yel-bg); color:var(--w-ink); border-left:4px solid var(--w-yel); border-radius:8px; padding:12px 16px; margin:10px 0; }
-.w-pt ol { margin:6px 0 0 0; padding-left:20px; } .w-pt li { margin:6px 0; } .w-pt .e { font-size:0.86rem; color:#555; }
+.w-pt { background:#f4f3ef; color:var(--w-ink); border-left:4px solid #8a8a85; border-radius:8px; padding:12px 16px; margin:10px 0; }
+.w-pt ol { margin:6px 0 0 0; padding-left:20px; } .w-pt li { margin:8px 0; } .w-pt .e { font-size:0.86rem; color:#555; }
+.w-risk { display:inline-flex; gap:3px; vertical-align:middle; margin-right:6px; }
+.w-risk i { display:inline-block; width:14px; height:8px; border-radius:2px; background:#d9d7d0; }
+.w-risk.r3 i { background:var(--w-red); } .w-risk.r2 i:nth-child(-n+2) { background:var(--w-yel); }
+.w-risk.r1 i:first-child { background:#8a8a85; }
 </style>
 """
 
@@ -220,6 +224,24 @@ def head(q: str, sub: str = "") -> str:
     return f'<div class="w-q">{esc(q)}</div>' + (f'<div class="w-sub">{esc(sub)}</div>' if sub else "")
 
 
+RISK_STEP = {"높음": 3, "중간": 2, "낮음": 1}
+RISK_COLOR = {"높음": "red", "중간": "yel", "낮음": "gry"}
+
+
+def risk_badge(level: str) -> str:
+    """AI가 매긴 위험도(확인의 급한 정도): 막대 3칸 + 글자. 색만으로 말하지 않도록 글자를 함께 쓴다."""
+    n = RISK_STEP.get(level, 0)
+    return f'<span class="w-risk r{n}"><i></i><i></i><i></i></span>{chip("위험도 " + level, RISK_COLOR.get(level, "gry"))}'
+
+
+def points_top(row) -> str | None:
+    """상자에서 가장 높은 위험도 (카드 표시용)."""
+    if row is None or row["status"] not in ("AI", "저장한 답"):
+        return None
+    levels = [f.get("risk") for f in json.loads(row["findings_json"]) if f.get("risk") in RISK_STEP]
+    return max(levels, key=RISK_STEP.get) if levels else None
+
+
 def points_html(row) -> str:
     """승인 건: AI가 찾은 확인할 점 상자. 참고 정보이며 결정을 막지 않는다. 없을 때도 AI가 본 범위를 밝힌다."""
     head = '<div class="w-pt"><b>AI가 찾은 확인할 점</b> <span class="w-small">참고용 · 결정은 담당자</span>'
@@ -234,8 +256,9 @@ def points_html(row) -> str:
     dropped = json.loads(row["dropped_json"])
     if items:
         body = "<ol>" + "".join(
-            f'<li><b>{esc(f["agency"])}</b> {esc(f["point"])}'
-            f'<div class="e">근거: {esc(f["evidence"])}</div><div class="e">확인: {esc(f["check"])}</div></li>' for f in items) + "</ol>"
+            f'<li>{risk_badge(f["risk"]) if f.get("risk") else ""}<b>{esc(f["agency"])}</b> {esc(f["point"])}'
+            + (f'<div class="e">위험도 이유: {esc(f["risk_reason"])}</div>' if f.get("risk_reason") else "")
+            + f'<div class="e">근거: {esc(f["evidence"])}</div><div class="e">확인: {esc(f["check"])}</div></li>' for f in items) + "</ol>"
     else:
         body = "<div>확인할 점 없음 — 아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
     note = (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'

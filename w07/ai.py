@@ -425,7 +425,8 @@ def run(kind: str, facts: dict) -> dict:
 # 결정을 막지 않는 참고 정보이고, 숫자·번호는 코드가 이력표와 다시 대조한다.
 
 POINTS_MAX = 3
-POINTS_PROMPT_VERSION = "p1-20261122"
+POINTS_PROMPT_VERSION = "p2-20261122"  # p2: 항목별 위험도 추가
+RISK_LEVELS = ["높음", "중간", "낮음"]
 
 POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 검토자입니다. 담당자가 바로 읽을 한국어로 씁니다.
 회사 규칙(금액 기준, 관련자 그룹 합산, 연체 채권, 정보 변경 보류 등)은 이미 코드가 판정했습니다.
@@ -433,11 +434,14 @@ POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 �
 - 이력표에 있는 숫자·날짜·대리점 번호만 씁니다. 계산해서 새 숫자를 만들지 않습니다.
 - '부정', '횡령', '사기', '과다 지급', '불법' 같은 단정 표현을 쓰지 않습니다. 정황으로만 씁니다.
 - 최대 3개. 의미 있는 점이 없으면 빈 목록을 냅니다. 억지로 채우지 않습니다.
-- 각 항목: agency(대리점 번호), point(무엇이 눈에 띄는지 한 문장), evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄)."""
+- 각 항목: agency(대리점 번호), point(무엇이 눈에 띄는지 한 문장), evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄),
+  risk(지급 전에 확인이 얼마나 급한지: 높음=이번 지급 전에 꼭 확인, 중간=확인 권장, 낮음=참고), risk_reason(그렇게 본 이유 한 문장).
+  위험도는 부정 여부가 아니라 확인의 급한 정도입니다. 근거가 약하면 낮게 매깁니다."""
 
 POINTS_SCHEMA = {"type": "object", "properties": {"findings": {"type": "array", "items": {"type": "object", "properties": {
-    "agency": {"type": "string"}, "point": {"type": "string"}, "evidence": {"type": "string"}, "check": {"type": "string"}},
-    "required": ["agency", "point", "evidence", "check"]}}}, "required": ["findings"]}
+    "agency": {"type": "string"}, "point": {"type": "string"}, "evidence": {"type": "string"}, "check": {"type": "string"},
+    "risk": {"type": "string", "enum": RISK_LEVELS}, "risk_reason": {"type": "string"}},
+    "required": ["agency", "point", "evidence", "check", "risk", "risk_reason"]}}}, "required": ["findings"]}
 
 
 def points_scope(hist: dict) -> str:
@@ -472,4 +476,5 @@ def find_points(hist: dict) -> dict:
                                    ensure_ascii=False, indent=1), encoding="utf-8")
     items = got.get("findings", []) if isinstance(got, dict) else []
     keep, dropped = verify.check_points(hist, items[:POINTS_MAX * 2])
+    keep.sort(key=lambda f: RISK_LEVELS.index(f["risk"]))  # 급한 것부터
     return dict(base, status=status, findings=keep[:POINTS_MAX], dropped=dropped)

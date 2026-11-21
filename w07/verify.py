@@ -439,7 +439,7 @@ DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
 
 def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
     """AI가 찾은 확인할 점을 항목마다 검사한다. 걸린 항목만 빼고(이유를 남김) 나머지는 그대로 쓴다.
-    검사: 형식, 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음."""
+    검사: 형식(위험도는 높음·중간·낮음), 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음."""
     ints, ids = allowed(hist)
     raw = json.dumps(hist, ensure_ascii=False, default=str)
     floats = {float(x) for x in re.findall(r"\d+\.\d+", raw)} | {float(n) for n in ints if n < 1000}
@@ -447,11 +447,12 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
     agencies = {a["대리점"] for a in hist.get("대리점 이력", [])}
     keep, dropped = [], []
     for it in items:
-        if not isinstance(it, dict) or not all(isinstance(it.get(k), str) and it[k].strip()
-                                               for k in ("agency", "point", "evidence", "check")):
-            dropped.append({"item": it, "why": "형식 오류"})
+        fields_ok = isinstance(it, dict) and all(isinstance(it.get(k), str) and it[k].strip()
+                                                 for k in ("agency", "point", "evidence", "check", "risk_reason"))
+        if not fields_ok or it.get("risk") not in ("높음", "중간", "낮음"):
+            dropped.append({"item": it, "why": "형식 오류(필수 칸·위험도)"})
             continue
-        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check"))
+        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check", "risk_reason"))
         bad = []
         if it["agency"].strip() not in agencies:
             bad.append(f"이력표에 없는 대리점 {it['agency']}")
