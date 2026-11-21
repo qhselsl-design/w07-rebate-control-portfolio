@@ -424,139 +424,209 @@ elif page == PAGES[1]:
 
 # ------------------------------------------------------------------ ③ 사건 입력
 elif page == PAGES[2]:
-    st.subheader("사건 입력 — 모든 입력은 사건으로 기록되고, 발생일·접수일·적용일이 남습니다")
-    t1, t2, t3 = st.tabs(["마스터 정정", "소명 회신 접수", "은행 회신"])
+    st.markdown(ui.head("무엇이 들어왔나요?",
+                        "모든 입력은 사건으로 기록됩니다. 발생일·접수일·적용일이 남고, 처리기가 거부하면 아무것도 기록하지 않습니다."),
+                unsafe_allow_html=True)
+    iqs = [w for w in s.open_works() if w["kind"] == WorkKind.소명요청]
+    ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
+    t1, t2, t3 = st.tabs(["대리점 정보 변경", f"소명 회신 접수 ({len(iqs)})", f"은행 이체 결과 ({len(ready)})"])
     with t1:
         agencies = sorted({a.agency_id for a in session.dataset().agencies})
-        aid = st.selectbox("대리점", agencies, index=agencies.index("D-037"))
-        versions = [a for a in list(session.dataset().agencies) + s.processor.corrections if a.agency_id == aid]
-        cur = max(versions, key=lambda a: a.valid_from)
-        st.caption(f"현재: 대표자 {cur.representative} · 주소 {cur.address} · 정산계좌 {cur.bank_account} (적용 {cur.valid_from})")
-        # 이미 접수된 정정 안내: 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부되므로 먼저 알려 준다
         names = {"representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
-        prev = next(a for a in session.dataset().agencies if a.agency_id == aid)
-        done = []
-        for a in [x for x in s.processor.corrections if x.agency_id == aid]:
-            diff = [f"{names[k]} {getattr(prev, k)} → {getattr(a, k)}" for k in names if getattr(prev, k) != getattr(a, k)]
-            done.append(f"- {a.event_id} (적용 {a.valid_from}): {', '.join(diff)}")
-            prev = a
-        if done:
-            st.warning(f"**{aid}는 이미 정정되어 있습니다.** 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부됩니다.\n\n"
-                       + "\n".join(done)
-                       + "\n\n처음부터 다시 하려면 사이드바 **처음으로 (7/1) → 초기화**를 누르세요.")
-        s2_value = "국민 555-00-000037"  # S2 시연 값: 아직 반영 전일 때만 미리 채움
-        with st.form("correct"):
-            field = st.selectbox("바꿀 항목", ["정산계좌", "주소", "대표자"])
-            value = st.text_input("새 값", value=s2_value if aid == "D-037" and cur.bank_account != s2_value else "")
-            c = st.columns(2)
-            occurred = c[0].date_input("발생일 (실제로 바뀐 날)", value=date(2026, 6, 15), max_value=today)
-            effective = c[1].date_input("적용일 (판정에 반영할 날)", value=date(2026, 6, 20))
-            reason = st.text_input("사유", value="S2 변경 사례: 그룹 구성원의 정산계좌 변경")
-            if st.form_submit_button("정정 접수", type="primary"):
-                col = {"정산계좌": "bank_account_no", "주소": "address", "대표자": "representative_name"}[field]
-                do_submit(EventType.마스터정정, {"agency_id": aid, col: value}, f"m_agency_cv.csv#{aid}", reason,
-                          occurred=occurred, effective=effective)
+        with st.container(border=True):
+            st.markdown(ui.head("대리점 정보가 바뀌었나요?",
+                                "정정은 덮어쓰지 않고 새 버전으로 쌓입니다. 관련자 그룹 구성원이면 확인 전까지 그룹을 유지하고, "
+                                "해당 건은 보류 + 소명 요청이 생깁니다(R9)."), unsafe_allow_html=True)
+            aid = st.selectbox("대리점", agencies, index=agencies.index("D-037"))
+            versions = [a for a in list(session.dataset().agencies) + s.processor.corrections if a.agency_id == aid]
+            cur = max(versions, key=lambda a: a.valid_from)
+            st.markdown('<div class="w-ai">' + "<br>".join(
+                f'{nm} <b>{ui.esc(getattr(cur, k))}</b>' for k, nm in names.items())
+                + f'<div class="w-small">현재 적용 버전: {cur.valid_from}</div></div>', unsafe_allow_html=True)
+            # 이미 접수된 정정 안내: 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부되므로 먼저 알려 준다
+            prev = next(a for a in session.dataset().agencies if a.agency_id == aid)
+            done = []
+            for a in [x for x in s.processor.corrections if x.agency_id == aid]:
+                diff = [f"{names[k]} {getattr(prev, k)} → {getattr(a, k)}" for k in names if getattr(prev, k) != getattr(a, k)]
+                done.append(f"- {a.event_id} (적용 {a.valid_from}): {', '.join(diff)}")
+                prev = a
+            if done:
+                st.warning(f"**{aid}는 이미 정정되어 있습니다.** 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부됩니다.\n\n"
+                           + "\n".join(done)
+                           + "\n\n처음부터 다시 하려면 왼쪽 **처음으로 (7/1) → 초기화**를 누르세요.")
+            s2_value = "국민 555-00-000037"  # S2 시연 값: 아직 반영 전일 때만 미리 채움
+            with st.form("correct", border=False):
+                c = st.columns([1, 2])
+                field = c[0].selectbox("바꿀 항목", ["정산계좌", "주소", "대표자"])
+                value = c[1].text_input("새 값", value=s2_value if aid == "D-037" and cur.bank_account != s2_value else "")
+                c = st.columns(2)
+                occurred = c[0].date_input("발생일 (실제로 바뀐 날)", value=date(2026, 6, 15), max_value=today)
+                effective = c[1].date_input("적용일 (판정에 반영할 날)", value=date(2026, 6, 20))
+                reason = st.text_input("사유", value="S2 변경 사례: 그룹 구성원의 정산계좌 변경")
+                if st.form_submit_button("정정 접수", type="primary"):
+                    col = {"정산계좌": "bank_account_no", "주소": "address", "대표자": "representative_name"}[field]
+                    do_submit(EventType.마스터정정, {"agency_id": aid, col: value}, f"m_agency_cv.csv#{aid}", reason,
+                              occurred=occurred, effective=effective)
     with t2:
-        iqs = [w for w in s.open_works() if w["kind"] == WorkKind.소명요청]
-        if not iqs:
-            st.info("열린 소명 요청이 없습니다.")
-        else:
-            with st.form("reply"):
-                iq = st.selectbox("소명 요청", [w["work_id"] for w in iqs],
-                                  format_func=lambda x: next(f"{w['work_id']} · {w['title']}" for w in iqs if w["work_id"] == x))
-                text = st.text_input("회신 내용", value="거래 은행 변경. 동일 대표가 운영하는 별도 법인")
-                attach = st.text_input("첨부 증빙 (';'로 구분, 없으면 비움)")
-                if st.form_submit_button("회신 접수", type="primary"):
-                    do_submit(EventType.소명회신, {"work_id": iq, "text": text, "attachments": attach},
-                              f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면)")
+        with st.container(border=True):
+            st.markdown(ui.head("대리점 소명 회신을 받았나요?",
+                                "회신을 넣으면 AI가 1차 분류(인정·추가자료 요청)하고 검증한 뒤, 영업지원팀 검토로 넘어갑니다(검토 기한 2영업일)."),
+                        unsafe_allow_html=True)
+            if not iqs:
+                st.info("지금 열린 소명 요청이 없습니다. 소명 요청은 대리점 정보 변경(R9)이나 결재에서 건별 보류를 고를 때 생깁니다.")
+            else:
+                iq = st.selectbox("어느 소명 요청의 회신인가요?", [w["work_id"] for w in iqs],
+                                  format_func=lambda x: next(f"{w['work_id']} · {w['title']} · 기한 {w['due_date']}"
+                                                             for w in iqs if w["work_id"] == x))
+                w_iq = s.work(iq)
+                d_iq = json.loads(w_iq["detail"])
+                st.markdown(f'{ui.due_chip(w_iq["due_date"], today)} {ui.status_chip(w_iq["status"])} '
+                            f'<span class="w-sub">{ui.esc(d_iq.get("reason", ""))}</span>', unsafe_allow_html=True)
+                with st.form("reply", border=False):
+                    text = st.text_area("회신 내용", value="거래 은행 변경. 동일 대표가 운영하는 별도 법인", height=80)
+                    attach = st.text_input("첨부 증빙 (파일 이름, 여러 개면 ';'로 구분, 없으면 비움)")
+                    if st.form_submit_button("회신 접수", type="primary"):
+                        do_submit(EventType.소명회신, {"work_id": iq, "text": text, "attachments": attach},
+                                  f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면)")
+        closed = s.q("SELECT * FROM work_item WHERE kind='소명요청' AND status NOT IN ('열림','검토중','기한경과') ORDER BY work_id")
+        with st.expander(f"끝난 소명 {len(closed)}건"):
+            if closed:
+                st.dataframe(pd.DataFrame([{"작업": x["work_id"], "제목": x["title"], "결정": x["decision"] or x["status"],
+                                            "결정자": x["decided_by"] or "", "사유": x["note"] or ""} for x in closed]),
+                             hide_index=True, width="stretch")
+            else:
+                st.caption("아직 없습니다.")
     with t3:
-        ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
-        if not ready:
-            st.info("지급예정인 장려금이 없습니다.")
-        else:
-            with st.form("bank"):
-                pick = st.multiselect("지급예정 건", [r["rebate_id"] for r in ready],
-                                      format_func=lambda x: next(f"{r['rebate_id']} · {r['agency_id']} · {won(r['amount'])}"
-                                                                 for r in ready if r["rebate_id"] == x))
-                result = st.radio("은행 회신", ["성공", "실패"], horizontal=True)
-                if st.form_submit_button("회신 입력 (회계팀)", type="primary"):
-                    do_submit(EventType.은행회신, {"rebate_ids": ";".join(pick), "result": result},
-                              f"sales_rebate_payment_cv.csv#{';'.join(pick)}", f"은행 회신 {result} (모의, 화면)")
+        with st.container(border=True):
+            st.markdown(ui.head("은행 이체 결과가 왔나요? (회계팀)",
+                                "성공이면 지급완료, 실패면 지급실패로 바뀌고 이력에 남습니다. 지급예정인 건만 넣을 수 있습니다."),
+                        unsafe_allow_html=True)
+            if not ready:
+                st.info("지급예정인 장려금이 없습니다. 결재가 끝나고 남은 작업(채권 협의·소명·조건)이 없어야 지급예정이 됩니다.")
+            else:
+                st.markdown(ui.chip(f"지급예정 {len(ready)}건 · {ui.man(sum(r['amount'] for r in ready))}", "grn"),
+                            unsafe_allow_html=True)
+                with st.form("bank", border=False):
+                    pick = st.multiselect("이체 결과를 넣을 건", [r["rebate_id"] for r in ready],
+                                          format_func=lambda x: next(f"{r['rebate_id']} · {r['agency_id']} · {ui.won(r['amount'])}"
+                                                                     for r in ready if r["rebate_id"] == x))
+                    result = st.radio("은행 회신", ["성공", "실패"], horizontal=True)
+                    if st.form_submit_button("회신 입력", type="primary"):
+                        do_submit(EventType.은행회신, {"rebate_ids": ";".join(pick), "result": result},
+                                  f"sales_rebate_payment_cv.csv#{';'.join(pick)}", f"은행 회신 {result} (모의, 화면)")
 
 # ------------------------------------------------------------------ ④ 장려금 조회
 elif page == PAGES[3]:
     ids = [r["rebate_id"] for r in s.q("SELECT rebate_id FROM claim WHERE period_ym='2026-06' ORDER BY rebate_id")]
-    rid = st.selectbox("장려금 (6월)", ids, index=ids.index("RB-00180"))
+    c_all = {r["rebate_id"]: r for r in s.q("SELECT * FROM claim WHERE period_ym='2026-06'")}
+    rid = st.selectbox("장려금 (6월)", ids, index=ids.index("RB-00180"),
+                       format_func=lambda x: f"{x} · {c_all[x]['agency_id']} · {ui.won(c_all[x]['amount'])} · {c_all[x]['status']}")
     c_ = s.claim(rid)
     e = s.claim_eval(rid)
-    st.subheader(f"{rid} · {c_['agency_id']} · {won(c_['amount'])} · 상태 {c_['status']}")
-    c = st.columns(4)
-    c[0].metric("그룹", e["group_id"] or "없음")
-    c[0].caption(e["group_members"])
-    c[1].metric("그룹 월 합산", won(e["group_sum"]))
-    c[2].metric("필요 승인권자", e["required_approver"])
-    c[3].metric("90일 초과 연체(그룹)", won(e["overdue_ar"]))
-    st.caption(f"판정 표시: {e['flags'] or '없음'} · 현재 판정 {c_['judged_run_id']} (최근 실행 {c_['last_run_id']})")
+    with st.container(border=True):
+        st.markdown(f'<div class="w-q">{rid} · {c_["agency_id"]} · {ui.won(c_["amount"])} {ui.status_chip(c_["status"])}</div>'
+                    f'<div class="w-sub">이 건은 지금 <b>{ui.esc(c_["status"])}</b> — '
+                    f'{ui.esc(ui.STATUS_WHY.get(c_["status"], ""))}.</div>', unsafe_allow_html=True)
+        cols = st.columns(4)
+        cols[0].markdown(ui.stat("관련자 그룹", e["group_id"] or "없음", e["group_members"]), unsafe_allow_html=True)
+        cols[1].markdown(ui.stat("그룹 월 합산", ui.man(e["group_sum"]), ui.won(e["group_sum"])), unsafe_allow_html=True)
+        cols[2].markdown(ui.stat("필요 승인권자", e["required_approver"],
+                                 "200만원 초과" if e["required_approver"] == config.TEAM_SALES_EXEC else "200만원 이하"),
+                         unsafe_allow_html=True)
+        od = e["overdue_ar"]
+        cols[3].markdown(ui.stat("90일 초과 연체(그룹)", ui.man(od) if od else "없음", "채권 협의 필요" if od else "",
+                                 "bad" if od else "ok"), unsafe_allow_html=True)
+        flag_list = [f for f in (e["flags"] or "").split(", ") if f]
+        st.markdown("판정 표시: " + (" ".join(ui.chip(ui.FLAG_WORDS.get(f, f), "yel") for f in flag_list)
+                                    if flag_list else ui.chip("정상", "grn")), unsafe_allow_html=True)
+
+    works = s.q("SELECT w.work_id, w.kind, w.title, w.status, w.due_date, l.result FROM work_claim l "
+                "JOIN work_item w ON w.work_id=l.work_id WHERE l.rebate_id=? ORDER BY w.work_id", (rid,))
+    st.markdown(f"**이 건이 걸린 작업 {len(works)}건**")
+    for x in works:
+        is_open_ = WorkStatus(x["status"]) in OPEN_WORK
+        c1, c2 = st.columns([6, 1], vertical_alignment="center")
+        c1.markdown(f'{ui.due_chip(x["due_date"], today, is_open_)} {ui.status_chip(x["status"]) if not is_open_ else ""}'
+                    f'<b>{x["work_id"]}</b> · {ui.esc(x["title"])}'
+                    + (f' <span class="w-small">건별 결과 {ui.esc(x["result"])}</span>' if x["result"] else ""),
+                    unsafe_allow_html=True)
+        if c2.button("열기", key=f"rw-{x['work_id']}", width="stretch"):
+            go(PAGES[1], work=x["work_id"])
+
     hist = s.q("SELECT e.*, r.event_id FROM claim_eval e JOIN eval_run r ON r.run_id=e.run_id WHERE e.rebate_id=? ORDER BY e.run_id", (rid,))
-    st.markdown("**판정 실행별 변화**")
-    prev, out = None, []
+    prev, out, changed = None, [], 0
     for h in hist:
-        key = (h["group_members"], h["group_sum"], h["required_approver"], h["flags"])
-        out.append({"판정": h["run_id"], "원인 사건": h["event_id"], "그룹 구성원": h["group_members"], "합산": won(h["group_sum"]),
-                    "승인권자": h["required_approver"], "판정 표시": h["flags"], "변화": "" if prev is None or key == prev else "← 바뀜"})
-        prev = key
-    st.dataframe(pd.DataFrame(out), hide_index=True, width="stretch")
-    works = s.q("SELECT w.work_id, w.kind, w.title, w.status, l.result FROM work_claim l JOIN work_item w ON w.work_id=l.work_id "
-                "WHERE l.rebate_id=? ORDER BY w.work_id", (rid,))
-    st.markdown("**연결 작업**")
-    st.dataframe(pd.DataFrame([dict(x) for x in works]).rename(columns={"work_id": "작업", "kind": "종류", "title": "제목",
-                                                                        "status": "상태", "result": "건별 결과"}),
-                 hide_index=True, width="stretch")
+        key_ = (h["group_members"], h["group_sum"], h["required_approver"], h["flags"])
+        moved = prev is not None and key_ != prev
+        changed += moved
+        out.append({"판정": h["run_id"], "원인 사건": h["event_id"], "그룹 구성원": h["group_members"], "합산": ui.won(h["group_sum"]),
+                    "승인권자": h["required_approver"], "판정 표시": ui.flags(h["flags"]), "변화": "← 바뀜" if moved else ""})
+        prev = key_
+    with st.expander(f"판정이 어떻게 바뀌어 왔나 ({len(hist)}번 판정, 바뀐 것 {changed}번)", expanded=changed > 0):
+        st.dataframe(pd.DataFrame(out), hide_index=True, width="stretch")
+        st.caption(f"현재 판정 {c_['judged_run_id']} · 최근 실행 {c_['last_run_id']}")
     aud = s.q("SELECT * FROM audit_log WHERE target_id=? ORDER BY log_id", (rid,))
-    st.markdown("**이력**")
-    st.dataframe(pd.DataFrame([{"업무일": a["biz_date"], "사건": a["event_id"], "행위자": f"{a['actor_type']}·{a['actor']}",
-                                "행동": a["action"], "전": a["before"], "후": a["after"], "근거": a["rule"], "사유": a["reason"]}
-                               for a in aud]), hide_index=True, width="stretch")
+    with st.expander(f"이 건의 이력 {len(aud)}줄"):
+        st.dataframe(pd.DataFrame([{"업무일": a["biz_date"], "사건": a["event_id"], "행위자": f"{a['actor_type']}·{a['actor']}",
+                                    "행동": a["action"], "전": a["before"], "후": a["after"], "근거": a["rule"], "사유": a["reason"]}
+                                   for a in aud]), hide_index=True, width="stretch")
 
 # ------------------------------------------------------------------ ⑤ 이력
 elif page == PAGES[4]:
-    st.subheader("이력 — 모든 상태 변화가 한 줄씩 (추가만 가능, 수정·삭제는 DB가 막음)")
-    c = st.columns([2, 2, 1])
-    actor = c[0].multiselect("행위자", ["시스템", "AI", "사람"], default=["AI", "사람"])
-    hide_load = c[1].toggle("원본 적재 줄 숨기기", value=True)
-    limit = c[2].number_input("최근 몇 줄", 20, 2000, 200, step=20)
-    where = [f"actor_type IN ({','.join('?' * len(actor))})"] if actor else ["1=0"]
-    if hide_load:
-        where.append("action != '원본 적재'")
-    rows = s.q(f"SELECT * FROM audit_log WHERE {' AND '.join(where)} ORDER BY log_id DESC LIMIT ?", (*actor, int(limit)))
-    st.dataframe(pd.DataFrame([{"#": r["log_id"], "업무일": r["biz_date"], "사건": r["event_id"],
-                                "행위자": f"{r['actor_type']}·{r['actor']}", "행동": r["action"], "대상": r["target_id"],
-                                "전": r["before"], "후": r["after"], "근거": r["rule"], "사유": r["reason"]} for r in rows]),
-                 hide_index=True, width="stretch")
-    st.markdown("**사건 목록** (원천: 원본 적재 + 시연 입력)")
+    st.markdown(ui.head("누가, 언제, 무엇을 했나",
+                        "모든 상태 변화가 한 줄씩 남습니다. 추가만 가능하고 수정·삭제는 DB가 막습니다."), unsafe_allow_html=True)
+    actors = {r["actor_type"]: r["n"] for r in s.q("SELECT actor_type, COUNT(*) n FROM audit_log GROUP BY actor_type")}
+    decisions = s.one("SELECT COUNT(*) n FROM event WHERE event_type='작업결정'")["n"]
+    cols = st.columns(4)
+    cols[0].markdown(ui.stat("전체 이력", f"{sum(actors.values()):,}줄", "원본 적재 포함"), unsafe_allow_html=True)
+    cols[1].markdown(ui.stat("사람", f"{actors.get('사람', 0)}줄", f"결정 {decisions}번"), unsafe_allow_html=True)
+    cols[2].markdown(ui.stat("AI", f"{actors.get('AI', 0)}줄", "추천·검증만, 결정 없음"), unsafe_allow_html=True)
+    cols[3].markdown(ui.stat("시스템", f"{actors.get('시스템', 0):,}줄", "판정·상태 변경·기한"), unsafe_allow_html=True)
+    with st.container(border=True):
+        c = st.columns([2, 2, 1])
+        actor = c[0].multiselect("누가", ["시스템", "AI", "사람"], default=["AI", "사람"])
+        hide_load = c[1].toggle("원본 적재 줄 숨기기", value=True)
+        limit = c[2].number_input("최근 몇 줄", 20, 2000, 200, step=20)
+        where = [f"actor_type IN ({','.join('?' * len(actor))})"] if actor else ["1=0"]
+        if hide_load:
+            where.append("action != '원본 적재'")
+        rows = s.q(f"SELECT * FROM audit_log WHERE {' AND '.join(where)} ORDER BY log_id DESC LIMIT ?", (*actor, int(limit)))
+        st.dataframe(pd.DataFrame([{"#": r["log_id"], "업무일": r["biz_date"], "누가": f"{r['actor_type']}·{r['actor']}",
+                                    "무엇을": r["action"], "대상": r["target_id"], "전": r["before"], "후": r["after"],
+                                    "근거": r["rule"], "사유": r["reason"], "사건": r["event_id"]} for r in rows]),
+                     hide_index=True, width="stretch")
     ev = s.q("SELECT event_id, event_type, occurred_at, received_at, effective_from, source, reason FROM event ORDER BY seq")
-    st.dataframe(pd.DataFrame([dict(x) for x in ev]).rename(columns={
-        "event_id": "사건", "event_type": "종류", "occurred_at": "발생일", "received_at": "접수일",
-        "effective_from": "적용일", "source": "출처", "reason": "생성 이유"}), hide_index=True, width="stretch")
+    with st.expander(f"사건 목록 {len(ev)}건 (원본 적재 + 시연 입력)"):
+        st.dataframe(pd.DataFrame([dict(x) for x in ev]).rename(columns={
+            "event_id": "사건", "event_type": "종류", "occurred_at": "발생일", "received_at": "접수일",
+            "effective_from": "적용일", "source": "출처", "reason": "생성 이유"}), hide_index=True, width="stretch")
 
 # ------------------------------------------------------------------ ⑥ 원천 데이터
 elif page == PAGES[5]:
-    st.subheader("원천 데이터 — 시스템이 읽는 원본과 우리가 만든 모의 입력")
+    st.markdown(ui.head("시스템은 무엇을 읽나",
+                        "원본은 읽기만 합니다. 우리가 만든 모의 입력은 사건 파일로 따로 둡니다. DB는 원본 + 사건 목록에서 매번 다시 만듭니다(같은 입력 → 같은 결과)."),
+                unsafe_allow_html=True)
     root = find_original_dir()
-    use = {"agency": "대리점 마스터 (관련자 판정 R1·R2)", "rebate": "판매장려금 (판정·지급 대상)",
-           "deposit": "입금 이력 (입금계좌 정황 R3)", "ar": "매출채권 연령 (채권 연계 R7)"}
-    rows = []
-    for k, rel in FILES.items():
-        p = root / rel
-        rows.append({"구분": "원본 (읽기만)", "파일": f"{root.name}/{rel.as_posix()}",
-                     "행 수": sum(1 for _ in open(p, encoding="utf-8")) - 1, "쓰임": use[k]})
-    for p in sorted(config.SCENARIO_DIR.glob("*.csv")):
-        rows.append({"구분": "준비 시나리오 사건", "파일": p.relative_to(config.APP_DIR).as_posix(),
-                     "행 수": sum(1 for _ in open(p, encoding="utf-8")) - 1, "쓰임": "원본 적재 사건 (접수일 7/1 가정)"})
-    if config.SESSION_FILE.exists():
-        rows.append({"구분": "시연 입력 (모의)", "파일": config.SESSION_FILE.relative_to(config.APP_DIR).as_posix(),
-                     "행 수": sum(1 for _ in open(config.SESSION_FILE, encoding="utf-8")) - 1,
-                     "쓰임": "결정·정정·회신·은행회신·날짜진행"})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    st.caption("원본·부서 주장·계산·가정·합성 구분은 docs/가정목록.md, 원본끼리 충돌(X1~X5)과 비경상 데이터(Y1~Y11)도 같은 문서에 있습니다. "
-               "DB는 원본 + 사건 목록에서 매번 다시 만듭니다(같은 입력 → 같은 결과).")
+    use = {"agency": "대리점 마스터 → 관련자 판정 (R1·R2)", "rebate": "판매장려금 → 판정·지급 대상",
+           "deposit": "입금 이력 → 입금계좌 정황 (R3)", "ar": "매출채권 연령 → 채권 연계 (R7)"}
+
+    def nrows(p):
+        return sum(1 for _ in open(p, encoding="utf-8")) - 1
+
+    groups = [("원본 (읽기만)", "gry", [(f"{root.name}/{rel.as_posix()}", nrows(root / rel), use[k]) for k, rel in FILES.items()]),
+              ("준비한 시나리오 사건", "gry", [(p.relative_to(config.APP_DIR).as_posix(), nrows(p), "원본 적재 사건 (접수일 7/1 가정)")
+                                         for p in sorted(config.SCENARIO_DIR.glob("*.csv"))]),
+              ("시연 입력 (모의)", "gry", [(config.SESSION_FILE.relative_to(config.APP_DIR).as_posix(), nrows(config.SESSION_FILE),
+                                          "결정·정정·회신·은행회신·날짜진행")] if config.SESSION_FILE.exists() else [])]
+    cols = st.columns(3)
+    for c, (label, color, files) in zip(cols, groups):
+        c.markdown(ui.stat(label, f"{len(files)}개 파일", f"{sum(f[1] for f in files):,}행" if files else "아직 없음"),
+                   unsafe_allow_html=True)
+    for label, color, files in groups:
+        if not files:
+            continue
+        with st.container(border=True):
+            st.markdown(ui.chip(label, color), unsafe_allow_html=True)
+            for name, n_, what in files:
+                st.markdown(f"**{what}** · {n_:,}행  \n<span class='w-small'>{ui.esc(name)}</span>", unsafe_allow_html=True)
+    st.caption("원본·부서 주장·계산·가정·합성 구분은 docs/가정목록.md, 원본끼리 충돌(X1~X5)과 비경상 데이터(Y1~Y13)도 같은 문서에 있습니다.")

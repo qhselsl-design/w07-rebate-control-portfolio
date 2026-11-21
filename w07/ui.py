@@ -168,3 +168,21 @@ def flags(text: str) -> str:
 def stat(label: str, num: str, sub: str = "", tone: str = "") -> str:
     return (f'<div class="w-stat"><div class="l">{esc(label)}</div><div class="n {tone}">{esc(num)}</div>'
             f'<div class="s">{esc(sub) or "&nbsp;"}</div></div>')
+
+
+STATUS_COLOR = {"승인대기": "blu", "소명대기": "yel", "채권협의대기": "yel", "조건이행대기": "yel", "관련자검토중": "yel",
+                "지급예정": "grn", "지급완료": "grn", "지급실패": "red", "반려": "red", "접수": "gry"}
+
+STATUS_WHY = {"승인대기": "결재를 기다리는 중입니다", "소명대기": "대리점 소명을 기다리는 중이라 지급이 막혀 있습니다",
+              "채권협의대기": "90일 초과 연체 채권 협의가 끝나야 지급예정이 됩니다",
+              "조건이행대기": "조건부 승인의 조건이 이행되어야 지급됩니다", "지급예정": "승인이 끝나 은행 이체를 기다립니다",
+              "지급완료": "지급이 끝났습니다", "지급실패": "은행 이체가 실패해 다시 처리해야 합니다", "반려": "반려되어 지급하지 않습니다"}
+
+
+def status_chip(status: str) -> str:
+    return chip(status, STATUS_COLOR.get(status, "gry"))
+
+
+def head(q: str, sub: str = "") -> str:
+    """화면 맨 위 질문 한 문장 + 설명 (시안 원칙 2)."""
+    return f'<div class="w-q">{esc(q)}</div>' + (f'<div class="w-sub">{esc(sub)}</div>' if sub else "")
