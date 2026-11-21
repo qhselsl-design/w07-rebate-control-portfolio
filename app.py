@@ -462,11 +462,12 @@ elif page == PAGES[1]:
         else:
             st.info(f"닫힌 작업입니다 ({w['status']}).")
 
-    # ---------- 근거 두 칸: 무엇을 / 왜
+    # ---------- 근거: 질문·정정·상계는 상자로, 그 밖에는 건별 목록만(접힘). 숫자 요약은 맨 위 결정 상자에 있다
     listed_above = False
-    left, right = st.columns(2)
-    with left.container(border=True):
-        corrections = [a for a in s.processor.corrections if a.event_id in set(d.get("correction_events") or [])]
+    corrections = [a for a in s.processor.corrections if a.event_id in set(d.get("correction_events") or [])]
+    if d.get("reason"):
+        st.caption(f"사유: {d['reason']}")
+    with st.container(border=bool(d.get("questions") or corrections or "offset" in d)):
         if d.get("questions"):  # G39 그룹 합본 소명: 질문마다 답함/미답
             ai_items = {i["id"]: i for i in (j or {}).get("items", [])}
             st.markdown(f'<div class="w-small">무엇을 물었나 · 질문 {len(d["questions"])}개 '
@@ -516,42 +517,13 @@ elif page == PAGES[1]:
             st.dataframe(pd.DataFrame([{"대리점": k, **{kk: ui.man(vv) for kk, vv in val.items()}}
                                        for k, val in d["offset"].items()]), hide_index=True, width="stretch")
         else:
-            listed_above = True  # 결정할 대상 표가 연결 건 전체를 겸한다 (같은 건을 두 번 보여 주지 않게)
+            listed_above = True  # 건별 목록이 연결 건 전체를 겸한다 (같은 건을 두 번 보여 주지 않게)
             has_result = any(l["result"] for l in lines)
-            # 건 목록 전체 대신 요약: 몇 건·얼마·몇 곳, 규칙 표시별 건수. 목록은 접어 둔다(건별 보류·반려 때 번호 확인용)
-            flag_n: dict[str, int] = {}
-            for l in lines:
-                for fl in (evals[l["rebate_id"]]["flags"] or "").split(", "):
-                    flag_n[fl or "표시 없음"] = flag_n.get(fl or "표시 없음", 0) + 1
-            st.markdown(f'<div class="w-small">결정할 대상</div>'
-                        f'<div class="w-title">{n}건 · {ui.won(amt)} · 대리점 {len({l["agency_id"] for l in lines})}곳</div>'
-                        + " ".join(ui.chip(f"{k} {v}건", "gry") for k, v in flag_n.items()), unsafe_allow_html=True)
             with st.expander(f"건별 목록 ({len(lines)}건)"):
                 st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": l["agency_id"], "금액": ui.won(l["amount"]),
                                             "표시": ui.flags(evals[l["rebate_id"]]["flags"]), "현재 상태": l["cstatus"],
                                             **({"건별 결과": l["result"] or ""} if has_result else {})} for l in lines]),
                              hide_index=True, width="stretch", height=min(38 + 35 * len(lines), 260))
-    with right.container(border=True):
-        st.markdown('<div class="w-small">왜 확인하나</div>', unsafe_allow_html=True)
-        why = []
-        if d.get("reason"):
-            why.append(str(d["reason"]))
-        period = lines[0]["period_ym"] if lines else None
-        gids = sorted({e["group_id"] for e in evals.values() if e["group_id"]})
-        for gid in gids:
-            e = next(e for e in evals.values() if e["group_id"] == gid)
-            why.append(f"{gid}: {e['group_members']}는 관련자 그룹 → 월 합산 {ui.won(e['group_sum'])}"
-                       + (f" > 200만원이라 {e['required_approver']} 결재 <span class='w-small'>R4</span>"
-                          if e["required_approver"] == config.TEAM_SALES_EXEC else ""))
-            g = next((g for g in s.processor.result.groups_by_period.get(period, []) if g.group_id == gid), None)
-            for lk in (g.links if g else []):
-                if "R9" in " ".join(lk.matched):
-                    why.append(f"{lk.a} ↔ {lk.b}: 정보가 바뀌어도 확인 전까지 그룹 유지 <span class='w-small'>R9</span>")
-                else:
-                    why.append(f"{lk.a} ↔ {lk.b}: {' + '.join(lk.matched)} 같음 <span class='w-small'>R1·R2</span>")
-        if not why and kind == WorkKind.승인:
-            why.append("판정 표시가 없는 단독 대리점 건입니다. 월 200만원 이하 → 영업지원팀 전결 <span class='w-small'>R4</span>")
-        st.markdown("<br>".join(w_ if "<span" in w_ else ui.esc(w_) for w_ in why) or "—", unsafe_allow_html=True)
 
     # ---------- 접어 두는 것: 회신·증빙, 연결 건 전체, 기타, 이력
     if d.get("replies"):
