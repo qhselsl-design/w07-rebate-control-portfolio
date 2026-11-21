@@ -1,0 +1,656 @@
+화면 개선 실험 패치 (미확정·미반영, 2026-11-21)
+
+- 무엇: docs/화면개선시안_20261121.html 시안대로 바꾼 화면(app.py만). 처리 규칙(w07/)은 그대로.
+  ① 첫 화면 "오늘 할 일" 카드 + 숫자 4개 + 나머지 접기
+  ② 결재 화면 맨 위 결정 상자(질문·결정 효과·AI 추천·결정 버튼, AI와 다르게 고르면 사유 필수), 근거 두 칸, 나머지 접기
+  사이드바: 메뉴 중심, 업무일·초기화는 "시연 도구"로 접기
+- 기준 코드: 팀원 GitHub Ver-1.2 브랜치 압축.zip(11/21) 안의 app.py. 우리 main의 app.py에는 바로 맞지 않는다.
+- 확인: 작업 6개, 6개 부서 첫 화면을 화면 시험 도구로 열어 오류 0건. 결정 버튼으로 실제 처리까지는 안 해 봄.
+- 다시 적용: 팀원 버전 폴더에서  git apply --ignore-whitespace 이파일.patch
+  (팀원이 app.py를 바꿨으면 충돌 부분은 손으로 맞춘다)
+
+diff --git a/app.py b/app.py
+index 8ce12a1..5a40b05 100644
+--- a/app.py
++++ b/app.py
+@@ -102,6 +102,78 @@ def dday(due: str | None, today: date) -> str:
+     return "D-day" if d == 0 else (f"D-{d}" if d > 0 else f"D+{-d} 경과")
+ 
+ 
++# ------------------------------------------------------------------ 화면 개선 시안 도우미 (11/21 실험, 미확정)
++def man(n) -> str:
++    """금액을 읽기 쉽게: 1만원 이상은 만원 단위 반올림."""
++    n = int(n or 0)
++    return f"{round(n / 10000):,}만원" if abs(n) >= 10000 else f"{n:,}원"
++
++
++def due_badge(due: str | None, status: str, today: date) -> str:
++    """기한 배지: 지남 = 빨강, 3일 이내 = 주황, 그 밖 = 파랑."""
++    if not due:
++        return ""
++    d = (date.fromisoformat(due) - today).days
++    if status == WorkStatus.기한경과 or d < 0:
++        return ":red-badge[기한 지남]"
++    if d <= 3:
++        return f":orange-badge[기한 {'오늘' if d == 0 else f'D-{d}'}]"
++    return f":blue-badge[기한 D-{d}]"
++
++
++def conf_badge(conf: str) -> str:
++    return {"높음": ":green-badge[확신 높음]", "중간": ":orange-badge[확신 중간]", "낮음": ":red-badge[확신 낮음]"}.get(conf, "")
++
++
++def rec_badge(rec: str) -> str:
++    color = {"승인": "green", "인정": "green", "그대로 지급": "green", "조건부승인": "orange", "추가자료 요청": "orange",
++             "보류": "red", "불인정": "red"}.get(rec, "blue")
++    return f":{color}-badge[{rec}]"
++
++
++def action_of(w, d: dict) -> str:
++    """할 일 카드의 '할 일' 한 줄."""
++    k = w["kind"]
++    if k == WorkKind.승인:
++        return "검토 후 영업임원에게 상신" if d.get("단계") == "상신" else "승인 결정"
++    if k == WorkKind.소명요청:
++        return "회신 인정 여부 결정" if d.get("replies") else "대리점 회신 기다림"
++    return {WorkKind.채권협의: "상계·지급 방식 결정", WorkKind.조건이행: "조건 이행 확인",
++            WorkKind.지급대사: "은행 기록 차이 확인", WorkKind.에스컬레이션: "기한 지난 작업 처리",
++            WorkKind.사후검토: "사후 검토 확인"}.get(k, "결정")
++
++
++def question_of(w, d: dict, n: int, amt: int, agencies: list[str]) -> str:
++    """결정 상자 맨 위의 질문 한 문장."""
++    k, who = w["kind"], ", ".join(agencies)
++    if k == WorkKind.승인:
++        if d.get("단계") == "상신":
++            return f"{n}건 {man(amt)}을 검토해 영업임원에게 상신할까요?"
++        return f"{n}건 {man(amt)}을 승인할까요?"
++    if k == WorkKind.소명요청:
++        return f"{who}의 회신을 인정할까요?" if d.get("replies") else f"{who}의 회신을 기다리는 중입니다"
++    if k == WorkKind.채권협의:
++        return f"연체가 있는 대리점 {n}건 {man(amt)}을 어떻게 지급할까요?"
++    if k == WorkKind.에스컬레이션:
++        return "관계 해소 주장을 받아들일까요?" if d.get("type") == "관계해소" else "기한이 지난 작업을 어떻게 처리할까요?"
++    return {WorkKind.조건이행: "조건이 이행됐나요?", WorkKind.지급대사: "은행 기록 차이의 원인을 확인했나요?",
++            WorkKind.사후검토: "사후 검토 결과를 확인할까요?"}.get(k, f"{w['title']} — 결정해 주세요")
++
++
++def effect_of(w, d: dict) -> str:
++    """결정하면 어떻게 되는지 한 줄 (처리기 규칙을 말로 옮긴 것, 판단하지 않음)."""
++    k = w["kind"]
++    if k == WorkKind.승인:
++        if d.get("단계") == "상신":
++            return "상신하면 같은 결재가 영업임원에게 넘어갑니다. 영업지원팀은 이 결재를 승인할 수 없습니다(원본: 200만원 초과는 영업임원 승인)."
++        return "승인하면 지급예정이 됩니다. 보류한 건은 소명 요청이 생기고, 반려한 건은 지급하지 않습니다."
++    if k == WorkKind.소명요청:
++        return "인정하면 보류가 풀리고 다시 승인으로 갑니다. 관련자 합산은 그대로 유지됩니다."
++    if k == WorkKind.채권협의:
++        return "대리점별 상계 계산을 기준으로 기록됩니다. 보류한 건은 재협의 작업이 생깁니다."
++    return ""
++
++
+ def work_amount(s, wid: str) -> tuple[int, int]:
+     r = s.one("SELECT COUNT(*) n, COALESCE(SUM(c.amount),0) amt FROM work_claim l JOIN claim c ON c.rebate_id=l.rebate_id "
+               "WHERE l.work_id=? AND (l.result IS NULL OR l.result != '제외')", (wid,))
+@@ -251,37 +323,32 @@ with st.sidebar:
+     my_works = visible_works(s, role)
+     my_claims = visible_claims(s, my_works)
+     my_corrections = visible_corrections(s, my_claims)
+-    st.caption("보기 범위: **전체** (감시 역할)" if my_works is None
+-               else "보기 범위: 내가 담당했거나 처리한 작업과 거기 연결된 장려금·이력")
+-    for w in mine[:6]:
+-        if st.button(f"{w['work_id']} · {w['title'][:22]}", key=f"mine-{w['work_id']}", width="stretch"):
+-            go(PAGES[1], work=w["work_id"])
++    st.caption("보기 범위: 전체 (감시 역할)" if my_works is None else "보기 범위: 내 업무와 연결된 것만",
++               help="내가 담당했거나 처리한 작업과 거기 연결된 장려금·이력 (C14)")
++    # 11/21 화면 개선 시안 (실험): 할 일 버튼은 ① 첫 화면 카드로 옮김. 사이드바는 메뉴 중심, 시연 조작은 접기
++    st.caption(f"업무일 **{today:%Y-%m-%d} ({'월화수목금토일'[today.weekday()]})**")
+     st.divider()
+     page = st.radio("메뉴", pages_for(role), key="page")
+     st.divider()
+-    st.markdown("### 📅 업무일")
+-    st.markdown(f"## {today:%Y-%m-%d} ({'월화수목금토일'[today.weekday()]})")
+-    nxt = add_bdays(today, 1)
+-    if st.button(f"다음 영업일 ▶ {nxt:%m/%d}", width="stretch"):
+-        do_submit(EventType.날짜진행, {"to": nxt.isoformat()}, "-", f"업무일을 {nxt}로 진행", received=nxt)
+-    with st.expander("날짜 지정해 진행"):
+-        to = st.date_input("새 업무일", value=add_bdays(today, 6), min_value=add_bdays(today, 1))
++    with st.expander("🛠 시연 도구 (업무일 · 초기화)"):
++        nxt = add_bdays(today, 1)
++        if st.button(f"다음 영업일 ▶ {nxt:%m/%d}", width="stretch"):
++            do_submit(EventType.날짜진행, {"to": nxt.isoformat()}, "-", f"업무일을 {nxt}로 진행", received=nxt)
++        to = st.date_input("날짜 지정해 진행", value=add_bdays(today, 6), min_value=add_bdays(today, 1))
+         if st.button("이 날짜로 진행", width="stretch"):
+             do_submit(EventType.날짜진행, {"to": to.isoformat()}, "-", f"업무일을 {to}로 진행", received=to)
+-    with st.expander("처음으로 (7/1)"):
+-        st.caption("시연 입력을 보관 폴더로 옮기고(지우지 않음) 원본 적재 직후로 돌아갑니다.")
+-        if st.button("초기화", width="stretch"):
++        st.caption("초기화: 시연 입력을 보관 폴더로 옮기고(지우지 않음) 7/1 원본 적재 직후로 돌아갑니다.")
++        if st.button("처음으로 (7/1)", width="stretch"):
+             moved = session.reset()
+             st.session_state.flash = ("ok", session.Effects("초기화"), "초기화" + (f" · 보관 {moved.name}" if moved else ""))
+             st.rerun()
+-    st.divider()
+-    scene = st.selectbox("🎬 시연 장면 표시", [x[0] for x in SCENES], key="scene")
++        scene = st.selectbox("🎬 시연 장면 표시", [x[0] for x in SCENES], key="scene")
+ 
+ # ------------------------------------------------------------------ 머리
+ head = st.columns([3, 2, 1])
+ with head[0]:
+-    st.title("W07 판매장려금 지급통제")
+-    st.caption("Corevia 대리점 판매장려금 · 기준일 2026-07-01 · 규칙은 시스템, 1차 판단은 AI, 최종 결정은 사람")
++    st.markdown("#### W07 판매장려금 지급통제")
++    st.caption("규칙은 시스템, 1차 판단은 AI, 최종 결정은 사람")
+ with head[1]:
+     text = dict(SCENES)[scene]
+     if text:
+@@ -294,74 +361,88 @@ show_flash()
+ 
+ # ------------------------------------------------------------------ ① 상태판·예외 큐
+ if page == PAGES[0]:
+-    # 11/21: 감시 역할(내부통제담당)만 회사 전체 숫자를 보고, 다른 부서는 자기 업무 범위(C14)의 숫자만 본다 (화면설계 U11)
++    # 11/21 화면 개선 시안 1 (실험, 미확정): 숫자보다 '오늘 할 일'을 먼저, 숫자는 4개만, 나머지는 접기
+     scoped = my_works is not None
++    st.subheader(f"오늘 할 일 {len(mine)}건")
++    if not mine:
++        st.success(f"지금 {role} 차례인 작업이 없습니다.")
++    for w in sorted(mine, key=lambda x: (x["due_date"] or "9999", x["work_id"])):
++        d0 = json.loads(w["detail"])
++        n0, amt0 = work_amount(s, w["work_id"])
++        r0 = ai_of(s, w["work_id"])
++        conf0 = json.loads(r0["raw_json"]).get("confidence", "") if r0 else ""
++        with st.container(border=True):
++            a, b = st.columns([6, 1], vertical_alignment="center")
++            title0 = w["title"] + (" — 회신 왔음" if w["kind"] == WorkKind.소명요청 and d0.get("replies") else "")
++            a.markdown(f"{due_badge(w['due_date'], w['status'], today)} **{title0}**")
++            parts = [f"할 일: {action_of(w, d0)}"]
++            if amt0:
++                parts.append(f"{n0}건 {man(amt0)}")
++            if r0:
++                parts.append(f"AI 추천 {rec_badge(r0['recommendation'])} {conf_badge(conf0)}")
++            a.markdown(" · ".join(parts))
++            if b.button("열기", key=f"open-{w['work_id']}", width="stretch"):
++                go(PAGES[1], work=w["work_id"])
++
+     claims_all = s.q("SELECT rebate_id, status, amount FROM claim WHERE period_ym='2026-06'")
+     claims_in = [r for r in claims_all if not scoped or r["rebate_id"] in my_claims]
+     jun = {}
+     for r in claims_in:
+         n, amt = jun.get(r["status"], (0, 0))
+         jun[r["status"]] = (n + 1, amt + r["amount"])
+-    st.subheader(f"6월 장려금 {len(claims_in)}건 — 지금 어디에 있나" if not scoped
+-                 else f"{role} 업무에 걸린 6월 장려금 {len(claims_in)}건 — 지금 어디에 있나")
+-    order = [ClaimStatus.승인대기, ClaimStatus.소명대기, ClaimStatus.채권협의대기, ClaimStatus.조건이행대기,
+-             ClaimStatus.지급예정, ClaimStatus.지급완료, ClaimStatus.지급실패, ClaimStatus.반려]
+-    if claims_in:
+-        cols = st.columns(len(order))
+-        for c, stt in zip(cols, order):
+-            n, amt = jun.get(stt.value, (0, 0))
+-            c.metric(stt.value, f"{n}건")
+-            c.caption(won(amt) if n else "　")
+-    else:
+-        st.info(f"아직 {role}에게 온 업무가 없습니다. 담당 작업이 생기면 그 작업에 걸린 장려금이 여기에 보입니다.")
+     opened = [w for w in s.open_works() if not scoped or w["work_id"] in my_works]
+     overdue = [w for w in opened if w["status"] == WorkStatus.기한경과]
+-    dec_events = [json.loads(r["payload"]) for r in s.q("SELECT payload FROM event WHERE event_type='작업결정'")]
+-    decisions = sum(1 for p in dec_events if not scoped or p.get("decided_by") == role)
+-    logs = s.q("SELECT log_id, actor_type, actor, target_id FROM audit_log")
+-    if scoped:
+-        mine_targets = my_works | my_claims
+-        logs = [r for r in logs if r["actor"] == role or r["target_id"] in mine_targets or r["log_id"] in my_corrections]
+-    actors = {}
+-    for r in logs:
+-        actors[r["actor_type"]] = actors.get(r["actor_type"], 0) + 1
+-    c = st.columns(5)
+-    c[0].metric("열린 작업" if not scoped else "관련 열린 작업", f"{len(opened)}건")
+-    c[1].metric(f"{role} 할 일", f"{len(mine)}건")
+-    c[2].metric("기한 지난 작업" if not scoped else "그중 기한 지난 것", f"{len(overdue)}건")
+-    c[3].metric("사람 결정" if not scoped else f"{role} 결정", f"{decisions}번")
+-    c[3].caption("40건을 건별이 아니라 작업 단위로 결정" if not scoped else "이 부서가 내린 작업 결정")
+-    c[4].metric("이력" if not scoped else "관련 이력", f"{len(logs)}줄")
+-    c[4].caption(f"시스템 {actors.get('시스템', 0)} · AI {actors.get('AI', 0)} · 사람 {actors.get('사람', 0)}")
+-
+-    st.subheader("예외 큐 — 열린 작업 (기한 빠른 순 → 금액 큰 순)")
+-    if scoped:
+-        st.caption(f"{role}이(가) 지금 담당하거나 전에 처리·상신한 작업만 보입니다 (C14). ★ = 지금 {role} 차례")
+-    only_mine = st.toggle(f"{role} 할 일만 보기", value=scoped)
+-    rows = []
+-    for w in opened:
+-        if only_mine and w["assignee"] != role:
+-            continue
+-        if my_works is not None and w["work_id"] not in my_works:
+-            continue
+-        n, amt = work_amount(s, w["work_id"])
+-        r = ai_of(s, w["work_id"])
+-        rows.append({"작업": w["work_id"], "종류": w["kind"], "제목": w["title"], "담당": w["assignee"],
+-                     "내 일": "★" if w["assignee"] == role else "", "건수": n, "금액": won(amt), "_amt": amt,
+-                     "기한": w["due_date"], "D-day": dday(w["due_date"], today), "상태": w["status"],
+-                     "AI 추천": r["recommendation"] if r else ""})
+-    rows.sort(key=lambda x: (x["기한"] or "9999", -x["_amt"]))
+-    if rows:
+-        st.dataframe(pd.DataFrame(rows).drop(columns="_amt"), hide_index=True, width="stretch")
+-        pick = st.selectbox("작업 열기", [r["작업"] for r in rows],
+-                            format_func=lambda x: next(f"{r['작업']} · {r['제목']}" for r in rows if r["작업"] == x))
+-        if st.button("결재·작업 화면으로 →", type="primary"):
+-            go(PAGES[1], work=pick)
+-    else:
+-        st.success("열린 작업이 없습니다." if my_works is None else f"{role}이(가) 볼 수 있는 열린 작업이 없습니다.")
++    st.caption("6월 장려금 " + ("전체" if not scoped else f"중 {role} 업무에 걸린 것") + f" {len(claims_in)}건")
++    k4 = st.columns(4)
++    for c, stt in zip(k4[:3], (ClaimStatus.승인대기, ClaimStatus.소명대기, ClaimStatus.지급예정)):
++        n, amt = jun.get(stt.value, (0, 0))
++        c.metric(stt.value.replace("대기", " 대기").replace("지급예정", "지급 예정"), f"{n}건")
++        c.caption(man(amt) if n else "없음")
++    k4[3].metric("기한 지남", f"{len(overdue)}건")
++    k4[3].caption(":red[처리 필요]" if overdue else ":green[문제 없음]")
++
++    with st.expander("전체 현황 자세히 (상태별 건수 · 열린 작업 · 이력 수)", expanded=not scoped):
++        order = [ClaimStatus.승인대기, ClaimStatus.소명대기, ClaimStatus.채권협의대기, ClaimStatus.조건이행대기,
++                 ClaimStatus.지급예정, ClaimStatus.지급완료, ClaimStatus.지급실패, ClaimStatus.반려]
++        rows8 = [{"상태": stt.value, "건수": jun.get(stt.value, (0, 0))[0], "금액": man(jun.get(stt.value, (0, 0))[1])}
++                 for stt in order]
++        st.dataframe(pd.DataFrame(rows8), hide_index=True, width="stretch")
++        dec_events = [json.loads(r["payload"]) for r in s.q("SELECT payload FROM event WHERE event_type='작업결정'")]
++        decisions = sum(1 for p in dec_events if not scoped or p.get("decided_by") == role)
++        logs = s.q("SELECT log_id, actor_type, actor, target_id FROM audit_log")
++        if scoped:
++            mine_targets = my_works | my_claims
++            logs = [r for r in logs if r["actor"] == role or r["target_id"] in mine_targets or r["log_id"] in my_corrections]
++        actors = {}
++        for r in logs:
++            actors[r["actor_type"]] = actors.get(r["actor_type"], 0) + 1
++        st.caption(f"열린 작업 {len(opened)}건 · {'사람 결정' if not scoped else role + ' 결정'} {decisions}번 · "
++                   f"이력 {len(logs)}줄 (시스템 {actors.get('시스템', 0)} · AI {actors.get('AI', 0)} · 사람 {actors.get('사람', 0)})")
++
++        st.markdown("**열린 작업 목록** (기한 빠른 순 → 금액 큰 순)")
++        only_mine = st.toggle(f"{role} 할 일만 보기", value=False)
++        rows = []
++        for w in opened:
++            if only_mine and w["assignee"] != role:
++                continue
++            n, amt = work_amount(s, w["work_id"])
++            r = ai_of(s, w["work_id"])
++            rows.append({"제목": w["title"], "할 일": action_of(w, json.loads(w["detail"])), "담당": w["assignee"],
++                         "기한": dday(w["due_date"], today), "금액": man(amt), "AI 추천": r["recommendation"] if r else "",
++                         "_due": w["due_date"] or "9999", "_amt": amt, "_id": w["work_id"]})
++        rows.sort(key=lambda x: (x["_due"], -x["_amt"]))
++        if rows:
++            st.dataframe(pd.DataFrame(rows).drop(columns=["_due", "_amt", "_id"]), hide_index=True, width="stretch")
++            pick = st.selectbox("작업 열기", [r["_id"] for r in rows],
++                                format_func=lambda x: next(f"{r['_id']} · {r['제목']}" for r in rows if r["_id"] == x))
++            if st.button("결재·작업 화면으로 →"):
++                go(PAGES[1], work=pick)
++        else:
++            st.caption("열린 작업이 없습니다.")
+ 
+ # ------------------------------------------------------------------ ② 결재·작업
+ elif page == PAGES[1]:
++    # 11/21 화면 개선 시안 2 (실험, 미확정): 결정을 맨 위에, 근거는 두 칸, 나머지는 접기
+     works = s.q("SELECT * FROM work_item ORDER BY CASE WHEN status IN ('열림','검토중','기한경과') THEN 0 ELSE 1 END, work_id")
+     works = [w for w in works if my_works is None or w["work_id"] in my_works]  # C14
+     ids = [w["work_id"] for w in works]
+@@ -370,47 +451,14 @@ elif page == PAGES[1]:
+         st.stop()
+     if st.session_state.get("work") not in ids:
+         st.session_state.work = ids[0]
+-    wid = st.selectbox("작업", ids, key="work",
++    wid = st.selectbox("작업", ids, key="work", label_visibility="collapsed",
+                        format_func=lambda x: next(f"{w['work_id']} · {w['title']} [{w['status']}]" for w in works if w["work_id"] == x))
+     w = s.work(wid)
+     d = json.loads(w["detail"])
+     is_open = WorkStatus(w["status"]) in OPEN_WORK
+     n, amt = work_amount(s, wid)
+ 
+-    st.subheader(f"{wid} · {w['title']}")
+-    # 종류는 제목에 있고, 승인 작업의 담당은 아래 결재선에 보이므로 뺌 (11/21)
+-    show_assignee = w["kind"] != WorkKind.승인
+-    c = st.columns(4 if show_assignee else 3)
+-    if show_assignee:
+-        c[0].metric("담당", w["assignee"])
+-    c = c[1:] if show_assignee else c
+-    c[0].metric("상태", w["status"])
+-    c[1].metric("기한", w["due_date"] or "-")
+-    c[1].caption(dday(w["due_date"], today) if is_open else "닫힘")
+-    c[2].metric("연결 건", f"{n}건")
+-    c[2].caption(won(amt))
+-    if w["parent_work_id"]:
+-        st.caption(f"상위 작업: {w['parent_work_id']}")
+-
+-    if w["kind"] == WorkKind.승인:
+-        two_step = final_approver(w) != config.TEAM_SALES_SUPPORT  # C12: 한도 초과 = 영업지원팀 상신 → 영업임원 승인
+-        st.markdown("**결재선**" + (" — 원본 '영업지원팀 승인 프로세스 경유' + '초과 시 영업임원 승인'" if two_step else ""))
+-        # 판정·지급 상자는 항상 같은 내용이라 뺌 (11/21): 사람 결재 단계와 그 앞의 AI 추천만 보인다
+-        steps = st.columns(3 if two_step else 2)
+-        r = ai_of(s, wid)
+-        steps[0].container(border=True).markdown(f"**1차 검토**  \nAI({r['mode'] if r else '-'})  \n💬 {r['recommendation'] if r else '-'}")
+-        done = "✅ " + (w["decision"] or w["status"])
+-        if two_step:
+-            at_submit = d.get("단계") == "상신"
+-            steps[1].container(border=True).markdown(
+-                f"**검토·상신**  \n{config.TEAM_SALES_SUPPORT}  \n"
+-                + ("⏳ 대기" if at_submit and is_open else f"✅ 상신 {d.get('상신일', '')}" if d.get("상신일") else done))
+-            steps[2].container(border=True).markdown(
+-                f"**승인**  \n{final_approver(w)}  \n"
+-                + ("· 상신 대기" if at_submit and is_open else "⏳ 대기" if is_open else done))
+-        else:
+-            steps[1].container(border=True).markdown(f"**결재(전결)**  \n{w['assignee']}  \n{'⏳ 대기' if is_open else done}")
+-
++    # ---- 화면에 쓸 값 먼저 모으기 (그리기 전)
+     lines = s.q("SELECT l.*, c.agency_id, c.amount, c.status cstatus, c.judged_run_id FROM work_claim l "
+                 "JOIN claim c ON c.rebate_id=l.rebate_id WHERE l.work_id=? ORDER BY l.rebate_id", (wid,))
+     rows = []
+@@ -419,86 +467,154 @@ elif page == PAGES[1]:
+         rows.append({"장려금": l["rebate_id"], "대리점": l["agency_id"], "금액": won(l["amount"]), "그룹": e["group_id"] or "-",
+                      "그룹 합산": won(e["group_sum"]), "필요 승인권자": e["required_approver"], "판정 표시": e["flags"] or "-",
+                      "현재 상태": l["cstatus"], "건별 결과": l["result"] or ""})
+-    # 표에는 건마다 다른 값만 (11/21). 모든 건이 같은 값은 표 위 한 줄로, 필요 승인권자는 결재선과 같아서 뺌
+-    st.markdown("**연결 건**")
+-    common, cols = [], ["장려금", "대리점", "금액"]
+-    if rows:
+-        group_sums = {r["그룹"]: r["그룹 합산"] for r in rows if r["그룹"] != "-"}
+-        if group_sums:
+-            cols.append("그룹")
+-        for col in ("판정 표시", "현재 상태"):
+-            vals = {r[col] for r in rows}
+-            if len(vals) > 1:
+-                cols.append(col)
+-            elif vals != {"-"}:
+-                common.append(f"{col.replace(' 표시', '')}: {vals.pop()}")
+-        if any(r["건별 결과"] for r in rows):
+-            cols.append("건별 결과")
+-    if common:
+-        st.caption("모든 건 공통 · " + " · ".join(common))
+-    if rows and group_sums:
+-        st.caption("그룹 합산 · " + " · ".join(f"{g} {v}" for g, v in sorted(group_sums.items())))
+-    st.dataframe(pd.DataFrame(rows, columns=list(rows[0]) if rows else cols)[cols], hide_index=True, width="stretch")
+-    if w["kind"] == WorkKind.지급대사:
+-        if d.get("type") == "미입력경고":  # T11
+-            st.markdown(f"**은행 회신이 없는 지급예정 건** · {d['reason']}")
++    agencies = sorted({l["agency_id"] for l in lines})
++    corr_events = list(dict.fromkeys(list(d.get("correction_events") or [])
++                                     + [a.event_id for a in s.processor.corrections if a.agency_id in set(agencies)]))
++    facts = s.processor.correction_facts(corr_events) if corr_events else []
++    groups = sorted({r["그룹"] for r in rows} - {"-"})
++    period = s.claim(lines[0]["rebate_id"])["period_ym"] if lines else None
++    group_objs = [g for g in s.processor.result.groups_by_period.get(period, []) if g.group_id in groups] if period else []
++    r_ai = ai_of(s, wid)
++    j = json.loads(r_ai["raw_json"]) if r_ai else None
++    choices = [x.value for x in allowed_decisions(w)]
++    rec_dec = {"조건부승인": "조건부 승인"}.get(j["recommendation"], j["recommendation"]) if j else None
++    rec_dec = rec_dec if rec_dec in choices else None
++    can_decide = is_open and (role == w["assignee"] or config.DEV_ROLE_SWITCH)
++
++    # ---- 머리 한 줄
++    st.caption(" · ".join(x for x in (f"{wid}", f"담당 {w['assignee']}", f"상태 {w['status']}",
++                                      f"기한 {w['due_date']} ({dday(w['due_date'], today)})" if w["due_date"] and is_open else "",
++                                      f"상위 작업 {w['parent_work_id']}" if w["parent_work_id"] else "") if x))
++
++    # ---- 결정 상자 (맨 위)
++    with st.container(border=True):
++        st.markdown(f"### {question_of(w, d, n, amt, agencies)}")
++        eff = effect_of(w, d)
++        if eff and is_open:
++            st.caption(eff)
++        if j:
++            who = {"가짜": "가짜 AI(규칙 기반)", "gemini": f"Gemini ({r_ai['model']})",
++                   "가짜(대체)": "Gemini 호출 실패 → 규칙 기반"}.get(r_ai["mode"], r_ai["mode"])
++            with st.container(border=True):
++                st.markdown(f"🤖 **AI 추천** {rec_badge(j['recommendation'])} {conf_badge(j['confidence'])} "
++                            f"· {who} · 추천만 하고 결정은 담당자")
++                st.markdown(j["summary"])
++                for ev in j.get("evidence", [])[:3]:
++                    st.markdown(f"- {ev}")
++                if j.get("missing_info"):
++                    st.markdown("**확인할 점** · " + ", ".join(j["missing_info"]))
++        if can_decide:
++            if role != w["assignee"]:
++                st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. 결정하면 처리기가 거부합니다 (개발 모드라 양식을 보여 줌).")
++            with st.form("decide"):
++                note = st.text_input("사유", placeholder="AI 추천과 다르게 고르면 필수 · 보류·반려·인정·관계 해소 판단은 필수")
++                hold, reject, condition, extend = [], [], "", None
++                claim_ids = [r["장려금"] for r in rows if r["건별 결과"] != "제외"]
++                extra = (w["kind"] in (WorkKind.승인, WorkKind.채권협의) or "조건부 승인" in choices
++                         or (w["kind"] == WorkKind.에스컬레이션 and d.get("type") != "관계해소"))
++                if extra:
++                    with st.expander("건별 보류·반려 · 조건 · 기한 연장 (필요할 때만)"):
++                        if w["kind"] in (WorkKind.승인, WorkKind.채권협의):
++                            st.caption("고르지 않은 건은 모두 '통과'(반려 결정이면 모두 '반려')")
++                            hold = st.multiselect("보류할 건 (소명 요청이 생김)", claim_ids)
++                            if w["kind"] == WorkKind.승인:
++                                reject = st.multiselect("반려할 건", claim_ids)
++                        if "조건부 승인" in choices:
++                            condition = st.text_input("조건 (조건부 승인일 때)", placeholder="예: 채권관리팀 협의 완료 후 지급")
++                        if w["kind"] == WorkKind.에스컬레이션 and d.get("type") != "관계해소":
++                            extend = st.date_input("기한 연장일 (선택)", value=None)
++                bcols = st.columns(len(choices))
++                clicked = None
++                for i, ch in enumerate(choices):
++                    if bcols[i].form_submit_button(ch, key=f"dec-{ch}", type="primary" if ch == rec_dec else "secondary",
++                                                   width="stretch"):
++                        clicked = ch
++            if clicked:
++                if rec_dec and clicked != rec_dec and not note.strip():
++                    st.error(f"AI 추천('{rec_dec}')과 다르게 '{clicked}'를 골랐습니다. 사유를 적어 주세요.")
++                else:
++                    items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
++                    if items and clicked != "반려":
++                        items += ";*=통과"
++                    do_submit(EventType.작업결정,
++                              {"work_id": wid, "decision": clicked, "decided_by": role, "items": items,
++                               "condition": condition, "note": note, "extend_to": extend.isoformat() if extend else ""},
++                              f"work_item#{wid}", f"{wid} {clicked} ({role}, 화면)")
++        elif is_open:
++            st.info(f"이 작업의 담당은 **{w['assignee']}**입니다. {role}은(는) 내용을 볼 수만 있고 결정할 수 없습니다.")
++        elif w["decision"]:
++            st.success(f"결정: **{w['decision']}** · {w['decided_by']} · {w['decided_at']}"
++                       + (f" · 조건: {w['condition']}" if w["condition"] else "") + (f" · 사유: {w['note']}" if w["note"] else ""))
++
++    # ---- 근거 두 칸
++    left, right = st.columns(2)
++    with left.container(border=True):
++        if facts:
++            st.caption("무엇이 바뀌었나")
++            for f in facts:
++                for k, v in f["바뀐 값"].items():
++                    st.markdown(f"**{f['대리점']} {FIELD_LABELS.get(k, k)}**  \n~~{v['전']}~~  \n**{v['후']}**")
++                st.caption(f"{f['발생일']} 변경 · {f['적용일']} 적용 · {f['사건']}")
+         else:
+-            st.markdown(f"**이체 지시 ↔ 은행 기록 차이** · {d['reason']} · 은행 회신 {d.get('batch', '')}")
++            st.caption("무엇을 결정하나")
++            st.markdown(f"**{n}건 · {won(amt)}**" + (f"  \n대리점 {', '.join(agencies[:6])}{' 외' if len(agencies) > 6 else ''}" if agencies else ""))
++            flags = {r["판정 표시"] for r in rows} - {"-"}
++            if flags:
++                st.markdown("표시: " + " / ".join(sorted(flags)[:4]))
++            if w["condition"]:
++                st.markdown(f"조건: {w['condition']}")
++    with right.container(border=True):
++        st.caption("왜 확인하나")
++        if d.get("reason") and w["kind"] != WorkKind.지급대사:
++            st.markdown(d["reason"])
++        for g in group_objs:
++            st.markdown(f"**{g.group_id}** 같은 그룹 (" + ", ".join(sorted({x for lk in g.links for x in (lk.a, lk.b)})) + ")")
++            for lk in g.links:
++                if "R9" in " ".join(lk.matched):
++                    st.markdown(f"- {lk.a} ↔ {lk.b}: 정보가 바뀌었지만 확인 전까지 같은 그룹으로 봄 :gray[R9]")
++                else:
++                    st.markdown(f"- {lk.a} ↔ {lk.b}: {' + '.join(lk.matched)} 같음")
++        if d.get("상신일"):
++            st.markdown(f"**상신 의견** · {d.get('상신자', '')} · {d['상신일']} · {d.get('상신의견') or '(의견 없음)'}")
++
++    # ---- 종류별 핵심 표 (지급대사·채권협의는 표가 곧 근거라 펼쳐 둠)
++    if w["kind"] == WorkKind.지급대사:
++        st.markdown(f"**{'은행 회신이 없는 지급예정 건' if d.get('type') == '미입력경고' else '이체 지시 ↔ 은행 기록 차이'}** · {d['reason']}")
+         diff = pd.DataFrame(d["차이"])
+-        diff = diff[[c for c in ("장려금", "대사 결과", "내용", "지시", "은행") if c in diff.columns]]  # 저장 시 키가 정렬됨
++        diff = diff[[c for c in ("장려금", "대사 결과", "내용", "지시", "은행") if c in diff.columns]]
+         st.dataframe(diff, hide_index=True, width="stretch")
+         if d.get("합계"):
+             st.caption(" · ".join(f"{k} {won(d['합계'][k])}" for k in ("이체 지시 합계", "은행 성공 합계", "통장 출금 합계")
+                                   if k in d["합계"]))
+-        if d.get("type") == "미입력경고":
+-            st.caption("은행 회신(③ 사건 입력 > 은행 회신)이 들어오면 그 건은 이 경고에서 자동으로 빠집니다. "
+-                       "확인 = 송금 여부를 확인한 내용을 사유로 남기고 닫음(같은 지급예정 기간에는 다시 경고하지 않음).")
+-        else:
+-            st.caption("확인 = 차이 원인과 처리 내용을 사유로 남기고 닫음. 회사 쪽 실패(잔액 부족·은행 장애) 건은 확인 뒤 다시 지급예정이 됩니다. "
+-                       "대리점 쪽 실패는 여기가 아니라 대리점 계좌 확인 소명으로 갑니다.")
+-
+-    left, right = st.columns([3, 2])
+-    with left:
+-        groups = sorted({r["그룹"] for r in rows} - {"-"})
+-        for gid in groups:
+-            period = s.claim(lines[0]["rebate_id"])["period_ym"]
+-            g = next((g for g in s.processor.result.groups_by_period.get(period, []) if g.group_id == gid), None)
+-            if g:
+-                with st.container(border=True):
+-                    st.markdown(f"**{gid} 연결 근거** ({period} 말일 기준 마스터, R1·R2)")
+-                    for lk in g.links:
+-                        if "R9" in " ".join(lk.matched):
+-                            st.markdown(f"- {lk.a} ↔ {lk.b}: 식별정보 변경으로 일치는 줄었지만 **소명 확인 전까지 연결 유지 (R9)**")
+-                        else:
+-                            st.markdown(f"- {lk.a} ↔ {lk.b}: {' + '.join(lk.matched)} 일치")
+-        if "offset" in d:
+-            st.markdown("**대리점별 상계 계산 (R7)**")
+-            st.dataframe(pd.DataFrame([{"대리점": k, **{kk: won(vv) for kk, vv in v.items()}} for k, v in d["offset"].items()]),
+-                         hide_index=True, width="stretch")
+-        # '상세'(저장값 그대로) 상자 대신 종류별 근거를 읽기 쉬운 말로 (11/21, 화면설계 U5)
+-        if d.get("reason") and w["kind"] != WorkKind.지급대사:
+-            st.markdown(f"**생긴 이유** · {d['reason']}")
+-        if w["condition"]:
+-            st.markdown(f"**조건** · {w['condition']}")
++    if "offset" in d:
++        st.markdown("**대리점별 상계 계산** :gray[R7]")
++        st.dataframe(pd.DataFrame([{"대리점": k, **{kk: won(vv) for kk, vv in v.items()}} for k, v in d["offset"].items()]),
++                     hide_index=True, width="stretch")
++
++    # ---- 나머지는 접기
++    with st.expander("결재선 · 연결 건 자세히"):
++        if w["kind"] == WorkKind.승인:
++            two_step = final_approver(w) != config.TEAM_SALES_SUPPORT
++            at_submit = d.get("단계") == "상신"
++            done = "✅ " + (w["decision"] or w["status"])
++            steps = ["1차 검토 · AI " + (f"→ {r_ai['recommendation']}" if r_ai else "-")]
++            if two_step:
++                steps.append(f"검토·상신 · {config.TEAM_SALES_SUPPORT} " + ("⏳" if at_submit and is_open else f"✅ {d.get('상신일', '')}"))
++                steps.append(f"승인 · {final_approver(w)} " + ("· 상신 대기" if at_submit and is_open else "⏳" if is_open else done))
++            else:
++                steps.append(f"결재(전결) · {w['assignee']} " + ("⏳" if is_open else done))
++            st.markdown("**결재선** · " + "  →  ".join(steps))
++        cols = ["장려금", "대리점", "금액", "그룹", "그룹 합산", "판정 표시", "현재 상태", "건별 결과"]
++        st.dataframe(pd.DataFrame(rows, columns=list(rows[0]) if rows else cols)[cols], hide_index=True, width="stretch")
+         if d.get("재승인 사유"):
+             st.markdown("**다시 결재하는 이유**")
+             st.dataframe(pd.DataFrame([{"장려금": k, "이유": v} for k, v in d["재승인 사유"].items()]),
+                          hide_index=True, width="stretch")
+-        if d.get("상신일"):
+-            st.markdown(f"**상신 의견** · {d.get('상신자', '')} · {d['상신일']} · {d.get('상신의견') or '(의견 없음)'}")
+-        # 11/21: AI가 증빙과 대조하는 정정 값을 사람도 같은 화면에서 본다 (예전에는 사건 번호만 있고 ⑤에서도 안 보였음).
+-        # 소명 인정 뒤 같은 결재로 돌아온 건(G8 C안 ①)은 작업에 정정 사건 번호가 없으므로 연결 건 대리점의 정정도 찾는다
+-        linked_agencies = {l["agency_id"] for l in lines}
+-        corr_events = list(dict.fromkeys(list(d.get("correction_events") or [])
+-                                         + [a.event_id for a in s.processor.corrections if a.agency_id in linked_agencies]))
+-        if corr_events:
+-            facts = s.processor.correction_facts(corr_events)
+-            st.markdown("**관련 마스터 정정** · 이 작업의 대리점 정보가 바뀌었습니다. 대리점 회신·증빙이 있으면 '후' 값과 맞춰 보세요")
++        if facts:
++            st.markdown("**관련 마스터 정정 전체**")
+             st.dataframe(pd.DataFrame([{"사건": f["사건"], "대리점": f["대리점"], "항목": FIELD_LABELS.get(k, k),
+                                         "전": str(v["전"]), "후": str(v["후"]), "발생일": f["발생일"], "적용일": f["적용일"]}
+-                                       for f in facts for k, v in f["바뀐 값"].items()],
+-                                      columns=["사건", "대리점", "항목", "전", "후", "발생일", "적용일"]),
+-                         hide_index=True, width="stretch")
++                                       for f in facts for k, v in f["바뀐 값"].items()]), hide_index=True, width="stretch")
+         if d.get("options"):
+             st.markdown(f"**고를 수 있는 처리** · {' / '.join(d['options'])}")
+         if d.get("changes"):
+@@ -506,35 +622,25 @@ elif page == PAGES[1]:
+             st.dataframe(pd.DataFrame([{"장려금": rid, "항목": f, "전": ba[0], "후": ba[1]}
+                                        for rid, ch in d["changes"].items() for f, ba in ch.items()]),
+                          hide_index=True, width="stretch")
+-        for rep in d.get("replies", []):
+-            with st.container(border=True):
++        if j:
++            st.caption("AI 근거 규칙: " + ", ".join(j["rules"]))
++
++    replies = d.get("replies", [])
++    if replies:
++        with st.expander(f"대리점 회신 원문과 증빙 파일 ({len(replies)}건)"):
++            for rep in replies:
+                 st.markdown(f"**대리점 회신** · {rep['date']}" + (" · ⚠️ 기한 후 회신" if rep.get("late") else ""))
+                 st.write(rep.get("text") or "(본문 없음)")
+                 if rep.get("attachments"):
+                     st.caption("증빙: " + ", ".join(rep["attachments"]))
+-        files = [f for rep in d.get("replies", []) for f in rep.get("files", [])]
+-        if files:  # 사람이 결정하므로 원본 증빙을 직접 열어 볼 수 있어야 한다 (11/21)
+-            st.markdown("**증빙 파일**")
+-            for i, item in enumerate(attachments.parse(";".join(f"{f['sha256']}:{f['name']}" for f in files))):
++            files = [f for rep in replies for f in rep.get("files", [])]
++            for i, item in enumerate(attachments.parse(";".join(f"{f['sha256']}:{f['name']}" for f in files)) if files else []):
+                 data = attachments.read(item)
+                 if data is None:
+                     st.caption(f"{item['name']} · {item['status']}")
+                 else:
+                     st.download_button(f"📎 {item['name']} ({item['size']:,}바이트)", data, file_name=item["name"],
+                                        mime=item["mime"], key=f"att-{wid}-{i}")
+-    with right:
+-        r = ai_of(s, wid)
+-        if r:
+-            j = json.loads(r["raw_json"])
+-            with st.container(border=True):
+-                who = {"가짜": "가짜 AI(규칙 기반 예시 문구)", "gemini": f"Gemini ({r['model']})",
+-                       "가짜(대체)": "Gemini 호출 실패 → 규칙 기반 문구로 대체"}.get(r["mode"], r["mode"])
+-                st.markdown(f"🤖 **AI 1차 검토** · {who} · 추천만 하고 결정은 사람")
+-                st.markdown(f"추천: **{j['recommendation']}** (확신 {j['confidence']})")
+-                st.write(j["summary"])
+-                st.caption("근거 규칙: " + ", ".join(j["rules"]))
+-                if j["missing_info"]:
+-                    st.caption("부족한 정보: " + ", ".join(j["missing_info"]))
+ 
+     hist = s.q("SELECT * FROM audit_log WHERE target_id=? OR (action='건별 결과' AND reason LIKE ?) ORDER BY log_id",
+                (wid, f"{wid} %"))
+@@ -543,46 +649,6 @@ elif page == PAGES[1]:
+                                     "행동": h["action"], "대상": h["target_id"], "결과": h["after"], "사유": h["reason"]}
+                                    for h in hist]), hide_index=True, width="stretch")
+ 
+-    if is_open and role != w["assignee"] and not config.DEV_ROLE_SWITCH:
+-        # 로그인 부서에 권한 있는 업무만 (11/21): 담당이 아니면 보기만. 처리기도 같은 권한 검사를 한다
+-        st.markdown("---")
+-        st.info(f"이 작업의 담당은 **{w['assignee']}**입니다. {role}은(는) 내용을 볼 수만 있고 결정할 수 없습니다.")
+-    elif is_open:
+-        st.markdown("---")
+-        st.markdown(f"### ✍️ 결정 — 현재 사용자 **{role}**")
+-        if role != w["assignee"]:
+-            st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. {role}이(가) 결정하면 시스템이 권한 검사로 거부합니다. "
+-                       "(개발 모드라 양식을 보여 줍니다)")
+-        if d.get("단계") == "상신":
+-            st.info("한도 초과 결재입니다. **영업지원팀은 검토 후 '상신'**만 할 수 있고, 승인은 **영업임원**이 합니다. "
+-                    "상신하면 같은 결재가 영업임원에게 넘어갑니다. (원본: '영업지원팀 승인 프로세스 경유', '초과 시 영업임원 승인')")
+-        choices = [x.value for x in allowed_decisions(w)]
+-        with st.form("decide"):
+-            decision = st.radio("결정", choices, horizontal=True)
+-            claim_ids = [r["장려금"] for r in rows if r["건별 결과"] != "제외"]
+-            hold, reject = [], []
+-            if w["kind"] in (WorkKind.승인, WorkKind.채권협의):
+-                st.caption("건별 결과: 고르지 않은 건은 모두 '통과'(반려 결정이면 모두 '반려')")
+-                hold = st.multiselect("보류할 건 (소명 요청이 생김)", claim_ids)
+-                if w["kind"] == WorkKind.승인:
+-                    reject = st.multiselect("반려할 건", claim_ids)
+-            condition = st.text_input("조건 (조건부 승인일 때)", placeholder="예: 채권관리팀 협의 완료 후 지급")
+-            note = st.text_input("사유 (상신이면 검토 의견)", placeholder="보류·반려·인정·관계 해소 판단은 필수")
+-            extend = None
+-            if w["kind"] == WorkKind.에스컬레이션 and d.get("type") != "관계해소":
+-                extend = st.date_input("기한 연장일 (선택)", value=None)
+-            if st.form_submit_button("결정 제출", type="primary"):
+-                items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
+-                if items and decision != "반려":
+-                    items += ";*=통과"
+-                do_submit(EventType.작업결정,
+-                          {"work_id": wid, "decision": decision, "decided_by": role, "items": items,
+-                           "condition": condition, "note": note, "extend_to": extend.isoformat() if extend else ""},
+-                          f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
+-    elif w["decision"]:
+-        st.success(f"결정: **{w['decision']}** · {w['decided_by']} · {w['decided_at']}"
+-                   + (f" · 조건: {w['condition']}" if w["condition"] else "") + (f" · 사유: {w['note']}" if w["note"] else ""))
+-
+ # ------------------------------------------------------------------ ③ 사건 입력
+ elif page == PAGES[2]:
+     st.subheader("사건 입력 — 모든 입력은 사건으로 기록되고, 발생일·접수일·적용일이 남습니다")
