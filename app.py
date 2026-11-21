@@ -451,7 +451,7 @@ elif page == PAGES[1]:
                 do_submit(EventType.작업결정,
                           {"work_id": wid, "decision": decision, "decided_by": role, "items": items,
                            "condition": condition, "note": note, "extend_to": extend.isoformat() if extend else "",
-                           "opinion": opinion or "", "checked": ";".join(checked)},
+                           "opinion": opinion or "", "checked": ";".join(checked), "form": "c19"},
                           f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
         elif w["decision"]:
             st.success(f"결정: **{w['decision']}** · {w['decided_by']} · {w['decided_at']}"

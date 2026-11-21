@@ -328,8 +328,8 @@ class TestC19GroupApproval(unittest.TestCase):
         s = build(old, S2_CORRECT)
         self.assertEqual(s.work("AP-0003")["assignee"], "영업임원")
         self.assertTrue(s.one("SELECT 1 FROM audit_log WHERE action='C19 도입 전 기록'"))
-        with self.assertRaises(WorkflowError):  # 새 사건은 칸이 있으므로 검사를 받는다
-            build(decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE))
+        with self.assertRaises(WorkflowError):  # 새 사건은 칸이 있으므로 검사를 받는다(직접 판단 30자 미만 거부)
+            build(decide(2, "AP-0003", "상신", "영업지원팀", note="확인함"))
 
     def test_ai_original_cannot_change(self):
         s = build()

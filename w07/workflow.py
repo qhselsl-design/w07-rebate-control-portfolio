@@ -809,7 +809,7 @@ class Processor:
         wid, d = w["work_id"], json.loads(w["detail"])
         self.pending_opinion, self.pending_c19 = None, None
         ai_row = self.s.one("SELECT * FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (wid,))
-        if "opinion" not in p and "checked" not in p:
+        if "opinion" not in p and "checked" not in p and "form" not in p:  # form: 화면이 늘 보내는 표시(빈 칸은 저장 때 빠지므로)
             # 규칙 도입(11/21 C19) 전에 기록된 사건: 사건은 고칠 수 없으므로 그때 규칙대로 다시 적용하고 표시만 남긴다.
             # 새 사건(화면·터미널)은 두 칸을 항상 보내므로 아래 검사를 받는다.
             self.pending_opinion = "기록 없음(C19 도입 전)"
