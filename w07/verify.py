@@ -75,6 +75,8 @@ def _answer_text(answer: dict) -> str:
     for k in ("evidence", "missing_info", "counter", "limits", "conditions"):
         v = answer.get(k) or []
         parts.extend(str(x) for x in (v if isinstance(v, list) else [v]))
+    for v in (answer.get("brief") or {}).values():  # C19 결재 브리핑도 같은 검사를 받는다
+        parts.extend(str(x) for x in (v if isinstance(v, list) else [v]))
     return "\n".join(parts)
 
 
@@ -170,6 +172,15 @@ def l1(kind: str, facts: dict, answer: dict) -> list[dict]:
         ok = bool(answer.get("limits"))
         out.append(_check("자료 한계 칸", ok, "수정", "자료 한계 적음" if ok else "자료 한계 칸이 비어 있음"))
 
+    if facts.get("condition_options") is not None and answer.get("conditions"):
+        bad_c = [c for c in answer["conditions"] if c not in facts["condition_options"]]
+        out.append(_check("조건 목록(G34)", not bad_c, "수정",
+                          ("목록 밖 조건: " + ", ".join(bad_c)) if bad_c else f"제안 조건 {len(answer['conditions'])}개 목록 안"))
+    if facts.get("options"):
+        b = answer.get("brief") or {}
+        lack = [k for k in ("요약", "왜 왔는지", "규칙상 사실", "권고") if not b.get(k)]
+        out.append(_check("결재 브리핑 칸", not lack, "수정",
+                          ("빈 칸: " + ", ".join(lack)) if lack else "요약·왜 왔는지·규칙상 사실·권고 있음"))
     why = counter_required(facts, answer)
     if why:
         ok = bool(answer.get("counter"))

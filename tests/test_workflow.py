@@ -30,14 +30,22 @@ def ev(seq, etype, payload, received=JUL1, occurred=None, effective=None):
                  "모의", "test", "테스트", payload)
 
 
-def decide(seq, work_id, decision, by, items="", condition="", note="", received=JUL1):
+# C19 G-01 결재: 위험 조건 건이라 영업지원팀 직접 판단(30자 이상)이 필요하고(G32), 영업임원은 사실 4개를 확인한다
+JUDGE = "직접 판단: G-01 합산 3,888,097원과 1~5월 권한 미달 이력, 입금 정황을 확인함. 영업임원 결재 필요"
+G01_CHECKED = "F1;F2;F3;F4"
+
+
+def decide(seq, work_id, decision, by, items="", condition="", note="", received=JUL1, checked=None, opinion=""):
+    if checked is None:  # 영업임원 결재 단계는 사실 확인이 필요하다 (거부 시험은 checked=""로 뺀다)
+        checked = G01_CHECKED if by == "영업임원" and work_id.startswith("AP") else ""
     return ev(seq, "작업결정", {"work_id": work_id, "decision": decision, "decided_by": by, "items": items,
-                              "condition": condition, "note": note}, received)
+                              "condition": condition, "note": note, "checked": checked, "opinion": opinion}, received)
 
 
-def submit(seq, work_id="AP-0003", items="", note="", received=JUL1):
-    """C12: 한도 초과 결재는 영업지원팀이 먼저 검토·상신한다."""
-    return decide(seq, work_id, "상신", "영업지원팀", items=items, note=note, received=received)
+def submit(seq, work_id="AP-0003", items="", note="", received=JUL1, opinion="동의"):
+    """C12: 한도 초과 결재는 영업지원팀이 먼저 검토·상신한다. G32: AI 브리핑 의견 + 위험 건은 직접 판단."""
+    return decide(seq, work_id, "상신", "영업지원팀", items=items, note=(note + " / " if note else "") + JUDGE,
+                  received=received, opinion=opinion)
 
 
 S2_CORRECT = ev(10, "마스터정정", {"agency_id": "D-037", "bank_account_no": "국민 555-00-000037"},
@@ -135,7 +143,7 @@ class TestScenarioS1(unittest.TestCase):
             decide(2, "AP-0001", "승인", "영업지원팀"),
             decide(3, "AP-0002", "승인", "영업지원팀"),
             submit(4, note="G-01 합산 확인, 영업임원 결재 필요"),
-            decide(5, "AP-0003", "조건부 승인", "영업임원", condition="채권관리팀 협의 완료 후 지급", note="합산 확인"),
+            decide(5, "AP-0003", "조건부 승인", "영업임원", condition="소명 회신 제출", note="합산 확인"),
             decide(6, "CO-0001", "상계 후 지급", "채권관리팀", note="상계"),
         ]
         cls.s = build(*cls.events)
@@ -250,12 +258,87 @@ class TestScenarioS2(unittest.TestCase):
 
     def test_correction_after_approval_invalidates_old_approval(self):
         """승인 뒤 정정: 낡은 승인으로는 지급예정이 될 수 없다 (P5 ③)."""
-        ok = [submit(2), decide(3, "AP-0003", "승인", "영업임원"), decide(4, "CO-0001", "그대로 지급", "채권관리팀")]
+        ok = [submit(2), decide(3, "AP-0003", "승인", "영업임원", note="채권 협의로 충분"), decide(4, "CO-0001", "그대로 지급", "채권관리팀")]
         s = build(*ok)
         self.assertEqual(status(s, "RB-00180"), ClaimStatus.지급예정)
         s2 = build(*ok, S2_CORRECT)
         self.assertEqual(status(s2, "RB-00180"), ClaimStatus.소명대기)
         self.assertEqual(status(s2, "RB-00054"), ClaimStatus.지급예정)  # 판정이 안 바뀐 건은 유지
+
+
+class TestC19GroupApproval(unittest.TestCase):
+    """C19 G-01 그룹 결재 (AI위임방안 §4.11): 상신 의견 G32, 사실 확인, AI와 다르면 사유, 조건 목록 G34, AI 원본 보존."""
+
+    def test_risk_and_checks_listed(self):
+        s = build()
+        d = s.detail("AP-0003")
+        self.assertEqual(d["위험 조건"], ["과거 권한 미달 이력", "참고 신호(입금계좌 정황)"])
+        self.assertEqual([f["id"] for f in d["사실 확인"]], ["F1", "F2", "F3", "F4"])
+        self.assertIn("3,888,097원", d["사실 확인"][0]["text"])
+        self.assertNotIn("위험 조건", s.detail("AP-0001"))  # 전결 묶음에는 없음
+
+    def test_submit_needs_opinion_and_direct_judgment(self):
+        for bad in (decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE),  # 의견 없음
+                    decide(2, "AP-0003", "상신", "영업지원팀", note="확인함", opinion="동의"),  # 위험 건인데 직접 판단 짧음
+                    decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE, opinion="좋음")):  # 목록 밖 의견
+            with self.subTest(bad.payload):
+                with self.assertRaises(WorkflowError):
+                    build(bad)
+        s = build(submit(2, opinion="수정", note="참고 신호 설명 보완"))
+        d = s.detail("AP-0003")["상신"]
+        self.assertEqual((d["의견"], d["AI 원본"]), ("수정", "AI-0003"))
+        self.assertIn("과거 권한 미달 이력", d["위험 조건"])
+
+    def test_exec_must_confirm_facts(self):
+        for checked in ("", "F1;F2;F3", "F1;F2;F3;F4;F9"):
+            with self.subTest(checked=checked):
+                with self.assertRaises(WorkflowError):
+                    build(submit(2), decide(3, "AP-0003", "조건부 승인", "영업임원", condition="소명 회신 제출",
+                                            note="x", checked=checked))
+
+    def test_differs_from_ai_needs_reason_and_is_logged(self):
+        with self.assertRaises(WorkflowError):  # AI 권고 = 조건부승인, 결정 = 승인, 사유 없음
+            build(submit(2), decide(3, "AP-0003", "승인", "영업임원"))
+        s = build(submit(2), decide(3, "AP-0003", "승인", "영업임원", note="채권 협의로 충분"))
+        log = s.one("SELECT * FROM audit_log WHERE action='C19 결재 기록'")
+        self.assertEqual(log["after"], "AI 권고와 다름")
+        s2 = build(submit(2), decide(3, "AP-0003", "조건부 승인", "영업임원", condition="소명 회신 제출"))
+        self.assertEqual(s2.one("SELECT after FROM audit_log WHERE action='C19 결재 기록'")["after"], "AI 권고와 같음")
+
+    def test_condition_list(self):
+        for cond in ("채권관리팀 협의 완료 후 지급", "기타: 거래 확인서", "적당히 확인"):
+            with self.subTest(cond=cond):
+                with self.assertRaises(WorkflowError):
+                    build(submit(2), decide(3, "AP-0003", "조건부 승인", "영업임원", condition=cond))
+        s = build(submit(2), decide(3, "AP-0003", "조건부 승인", "영업임원",
+                                    condition="소명 회신 제출; 기타: 거래 확인서 / 충족 기준: 대표 서명 원본"))
+        self.assertEqual(s.work("AP-0003")["decision"], "조건부 승인")
+
+    def test_brief_refreshed_when_lines_change(self):
+        """정정으로 RB-00180이 결재에서 빠지면 브리핑을 다시 만든다(이전 것은 남음)."""
+        s = build(submit(2), S2_CORRECT)
+        rows = s.q("SELECT * FROM ai_review WHERE work_id='AP-0003' ORDER BY ai_id")
+        self.assertEqual(len(rows), 2)
+        import json as _j
+        f = _j.loads(rows[-1]["facts_json"])
+        self.assertEqual(([c["rebate_id"] for c in f["claims"]], f["total"]), (["RB-00054", "RB-00120"], 2_562_561))
+        self.assertEqual(f["groups"][0]["group_sum"], 3_888_097)  # 합산은 그대로(R9)
+
+    def test_events_before_rule_still_replay(self):
+        """C19 도입 전 사건(의견·사실 확인 칸 없음)은 당시 규칙으로 다시 적용되고 표시가 남는다. 사건은 고칠 수 없다."""
+        old = ev(2, "작업결정", {"work_id": "AP-0003", "decision": "상신", "decided_by": "영업지원팀"})
+        s = build(old, S2_CORRECT)
+        self.assertEqual(s.work("AP-0003")["assignee"], "영업임원")
+        self.assertTrue(s.one("SELECT 1 FROM audit_log WHERE action='C19 도입 전 기록'"))
+        with self.assertRaises(WorkflowError):  # 새 사건은 칸이 있으므로 검사를 받는다
+            build(decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE))
+
+    def test_ai_original_cannot_change(self):
+        s = build()
+        with self.assertRaises(sqlite3.DatabaseError):
+            s.x("UPDATE ai_review SET recommendation='승인' WHERE ai_id='AI-0003'")
+        with self.assertRaises(sqlite3.DatabaseError):
+            s.x("DELETE FROM ai_review WHERE ai_id='AI-0003'")
 
 
 class TestHoldAndControls(unittest.TestCase):

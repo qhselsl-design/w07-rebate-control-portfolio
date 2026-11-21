@@ -70,6 +70,9 @@ def fake_approval(facts: dict) -> dict:
         evidence.extend(parts)
     ans = {"recommendation": rec, "summary": summary, "rules": rules, "evidence": evidence,
            "missing_info": missing, "confidence": conf, "needs_human": True, "limits": list(facts["limits"])}
+    if facts.get("options"):
+        ans["brief"] = brief_approval(facts, rec)
+        ans["conditions"] = ["소명 회신 제출"] if rec == "조건부승인" and facts["deposits"] else []
     if verify.counter_required(facts, ans):
         counter = []
         if facts["deposits"]:
@@ -78,6 +81,40 @@ def fake_approval(facts: dict) -> dict:
             counter.append("관련자 연결은 마스터의 대표자·주소·계좌 일치로 본 것이며, 실제 거래 관계는 소명으로 확인해야 합니다.")
         ans["counter"] = counter or ["규칙 결과 외 다른 해석 근거가 자료에 없습니다."]
     return ans
+
+
+def brief_approval(facts: dict, rec: str) -> dict:
+    """C19 결재 브리핑 (영업임원 결재 건). 숫자는 facts 값만 쓴다. 선택지별 결과는 코드가 만든 facts['options']를 그대로 보여 준다."""
+    eg = [g for g in facts["groups"] if g["required_approver"] == "영업임원"]
+    rule_facts, paths = [], []
+    for g in eg:
+        rule_facts.append(f"{g['group_id']} 그룹 월 합산 {_won(g['group_sum'])}: 200만원 초과 → 영업임원 승인(R4)")
+        if g.get("history"):
+            sums = [h["sum"] for h in g["history"]]
+            appr = sorted({a for h in g["history"] for a in h["approvers"]})
+            rule_facts.append(f"1~5월 그룹 월 합산 {round(min(sums) / 10_000)}만~{round(max(sums) / 10_000)}만원, "
+                              f"모두 {'·'.join(appr)} 결재 → 현재 마스터 기준 권한 미달 {g['gap_count']}건 {_won(g['gap_amount'])} "
+                              f"(참고 맥락, 처리는 사후검토 작업에서)")
+        paths.extend(g.get("links", []))
+        paths.extend(f"{x}: 직접 일치는 없지만 다른 구성원을 거쳐 한 그룹(전이 연결, R2)" for x in g.get("indirect", []))
+    if facts.get("ar"):
+        a = facts["ar"]
+        rule_facts.append(f"미수 {a['open_count']}건 {_won(a['open_amount'])} 중 90일 초과 {a['over_count']}건 "
+                          f"{_won(a['over_amount'])} → 채권 협의(CO) 동시 진행, 끝나야 지급")
+    signals = []
+    if facts["deposits"]:
+        ids = ", ".join(d["deposit_id"] for d in facts["deposits"])
+        signals.append(f"다른 대리점 계좌에서 입금({ids}) — {NOT_FRAUD}")
+    g0 = eg[0] if eg else None
+    summary = (f"{g0['group_id']} 그룹 {facts['count']}건 합계 {_won(facts['total'])}은 그룹 월 합산이 200만원을 넘어 영업임원 결재 대상입니다. "
+               if g0 else "") + ("규칙상 결재권은 영업임원이며, 입금계좌 정황은 소명으로 확인할 것을 권합니다."
+                                 if facts["deposits"] else "규칙상 결재권은 영업임원입니다.")
+    reason = {"조건부승인": "규칙 결과 이상의 기본 권고(G31). 참고 신호는 소명 회신을 조건으로 확인하고, 보류는 지급 회차를 놓칠 수 있어 권하지 않습니다.",
+              "승인": "규칙상 걸리는 신호가 없어 승인을 권합니다."}.get(rec, "규칙 결과를 따릅니다.")
+    return {"요약": summary,
+            "왜 왔는지": "관련자 그룹 합산이 원본 전결 한도(월 200만원)를 넘었습니다. 원본: 영업지원팀 승인 프로세스 경유, 초과 시 영업임원 승인.",
+            "연결 경로": paths, "규칙상 사실": rule_facts, "참고 신호": signals,
+            "권고": f"{rec} — {reason}"}
 
 
 def fake_reply(facts: dict) -> dict:

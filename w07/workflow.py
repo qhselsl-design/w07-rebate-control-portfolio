@@ -139,6 +139,8 @@ class Processor:
         self.cleared: set[str] = set()  # 관계 해소가 확인된 정정 사건 (그룹에서 빠짐)
         self.acknowledged: set[str] = set()  # 변경 사유만 확인된 정정 사건 (보류 해제, 합산 유지)
         self.result: Optional[engine.EvaluationResult] = None
+        self.pending_opinion: Optional[str] = None  # C19 검사 결과를 기록 단계로 넘김
+        self.pending_c19: Optional[dict] = None
         self.today: Optional[date] = None
         self.loaded = False
         self.reapprove_reason: dict[str, str] = {}
@@ -182,6 +184,7 @@ class Processor:
             }[et]
             handler(ev)
             self._ensure_routing()
+            self._refresh_briefs()
             self._refresh_status()
             self.s.commit()
         except Exception:
@@ -373,6 +376,8 @@ class Processor:
         if decision == Decision.조건부승인 and not condition:
             raise WorkflowError(f"{wid}: 조건부 승인에는 조건(condition)이 필요합니다 (P6 검사 ④)")
         if kind == WorkKind.승인:
+            self._check_c19(w, p, decision, note, condition)
+        if kind == WorkKind.승인:
             self._recheck_before_approval(w, [r for r, v in results.items() if v == ItemResult.통과])
 
         if decision == Decision.상신:
@@ -380,6 +385,9 @@ class Processor:
             return
 
         self.s.record_decision(wid, decision.value, by, condition, note, results)
+        if kind == WorkKind.승인 and self.pending_c19:
+            self.s.audit(Actor.사람, by, "C19 결재 기록", "작업", wid, None, self.pending_c19["일치"], "C19",
+                         self.pending_c19["내용"])
 
         if kind == WorkKind.승인:
             for rid, v in results.items():
@@ -465,7 +473,14 @@ class Processor:
         self.s.audit(Actor.사람, by, "결정: 상신", "작업", wid, None, Decision.상신.value, "C12",
                      f"{passed}건 {to}에게 상신" + (f" · {note}" if note else ""))
         self.s.reassign(wid, to, Actor.사람, by, "C12", "영업지원팀 검토 후 상신")
-        self.s.update_work_detail(wid, 단계="승인", 상신자=by, 상신일=self.today.isoformat(), 상신의견=note or "")
+        d = self.s.detail(wid)
+        ai_row = self.s.one("SELECT ai_id FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (wid,))
+        self.s.update_work_detail(wid, 단계="승인", 상신자=by, 상신일=self.today.isoformat(), 상신의견=note or "",
+                                  상신={"의견": self.pending_opinion, "판단": note or "", "AI 원본": ai_row["ai_id"] if ai_row else None,
+                                       "위험 조건": d.get("위험 조건", [])})
+        self.s.audit(Actor.사람, by, "AI 브리핑 의견", "작업", wid, None, self.pending_opinion, "G32",
+                     (f"위험 조건({', '.join(d.get('위험 조건', []))}) · 직접 판단: " if d.get("위험 조건") else "")
+                     + (note or "")[:150])
         self.s.set_due(wid, add_bdays(self.today, config.EXEC_APPROVAL_DAYS), "상신 → 영업임원 승인 기한")
         if WorkStatus(self.s.work(wid)["status"]) == WorkStatus.기한경과:
             self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "C12", "상신으로 새 기한")
@@ -689,6 +704,80 @@ class Processor:
             out[r["group_id"]] = (r["n"], r["amt"])
         return out
 
+    # ------------------------------------------------------------ C19 그룹 결재 검사 (AI위임방안 §4.11, G32·G34)
+    def _check_c19(self, w, p: dict, decision: Decision, note: Optional[str], condition: Optional[str]) -> None:
+        """상신 의견(G32), 영업임원 사실 확인, AI와 다른 결정의 사유, 조건 목록(G34). 화면이 아니라 처리기에서 막는다."""
+        wid, d = w["work_id"], json.loads(w["detail"])
+        self.pending_opinion, self.pending_c19 = None, None
+        ai_row = self.s.one("SELECT * FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (wid,))
+        if "opinion" not in p and "checked" not in p:
+            # 규칙 도입(11/21 C19) 전에 기록된 사건: 사건은 고칠 수 없으므로 그때 규칙대로 다시 적용하고 표시만 남긴다.
+            # 새 사건(화면·터미널)은 두 칸을 항상 보내므로 아래 검사를 받는다.
+            self.pending_opinion = "기록 없음(C19 도입 전)"
+            self.s.audit(Actor.시스템, "시스템", "C19 도입 전 기록", "작업", wid, None, None, "C19",
+                         f"{decision} 사건에 상신 의견·사실 확인 칸이 없어 당시 규칙으로 적용")
+            return
+        if decision == Decision.상신:
+            op = (p.get("opinion") or "").strip()
+            if op not in config.OPINIONS:
+                raise WorkflowError(f"{wid}: 상신에는 AI 브리핑에 대한 의견(동의/수정/반대)이 필요합니다 (G32)")
+            risk = d.get("위험 조건", [])
+            if risk and len((note or "").strip()) < config.RISK_NOTE_MIN:
+                raise WorkflowError(f"{wid}: 위험 조건 건({', '.join(risk)})은 영업지원팀 직접 판단을 "
+                                    f"{config.RISK_NOTE_MIN}자 이상 적어야 합니다 (G32)")
+            if op in ("수정", "반대") and not note:
+                raise WorkflowError(f"{wid}: '{op}' 의견에는 무엇을·왜를 적어야 합니다 (G32)")
+            self.pending_opinion = op
+            return
+        if decision == Decision.조건부승인:
+            self._check_conditions(wid, condition or "")
+        if d.get("단계") != "승인":  # 영업임원 단계(상신 뒤)만 아래 검사
+            return
+        need = [f["id"] for f in d.get("사실 확인", [])]
+        got = {x.strip() for x in (p.get("checked") or "").split(";") if x.strip()}
+        unknown = got - set(need)
+        if unknown:
+            raise WorkflowError(f"{wid}: 없는 사실 확인 항목 {', '.join(sorted(unknown))}")
+        missing = [x for x in need if x not in got]
+        if missing:
+            raise WorkflowError(f"{wid}: 결정 전에 핵심 사실 확인이 필요합니다(미확인 {', '.join(missing)}) (C19)")
+        rec = json.loads(ai_row["raw_json"])["recommendation"] if ai_row else None
+        same = rec is None or rec.replace(" ", "") == decision.value.replace(" ", "")
+        if not same and not note:
+            raise WorkflowError(f"{wid}: AI 권고({rec})와 다른 결정({decision})에는 사유가 필요합니다 (C19)")
+        self.pending_c19 = {"일치": "AI 권고와 같음" if same else "AI 권고와 다름",
+                            "내용": f"사실 확인 {len(need)}개 · AI 권고 {rec or '-'} → 결정 {decision}"
+                                    + (f" · AI 원본 {ai_row['ai_id']}" if ai_row else "")}
+
+    def _check_conditions(self, wid: str, condition: str) -> None:
+        """G34: 조건은 목록에서 고르고, 기타는 충족 기준을 함께 적는다. 시스템이 이미 막는 조건은 받지 않는다."""
+        items = [x.strip() for x in condition.split(";") if x.strip()]
+        for it in items:
+            for word, why in config.CONDITION_BLOCKED.items():
+                if word in it:
+                    raise WorkflowError(f"{wid}: 조건 '{it}' — {why} (G34)")
+            if it in config.CONDITION_OPTIONS:
+                continue
+            if it.startswith("기타:") and "충족 기준:" in it and it.split("충족 기준:", 1)[1].strip():
+                continue
+            raise WorkflowError(f"{wid}: 조건 '{it}'은 목록({' / '.join(config.CONDITION_OPTIONS)})에서 고르거나 "
+                                f"'기타: 내용 / 충족 기준: 기준' 형식으로 적어야 합니다 (G34)")
+
+    def _refresh_briefs(self) -> None:
+        """§4.11 최신 확인: 결정 전 결재의 대상 건이 AI 브리핑을 만들 때와 달라졌으면(정정·보류로 빠짐 등) 다시 만든다.
+        이전 브리핑은 지우지 않고 남는다(원본 보존)."""
+        for w in self.s.open_works():
+            if w["kind"] != WorkKind.승인 or w["decision"] is not None:
+                continue
+            r = self.s.one("SELECT facts_json FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (w["work_id"],))
+            active = self.s.active_lines(w["work_id"])
+            now = sorted(l["rebate_id"] for l in active)
+            before = sorted(c["rebate_id"] for c in json.loads(r["facts_json"]).get("claims", [])) if r else None
+            if not active or now == before:
+                continue
+            evals = [dict(self.s.claim_eval(rid)) | {"amount": self.s.claim(rid)["amount"]} for rid in now]
+            self._ai(w["work_id"], "승인", self._approval_facts(w["title"], evals))
+
     def _approval_facts(self, title: str, evals: list[dict]) -> dict:
         """AI에게 줄 사실 (§4.11). 숫자는 모두 시스템 값이고, 검증(verify.py)은 이 값으로 대조한다."""
         flags = sorted({f for e in evals for f in e["flags"].split(", ") if f})
@@ -721,7 +810,50 @@ class Processor:
             limits.append("승인 당시 마스터 이력 없음(D1): 1~5월 건은 현재 마스터 기준으로 다시 본 결과")
         if deposits:
             limits.append(f"입금 기록은 일부만 있음(입금 파일 {len(self.deposits)}건)")
+        exec_groups = [g for g in groups.values() if g["required_approver"] == config.TEAM_SALES_EXEC]
+        period = sorted({c["period"] for c in claims})[-1] if claims else None
+        for g in exec_groups:
+            pg = next((x for x in self.result.groups_by_period.get(period, []) if x.group_id == g["group_id"]), None)                 if self.result else None
+            g["links"] = [f"{lk.a}↔{lk.b}: {'+'.join(lk.matched)}" for lk in (pg.links if pg else [])]
+            direct = {frozenset((lk.a, lk.b)) for lk in (pg.links if pg else [])}
+            g["indirect"] = [f"{a}↔{b}" for i, a in enumerate(g["members"]) for b in g["members"][i + 1:]
+                             if frozenset((a, b)) not in direct]
+            hist = defaultdict(lambda: [0, set()])
+            ph = ",".join("?" * len(g["members"]))
+            for r in self.s.q(f"SELECT period_ym, amount, orig_approver FROM claim WHERE agency_id IN ({ph}) "
+                              f"AND period_ym < ? AND orig_status=?", (*g["members"], period, engine.STATUS_APPROVED)):
+                hist[r["period_ym"]][0] += r["amount"]
+                hist[r["period_ym"]][1].add(r["orig_approver"] or "-")
+            g["history"] = [{"period": k, "sum": v[0], "approvers": sorted(v[1])} for k, v in sorted(hist.items())]
+        ar_agencies = {m for g in groups.values() for m in g["members"]} | {c["agency_id"] for c in claims}
+        recs = [r for r in self.ds.receivables if r.agency_id in ar_agencies and r.outstanding > 0]
+        over = [r for r in recs if r.aging_days > config.OVERDUE_DAYS]
+        ar_detail = {"open_count": len(recs), "open_amount": sum(r.outstanding for r in recs),
+                     "over_count": len(over), "over_amount": sum(r.outstanding for r in over)} if engine.FLAG_AR in flags else None
+        inq_due, cond_due = add_bdays(self.today, config.INQUIRY_DAYS), add_bdays(self.today, config.CONDITION_DAYS)
+        options = [
+            {"choice": "승인", "result": "통과 건은 남은 작업" + ("(채권 협의)" if ar_detail else "") + "이 끝나면 지급예정"},
+            {"choice": "조건부 승인", "result": f"조건 이행 확인 작업(기한 {cond_due}) 뒤 지급. 이번 지급 회차를 놓칠 수 있음"},
+            {"choice": "건별 보류", "result": f"보류 건은 소명 요청(기한 {inq_due}), 회신·검토 전 지급 안 됨. 회차를 놓치면 다음 회차로"},
+            {"choice": "반려", "result": "지급하지 않음. 사유 필수, 대리점 통지"},
+        ] if exec_groups else []
+        checks = []
+        for g in exec_groups:
+            checks.append(f"{g['group_id']} 그룹 월 합산 {g['group_sum']:,}원 > 200만원 → 영업임원 결재 대상")
+            if g["gap_count"]:
+                checks.append(f"1~5월 같은 그룹 {g['gap_count']}건 {g['gap_amount']:,}원이 영업지원팀 전결(현재 마스터 기준), 처리는 사후검토")
+        if deposits:
+            checks.append(f"입금계좌 정황 {', '.join(x['deposit_id'] for x in deposits)}는 정황이며 부정 판단이 아님")
+        if ar_detail:
+            checks.append(f"90일 초과 연체 {ar_detail['over_amount']:,}원 → 채권 협의가 끝나야 지급")
+        risk = []
+        if past:
+            risk.append("과거 권한 미달 이력")
+        if signals:
+            risk.append("참고 신호(" + ", ".join(signals) + ")")
         return {"title": title, "count": len(evals), "total": sum(e["amount"] for e in evals),
+                "ar": ar_detail, "options": options, "fact_checks": [{"id": f"F{i}", "text": t} for i, t in enumerate(checks, 1)],
+                "risk": risk, "condition_options": list(config.CONDITION_OPTIONS),
                 "threshold": engine.THRESHOLD_KRW, "flags": flags, "claims": claims, "groups": list(groups.values()),
                 "overdue_ar": ar, "deposits": deposits, "deposit_file_rows": len(self.deposits),
                 "reference_signals": signals, "evidence_rows": len(deposits) if deposits else None,
@@ -741,6 +873,11 @@ class Processor:
                   res["source"], v["verdict"], v["fact_accuracy"], v["rec_confidence"],
                   json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str),
                   json.dumps(v, ensure_ascii=False, sort_keys=True), res["key"]))
+        if kind == "승인" and facts.get("fact_checks") is not None and facts.get("options"):
+            risk = list(facts["risk"])
+            if v["rec_confidence"] in ("낮음", "없음") or v["verdict"] in ("사람 확인", "버림"):
+                risk.append("AI 신뢰도 낮음·의견 갈림")
+            self.s.update_work_detail(work_id, **{"위험 조건": risk, "사실 확인": facts["fact_checks"]})
         self.s.audit(Actor.AI, res["model"], "AI 1차 검토", "작업", work_id, None, review["recommendation"], "J12",
                      f"검증 {v['verdict']} · 사실 정확도 {v['fact_accuracy']} · 권고 확신 {v['rec_confidence']} · "
                      + review["summary"][:150], ai_id=ai_id)

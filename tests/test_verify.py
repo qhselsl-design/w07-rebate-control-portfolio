@@ -31,8 +31,10 @@ def bad(**changes):
 
 def edit(old, new, **changes):
     """요약과 근거 양쪽에서 같은 문장을 바꾼다(AI 답은 두 칸에 같은 사실을 쓴다)."""
+    brief = {k: ([x.replace(old, new) for x in v] if isinstance(v, list) else v.replace(old, new))
+             for k, v in G01_GOOD.get("brief", {}).items()}
     return bad(summary=G01_GOOD["summary"].replace(old, new),
-               evidence=[e.replace(old, new) for e in G01_GOOD["evidence"]], **changes)
+               evidence=[e.replace(old, new) for e in G01_GOOD["evidence"]], brief=brief, **changes)
 
 
 def failed(v):
@@ -125,12 +127,15 @@ class TestErrorInjection(unittest.TestCase):
         self.assertEqual(self.check(bad(recommendation="자동지급"))["verdict"], "버림")
 
     def test_missing_not_fraud_phrase(self):
-        v = self.check(edit(", " + ai.NOT_FRAUD, ""))
+        v = self.check(edit(ai.NOT_FRAUD, "확인 필요"))
         self.assertIn("고정 문구: 정황 ≠ 부정", failed(v))
 
     def test_past_cases_without_current_basis(self):
         lim = ["승인 당시 이력 없음(D1)", "입금 기록 일부"]
-        v = self.check(edit("(현재 마스터 기준 재판정, 처리는 사후검토 작업에서)", "", limits=lim))
+        a = edit("(현재 마스터 기준 재판정, 처리는 사후검토 작업에서)", "", limits=lim)
+        a["brief"] = {k: ([x.replace("현재 마스터 기준 ", "") for x in v] if isinstance(v, list) else v)
+                      for k, v in a["brief"].items()}
+        v = self.check(a)
         self.assertIn("고정 문구: 과거 건 현재 기준", failed(v))
 
     def test_missing_limits_and_counter(self):
@@ -150,12 +155,12 @@ class TestErrorInjection(unittest.TestCase):
         cases = [
             bad(summary=s.replace("3,888,097원", "3,890,000원")),
             bad(summary=s.replace("22,238,349원", "22,238,000원")),
-            bad(summary=s.replace("15건", "5건")),
+            bad(summary=s.replace("15건", "16건")),  # 5건은 실제 값(90일 초과 5건)이라 쓰지 않음
             bad(evidence=G01_GOOD["evidence"] + ["RB-99999"]),
             bad(summary=s + " 횡령으로 보입니다."),
             bad(recommendation="승인"),
             bad(needs_human=False),
-            edit(", " + ai.NOT_FRAUD, ""),
+            edit(ai.NOT_FRAUD, "확인 필요"),
             bad(limits=[]),
             bad(counter=None),
         ]

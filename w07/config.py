@@ -45,3 +45,11 @@ ESCALATE_TO = {TEAM_SALES_SUPPORT: TEAM_SALES_EXEC, TEAM_SALES_EXEC: "내부통�
 # AI (J12, G42): 11/21은 가짜(규칙 기반 문장) + 검증 단계(verify.py). 11/22 Gemini 연결
 AI_MODE = "가짜"
 AI_CACHE_DIR = APP_DIR / "data" / "ai_cache"  # 같은 입력은 저장한 답을 쓴다 (git 제외, 시연용 답은 따로 보관)
+
+# C19 G-01 그룹 결재 (AI위임방안 §4.11)
+# G34 조건부 승인 조건 목록. '기타'는 "기타: 내용 / 충족 기준: 기준" 형식으로 충족 기준을 함께 적는다
+CONDITION_OPTIONS = ("소명 회신 제출", "실적 근거 자료 제출(주문·출하 내역)", "대표자 동일인 확인")
+# 시스템이 이미 막는 조건 → 조건으로 받지 않는다(중복 조건은 확인 작업만 늘림, C13)
+CONDITION_BLOCKED = {"채권": "채권 협의 완료는 이미 지급 조건에 포함되어 있습니다(채권 협의 작업이 끝나야 지급예정, P5)"}
+RISK_NOTE_MIN = 30  # G32 [가정] 위험 조건 건의 영업지원팀 직접 판단 최소 글자 수
+OPINIONS = ("동의", "수정", "반대")  # G32 영업지원팀의 AI 브리핑 의견

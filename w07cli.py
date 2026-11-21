@@ -345,13 +345,22 @@ def cmd_decide(a) -> None:
     # --yes면 묻지 않는다. 빠진 값은 처리기의 P6 검사가 이유와 함께 거부한다(시연의 거부 장면).
     condition = a.condition
     if decision == "조건부 승인" and not condition and not a.yes:
-        condition = ask("조건 (예: 채권관리팀 협의 완료 후 지급)")
+        condition = ask("조건 (목록: 소명 회신 제출 / 실적 근거 자료 제출(주문·출하 내역) / 대표자 동일인 확인 / 기타: 내용 / 충족 기준: 기준)")
     note = a.note
     needs_note = decision in ("반려", "인정", "불인정", "미이행", "관계 해소 상신", "관계 해소 확인", "관계 해소 불인정") or any(x in (items or "") for x in ("보류", "반려"))
     if note is None and not a.yes:
         note = ask("사유" + (" (필수)" if needs_note else " (선택)"))
+    d = json.loads(w["detail"])
+    opinion, checked = a.opinion or "", a.checked or ""
+    if decision == "상신" and not opinion and not a.yes:  # G32
+        opinion = ask("AI 브리핑 의견 (동의/수정/반대)", "동의")
+    if d.get("단계") == "승인" and d.get("사실 확인") and a.checked is None and not a.yes:  # C19 사실 확인
+        for f in d["사실 확인"]:
+            print(f"  {f['id']}. {f['text']}")
+        checked = ask("확인한 사실 번호 (예: F1;F2;F3;F4)")
     payload = {"work_id": w["work_id"], "decision": decision, "decided_by": by, "items": items or "",
-               "condition": condition or "", "note": note or "", "extend_to": a.extend_to or ""}
+               "condition": condition or "", "note": note or "", "extend_to": a.extend_to or "",
+               "opinion": opinion, "checked": checked}
     submit(EventType.작업결정, payload, f"work_item#{w['work_id']}", a.reason or f"{w['work_id']} {decision} ({by})")
 
 
@@ -422,6 +431,8 @@ def main(argv=None) -> int:
     p.add_argument("--condition")
     p.add_argument("--note")
     p.add_argument("--extend-to", help="에스컬레이션: 원래 작업 기한 연장일")
+    p.add_argument("--opinion", help="상신: AI 브리핑 의견 동의/수정/반대 (G32)")
+    p.add_argument("--checked", help="영업임원 결재: 확인한 사실 번호 예: F1;F2;F3;F4 (C19)")
     p.add_argument("--reason")
     p.add_argument("--yes", action="store_true", help="확인 질문 생략")
 

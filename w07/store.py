@@ -80,6 +80,8 @@ CREATE TABLE audit_log (
 );
 CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, '이력은 수정할 수 없습니다'); END;
 CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, '이력은 삭제할 수 없습니다'); END;
+CREATE TRIGGER ai_no_update BEFORE UPDATE ON ai_review BEGIN SELECT RAISE(ABORT, 'AI 원본 검토는 수정할 수 없습니다(G32)'); END;
+CREATE TRIGGER ai_no_delete BEFORE DELETE ON ai_review BEGIN SELECT RAISE(ABORT, 'AI 원본 검토는 삭제할 수 없습니다(G32)'); END;
 CREATE TRIGGER event_no_update BEFORE UPDATE ON event BEGIN SELECT RAISE(ABORT, '사건은 수정할 수 없습니다(취소 사건으로 정정)'); END;
 CREATE TRIGGER event_no_delete BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, '사건은 삭제할 수 없습니다(취소 사건으로 정정)'); END;
 """
