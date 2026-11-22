@@ -725,7 +725,8 @@ class Processor:
                 raise WorkflowError(f"{rid}: 소명 중인 건은 통과시킬 수 없습니다. 보류로 두세요 (P5 ②)")
             if engine.FLAG_HOLD in self.s.claim_eval(rid)["flags"]:
                 if dis.get(rid, {}).get("정보변경"):
-                    if decision == Decision.상신 or (decision == Decision.조건부승인 and config.DIRECT_CHECK in (condition or "")):
+                    picked = [x.strip() for x in (condition or "").split(";")]  # 글자 포함이 아니라 목록에서 고른 조건만 (G34·G40)
+                    if decision == Decision.상신 or (decision == Decision.조건부승인 and config.DIRECT_CHECK in picked):
                         continue
                     raise WorkflowError(f"{rid}: 정보변경 소명이 불인정된 건({dis[rid]['소명']})은 반려하거나 "
                                         f"'{config.DIRECT_CHECK}' 조건부 승인만 할 수 있습니다 (G40)")
