@@ -888,7 +888,7 @@ class Processor:
             kinds = {WorkKind(o["kind"]) for o in self.s.open_works_of_claim(c["rebate_id"])}
             if kinds & {WorkKind.승인, WorkKind.소명요청, WorkKind.조건이행, WorkKind.에스컬레이션}:
                 continue
-            if st in (ClaimStatus.지급예정, ClaimStatus.지급실패) or self._valid_approval(c["rebate_id"]):
+            if self._valid_approval(c["rebate_id"]):  # 상태로 거르지 않는다: 지급예정·지급실패도 승인이 무효가 되면 재결재
                 continue
             e = self.s.claim_eval(c["rebate_id"])
             need = e["required_approver"]
