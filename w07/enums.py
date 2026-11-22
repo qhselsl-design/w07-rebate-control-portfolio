@@ -102,6 +102,8 @@ class Decision(KoEnum):
     상신 = "상신"
     승인 = "승인"
     조건부승인 = "조건부 승인"
+    # C18·G41: 판단 유보. 모든 건 보류 + 확인할 내용·소명·기한, 회신 뒤 같은 결재자에게 돌아옴 (원본 흐름도 '승인·소명 대기')
+    보류 = "보류"
     반려 = "반려"
     # 소명 작업 (P4). 인정 = 변경 사유 확인(보류만 해제, 합산 유지). 관계 단절 주장은 영업임원에게 상신 (G8 C안)
     인정 = "인정"
@@ -127,7 +129,7 @@ class Decision(KoEnum):
 
 
 DECISIONS_BY_KIND = {  # 순서 = 터미널에 보이는 번호 순서
-    WorkKind.승인: (Decision.승인, Decision.조건부승인, Decision.반려),
+    WorkKind.승인: (Decision.승인, Decision.조건부승인, Decision.보류, Decision.반려),
     WorkKind.소명요청: (Decision.인정, Decision.추가자료요청, Decision.불인정, Decision.관계해소상신),
     WorkKind.채권협의: (Decision.상계후지급, Decision.그대로지급),
     WorkKind.조건이행: (Decision.이행, Decision.미이행),

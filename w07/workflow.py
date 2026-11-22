@@ -63,6 +63,8 @@ def allowed_decisions(work) -> tuple:
         return RELEASE_DECISIONS
     if kind == WorkKind.승인 and detail.get("단계") == "상신":
         return SUBMIT_DECISIONS  # C12: 영업지원팀은 검토 후 상신(또는 반려)만, 승인은 영업임원
+    if kind == WorkKind.승인 and detail.get("단계") == "보류":
+        return ()  # C18: 보류 중에는 소명 회신을 기다린다 (끝나면 같은 결재자에게 돌아옴)
     if kind == WorkKind.사후검토 and detail.get("type") == "권한미달":
         # C4·G36: 영업지원팀은 상신만('확인 불필요' 선택 없음, 보완책 ①), 회신 대기 중엔 결정 없음, 결정은 영업임원만(②)
         return {"상신": (Decision.상신,), "결정": POST_DECISIONS}.get(detail.get("단계"), ())
@@ -191,6 +193,7 @@ class Processor:
                 EventType.날짜진행: self._advance,
             }[et]
             handler(ev)
+            self._resume_held()
             self._ensure_routing()
             self._refresh_briefs()
             self._refresh_status()
@@ -384,7 +387,7 @@ class Processor:
             raise WorkflowError(f"{wid}: 알 수 없는 결정 '{p.get('decision')}'") from None
         allowed = allowed_decisions(w)
         if not allowed:
-            raise WorkflowError(f"{wid}: 지금은 결정할 단계가 아닙니다 — 관계 확인 회신을 기다리는 중입니다 (C4)")
+            raise WorkflowError(f"{wid}: 지금은 결정할 단계가 아닙니다 — 소명·관계 확인 회신을 기다리는 중입니다 (C4·C18)")
         if decision not in allowed:
             ok = " / ".join(d.value for d in allowed)
             raise WorkflowError(f"{wid}: {kind} 작업에는 '{decision}' 결정을 할 수 없습니다 (가능: {ok})")
@@ -405,7 +408,9 @@ class Processor:
                 raise WorkflowError(f"{wid}: 채권협의는 장려금을 반려할 수 없습니다(통과/보류만). 반려는 승인권자가 합니다")
             if decision == Decision.반려 and vals != {ItemResult.반려}:
                 raise WorkflowError(f"{wid}: 반려 결정이면 모든 건이 반려여야 합니다 (P6 검사 ②)")
-            if decision != Decision.반려 and ItemResult.통과 not in vals:
+            if decision == Decision.보류 and vals != {ItemResult.보류}:
+                raise WorkflowError(f"{wid}: 보류 결정은 모든 건을 보류합니다. 일부만 보류하려면 승인·조건부 승인에서 '건별 보류'를 쓰세요 (C18)")
+            if decision not in (Decision.반려, Decision.보류) and ItemResult.통과 not in vals:
                 raise WorkflowError(f"{wid}: {decision} 결정에는 통과 건이 1건 이상 있어야 합니다 (P6 검사 ②)")
             if vals & {ItemResult.보류, ItemResult.반려} and not note:
                 raise WorkflowError(f"{wid}: 보류·반려 건이 있으면 사유(note)가 필요합니다 (P6 검사 ③)")
@@ -415,7 +420,7 @@ class Processor:
                 if again:
                     raise WorkflowError(f"{wid}: {', '.join(again)}은(는) 정보변경 소명이 이미 불인정되어 다시 보류(재소명)할 수 "
                                         f"없습니다. 반려하거나 '{config.DIRECT_CHECK}' 조건부 승인을 고르세요 (G40)")
-        if decision in (Decision.반려, Decision.인정, Decision.불인정, Decision.미이행, Decision.관계해소상신,
+        if decision in (Decision.반려, Decision.보류, Decision.인정, Decision.불인정, Decision.미이행, Decision.관계해소상신,
                         Decision.회수협의, Decision.추가확인요청, Decision.회수결과, *RELEASE_DECISIONS) and not note:
             raise WorkflowError(f"{wid}: '{decision}' 결정에는 사유(note)가 필요합니다 (P6 검사 ③)")
         if decision == Decision.조건부승인 and not condition:
@@ -430,6 +435,9 @@ class Processor:
 
         if decision == Decision.상신:
             self._submit(w, by, note, results)
+            return
+        if decision == Decision.보류:
+            self._hold(w, by, note, (p.get("check") or "").strip())
             return
 
         self.s.record_decision(wid, decision.value, by, condition, note, results)
@@ -545,10 +553,58 @@ class Processor:
         if WorkStatus(self.s.work(wid)["status"]) == WorkStatus.기한경과:
             self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "C12", "상신으로 새 기한")
 
+    def _hold(self, w, by: str, note: Optional[str], check: str) -> None:
+        """C18·G41 보류(판단 유보): 원본 결재권자만, 사유·확인할 내용 필수, 대리점별 소명 요청(기한·에스컬레이션),
+        결재는 닫지 않고 '보류' 단계로 두었다가 소명이 끝나면 같은 결재자에게 돌아온다(M8). 한 결재 단위만(M7)."""
+        wid, d = w["work_id"], json.loads(w["detail"])
+        if not check:
+            raise WorkflowError(f"{wid}: 보류에는 확인할 내용이 필요합니다 (G41)")
+        by_agency = defaultdict(list)
+        for l in self.s.active_lines(wid):
+            by_agency[self.s.claim(l["rebate_id"])["agency_id"]].append(l["rebate_id"])
+        iqs = []
+        for aid, rids in sorted(by_agency.items()):
+            iq = self._open_inquiry(aid, "결재보류", rids, f"{wid} 결재 보류 — 확인할 내용: {check}", parent=wid)
+            if iq not in iqs:
+                iqs.append(iq)
+        due = max(date.fromisoformat(self.s.work(i)["due_date"]) for i in iqs)
+        self.s.update_work_detail(wid, 단계="보류", 보류={
+            "결정자": by, "날짜": self.today.isoformat(), "사유": note, "확인할 내용": check, "소명": iqs,
+            "이전 단계": d.get("단계"), "원본 대응": "승인·소명 대기 (원본 W07 흐름도)"})
+        self.s.audit(Actor.사람, by, "결정: 보류", "작업", wid, None, Decision.보류.value, "C18·G41",
+                     f"사유: {note} · 확인할 내용: {check} · 소명 {', '.join(iqs)}")
+        if self.pending_c19:
+            self.s.audit(Actor.사람, by, "C19 결재 기록", "작업", wid, None, self.pending_c19["일치"], "C19",
+                         self.pending_c19["내용"])
+        self.s.set_due(wid, add_bdays(due, config.EXEC_APPROVAL_DAYS), "보류: 소명 기한 + 결재 기한")
+        if WorkStatus(self.s.work(wid)["status"]) == WorkStatus.기한경과:
+            self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "C18", "보류로 새 기한")
+
+    def _resume_held(self) -> None:
+        """보류한 결재: 연결 건에 열린 소명이 없으면 같은 결재자에게 되돌린다(G41 ②). 불인정 결과도 붙인다(G40)."""
+        for w in self.s.open_works():
+            d = json.loads(w["detail"])
+            if w["kind"] != WorkKind.승인 or d.get("단계") != "보류":
+                continue
+            rids = [l["rebate_id"] for l in self.s.active_lines(w["work_id"])]
+            if any(o["kind"] == WorkKind.소명요청 for r in rids for o in self.s.open_works_of_claim(r)):
+                continue
+            wid = w["work_id"]
+            self.s.update_work_detail(wid, 단계=d["보류"].get("이전 단계"))
+            self.s.set_due(wid, add_bdays(self.today, config.EXEC_APPROVAL_DAYS), "보류 해제 → 같은 결재자 결재 기한")
+            if WorkStatus(w["status"]) == WorkStatus.기한경과:
+                self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "C18", "보류 해제로 새 기한")
+            self.s.audit(Actor.시스템, "시스템", "보류 해제 → 결재 복귀", "작업", wid, None, w["assignee"], "C18·G41",
+                         f"소명 {', '.join(d['보류'].get('소명', []))} 종료 → {w['assignee']} 결재로")
+            self._attach_disallowed(wid, rids)
+            if rids:
+                evals = [dict(self.s.claim_eval(r)) | {"amount": self.s.claim(r)["amount"]} for r in rids]
+                self._ai(wid, "승인", self._approval_facts(w["title"], evals))
+
     def _parse_items(self, wid: str, items: str, rebate_ids: list[str], decision: Decision) -> dict[str, ItemResult]:
         if "|" in items:
             raise WorkflowError("items에 '|'를 쓸 수 없습니다")
-        default = ItemResult.반려 if decision == Decision.반려 else ItemResult.통과
+        default = {Decision.반려: ItemResult.반려, Decision.보류: ItemResult.보류}.get(decision, ItemResult.통과)
         spec: dict[str, ItemResult] = {}
         star: Optional[ItemResult] = None
         for tok in [t.strip() for t in items.split(";") if t.strip()]:

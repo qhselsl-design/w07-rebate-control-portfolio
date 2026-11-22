@@ -358,7 +358,7 @@ def cmd_decide(a) -> None:
             print(f"  {f['id']}. {f['text']}")
         checked = ask("확인한 사실 번호 (예: F1;F2;F3;F4)")
     payload = {"work_id": w["work_id"], "decision": decision, "decided_by": by, "items": items or "",
-               "condition": condition or "", "note": note or "", "extend_to": a.extend_to or "",
+               "condition": condition or "", "note": note or "", "extend_to": a.extend_to or "", "check": a.check or "",
                "opinion": opinion, "checked": checked, "form": "c19"}
     submit(EventType.작업결정, payload, f"work_item#{w['work_id']}", a.reason or f"{w['work_id']} {decision} ({by})")
 
@@ -429,6 +429,7 @@ def main(argv=None) -> int:
     p.add_argument("--items", help="건별 결과 예: RB-00120=보류;*=통과")
     p.add_argument("--condition")
     p.add_argument("--note")
+    p.add_argument("--check", help="보류: 확인할 내용 (C18, 필수)")
     p.add_argument("--extend-to", help="에스컬레이션: 원래 작업 기한 연장일")
     p.add_argument("--opinion", help="(11/22부터 쓰지 않음) 상신 의견")
     p.add_argument("--checked", help="영업임원 결재: 확인한 사실 번호 예: F1;F2;F3;F4 (C19)")

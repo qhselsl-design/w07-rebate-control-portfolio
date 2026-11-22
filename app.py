@@ -405,8 +405,16 @@ elif page == PAGES[1]:
                         f'<div>{ui.esc(sub["판단"]) or empty}</div></div>',
                         unsafe_allow_html=True)
 
-        if is_open and not allowed_decisions(w):  # 사후검토 회신 대기: 결정할 단계가 아님
-            st.info("지금은 결정할 단계가 아닙니다. 관계 확인 회신이 오면 영업임원 결정 단계로 넘어갑니다.")
+        if d.get("단계") == "보류" and d.get("보류"):  # C18·G41: 보류 내용과 원본 대응
+            h = d["보류"]
+            st.markdown(f'<div class="w-ai" style="border-left:4px solid #d4a017"><b>결재 보류</b> '
+                        f'{ui.chip("원본: " + h.get("원본 대응", ""), "gry")}'
+                        f'<div>사유: {ui.esc(h.get("사유") or "")}</div><div>확인할 내용: {ui.esc(h.get("확인할 내용", ""))}</div>'
+                        f'<div class="w-small">{ui.esc(h.get("결정자", ""))} · {ui.esc(h.get("날짜", ""))} · 소명 {ui.esc(", ".join(h.get("소명", [])))}</div></div>',
+                        unsafe_allow_html=True)
+        if is_open and not allowed_decisions(w):  # 사후검토·보류: 회신을 기다리는 단계
+            st.info("지금은 결정할 단계가 아닙니다. " + ("소명 회신이 끝나면 같은 결재자에게 다시 돌아옵니다." if stage == "보류"
+                                                    else "관계 확인 회신이 오면 영업임원 결정 단계로 넘어갑니다."))
         elif is_open:
             st.markdown('<div style="height:2.5rem"></div>', unsafe_allow_html=True)  # 위 상자들과 결정 입력 사이 여백 (모든 작업 같게)
             if role != w["assignee"]:
@@ -432,12 +440,20 @@ elif page == PAGES[1]:
 
             decision = st.radio("결정", choices, index=None, horizontal=True, key=f"dec-{wid}")
             st.caption(consequence)
+            if kind == WorkKind.승인 and "보류" in choices:  # C18 구분 기준
+                st.caption("보류와 조건부 승인 구분: 확인 결과를 보고 다시 판단해야 하면 **보류**, 있다/없다만 확인하면 **조건부 승인**")
+            check = ""
+            if decision == "보류":
+                check = st.text_area("확인할 내용 (필수 — 영업지원팀이 소명으로 물어볼 것)", key=f"chk-text-{wid}", height=70,
+                                     placeholder="예: D-024 입금이 다른 대리점 계좌에서 나간 사유와 대납 합의 여부")
+                st.caption("대리점에는 내부 판단을 빼고 중립 문장('지급 확인을 위한 자료 요청')으로 묻습니다(C16). "
+                           "확인할 내용은 작업 상세와 담당자 화면에만 남습니다.")
             ai_rec = j["recommendation"] if j else None
             differs = bool(decision and ai_rec and ui.key(ai_rec) in {ui.key(c) for c in choices}
                            and ui.key(decision) != ui.key(ai_rec))
             hold, reject = [], []
             claim_ids = [l["rebate_id"] for l in lines if l["result"] != "제외"]
-            if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision != "반려":
+            if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
                 with st.expander("건별로 다르게 처리 (보류·반려) — 고르지 않은 건은 모두 통과"):
                     no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
                     hold = st.multiselect("보류할 건 (소명 요청이 생김)", [c for c in claim_ids if c not in no_hold], key=f"hold-{wid}")
@@ -456,7 +472,7 @@ elif page == PAGES[1]:
                 condition = "; ".join(parts)
 
             need_note = differs or bool(hold or reject) or ui.key(decision or "") in {
-                "반려", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
+                "반려", "보류", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
                 "회수협의", "추가확인요청", "회수결과기록"}
             if stage == "상신" and decision == "상신":
                 if risk:
@@ -486,6 +502,8 @@ elif page == PAGES[1]:
                 why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
             if decision and ui.key(decision) == "조건부승인" and not condition:
                 why_blocked.append("조건을 고르세요")
+            if decision == "보류" and not check.strip():
+                why_blocked.append("확인할 내용을 적으세요")
             if why_blocked and decision:
                 st.caption(" · ".join(why_blocked))
             if st.button("결정 제출", type="primary", disabled=bool(why_blocked) or short_judgment, key=f"go-{wid}"):
@@ -495,7 +513,7 @@ elif page == PAGES[1]:
                 do_submit(EventType.작업결정,
                           {"work_id": wid, "decision": decision, "decided_by": role, "items": items,
                            "condition": condition, "note": note, "extend_to": extend.isoformat() if extend else "",
-                           "opinion": opinion or "", "checked": ";".join(checked), "form": "c19"},
+                           "opinion": opinion or "", "checked": ";".join(checked), "form": "c19", "check": check},
                           f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
         elif w["decision"]:
             st.success(f"결정: **{w['decision']}** · {w['decided_by']} · {w['decided_at']}"
