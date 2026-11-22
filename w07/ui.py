@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import html
+import re
 import json
 from datetime import date
 
@@ -31,6 +32,19 @@ CSS = """
 .w-small { font-size:0.8rem; color:#888; }
 .w-old { text-decoration:line-through; color:#999; }
 .w-flow { font-size:0.9rem; margin:4px 0 8px 0; }
+.w-pt { background:#f4f3ef; color:var(--w-ink); border-left:4px solid #8a8a85; border-radius:8px; padding:12px 16px; margin:10px 0; }
+.w-pt ol { margin:6px 0 0 0; padding-left:20px; } .w-pt li { margin:8px 0; } .w-pt .e { font-size:0.86rem; color:#555; }
+.w-pt .hd { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+.w-pt .hd .n { font-size:1.05rem; font-weight:700; }
+.w-pt .sum { display:inline-flex; align-items:center; gap:4px; font-size:0.8rem; color:#444441; background:#e8e6df; border-radius:6px; padding:1px 8px; }
+.w-pt .sum svg, .w-pt .ic svg { width:14px; height:14px; stroke:#5f5e5a; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.w-pt .row { display:flex; gap:12px; padding:10px 0; border-top:1px solid #e4e2dc; }
+.w-pt .row:first-of-type { border-top:none; }
+.w-pt .ic { flex:0 0 30px; height:30px; border-radius:6px; background:#e8e6df; display:flex; align-items:center; justify-content:center; }
+.w-pt .ic svg { width:17px; height:17px; }
+.w-pt .k { font-size:0.78rem; color:#6b6a65; letter-spacing:0.02em; }
+.w-pt .k b { color:var(--w-ink); font-size:0.9rem; margin-left:4px; }
+.w-pt .p { font-size:0.98rem; margin:2px 0; } .w-pt .p b { font-weight:700; }
 </style>
 """
 
@@ -81,6 +95,32 @@ def due_chip(due: str | None, today: date, is_open: bool = True) -> str:
     return chip(label, "yel" if d <= 2 else "blu")
 
 
+# 검증 항목을 담당자 말로 (화면 표시만 바꾼다. 검사 이름은 테스트·이력에서 그대로 쓴다)
+CHECK_PLAIN = {
+    "형식": "답 형식이 맞음",
+    "사람 확정 표시(M4)": "최종 결정은 사람이 하도록 표시됨",
+    "규칙 바닥선": "회사 규칙보다 느슨하게 추천하지 않음",
+    "숫자 대조": "AI가 쓴 금액·숫자가 실제 데이터와 같음",
+    "인용 대조": "AI가 든 건 번호가 실제로 있음",
+    "금지 표현(M6)": "'부정'처럼 단정하는 말이 없음",
+    "고정 문구: 정황 ≠ 부정": "정황일 뿐 부정이 아니라고 밝힘",
+    "고정 문구: 과거 건 현재 기준": "과거 건을 현재 기준으로 봤다고 밝힘",
+    "자료 한계 칸": "자료로 알 수 없는 점을 적음",
+    "항목 대조(G39)": "질문별 답함·미답 분류가 실제와 맞음",
+    "조건 목록(G34)": "승인 조건이 허용된 목록 안에 있음",
+    "결재 브리핑 칸": "결재 브리핑 칸을 다 채움",
+    "반대 해석(G33)": "반대로 볼 여지도 적음",
+    "계좌번호 대조(코드)": "첨부 계좌번호를 정정 값과 대조함",
+}
+
+
+def check_line(c: dict) -> str:
+    """✅ 쉬운 말 한 줄. 통과하지 못한 항목만 이유를 붙인다."""
+    name = c["name"]
+    plain = CHECK_PLAIN.get(name) or ("검증 AI 지적: " + name.split(". ", 1)[-1] if name.startswith("L2 ") else name)
+    return f"✅ {plain}" if c["ok"] else f"❌ {plain} — {c['detail']}"
+
+
 def detail(w) -> dict:
     return json.loads(w["detail"])
 
@@ -124,10 +164,10 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
     if kind == WorkKind.승인:
         if d.get("단계") == "상신":
             return (f"{n}건 {man(amt)}을 영업임원에게 상신할까요?",
-                    "그룹 월 합산이 200만원을 넘어 영업지원팀은 승인할 수 없습니다. 상신하면 같은 결재가 영업임원에게 넘어가고, "
-                    "보류로 고른 건은 소명 요청이 생깁니다. (원본: 영업지원팀 승인 프로세스 경유, 초과 시 영업임원 승인)")
+                    "그룹 월 합산이 200만원을 넘어 영업지원팀은 승인할 수 없습니다. 상신하면 같은 결재가 영업임원에게 넘어갑니다. "
+                    "상신하면서 '건별로 다르게 처리'에서 보류로 고른 건은 소명 요청이 생깁니다. 반려하면 지급하지 않으며 사유가 필요합니다.")
         return (f"{n}건 {man(amt)}을 승인할까요?",
-                "승인하면 남은 작업(채권 협의·소명)이 없는 건부터 지급예정이 됩니다. 보류로 고른 건은 소명 요청이 생기고, "
+                "승인하면 남은 작업(채권 협의·소명)이 없는 건부터 지급예정이 됩니다. '건별로 다르게 처리'에서 보류로 고른 건은 소명 요청이 생기고, "
                 "조건부 승인이면 조건 이행 확인 작업이 생깁니다.")
     if kind == WorkKind.소명요청:
         who, typ = d.get("agency", ""), d.get("type", "")
@@ -145,7 +185,7 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
                 "추가자료 요청은 새 기한으로 소명을 다시 요청합니다. 인정·불인정에는 사유가 필요합니다.")
     if kind == WorkKind.채권협의:
         return ("90일 초과 연체 대리점의 장려금을 상계 후 지급할까요?",
-                "상계 후 지급이면 대리점별 계산대로 연체 채권과 상계합니다. 보류로 고른 건은 재협의 작업이 생깁니다. "
+                "상계 후 지급이면 대리점별 계산대로 연체 채권과 상계합니다. '건별로 다르게 처리'에서 보류로 고른 건은 재협의 작업이 생깁니다. "
                 "협의가 끝나야 지급예정이 됩니다.")
     if kind == WorkKind.조건이행:
         return (f"조건 '{w['condition'] or ''}'이(가) 이행됐나요?",
@@ -190,3 +230,95 @@ def status_chip(status: str) -> str:
 def head(q: str, sub: str = "") -> str:
     """화면 맨 위 질문 한 문장 + 설명 (시안 원칙 2)."""
     return f'<div class="w-q">{esc(q)}</div>' + (f'<div class="w-sub">{esc(sub)}</div>' if sub else "")
+
+
+KIND_ICON = {  # 단색 선 아이콘 (근거 종류 표시용, 등급이 아님)
+    "마스터 변경": '<svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>',
+    "지난 회차 처리 결과": '<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9.5 10.5l5 5M14.5 10.5l-5 5"/></svg>',
+    "금액·매출 흐름": '<svg viewBox="0 0 24 24"><path d="M4 19h16M6 15l4-4 3 3 5-6"/></svg>',
+    "기타": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>',
+}
+_EMPH = re.compile(r"(\d{4}-\d{2}(?:-\d{2})?|\d{4}년\s?\d{1,2}월(?:\s?\d{1,2}일)?|\d{1,2}월\s?\d{1,2}일|\d[\d,]*\s?원(?!본)|\d[\d,]*\s?만원)")
+
+
+def emph(text: str) -> str:
+    """사실 문장에서 날짜·금액만 굵게 (눈으로 빨리 찾게)."""
+    return _EMPH.sub(lambda m: f"<b>{m.group(0)}</b>", esc(text))
+
+
+def points_html(row) -> str:
+    """승인 건: AI가 찾은 확인할 점 상자. 참고 정보이며 결정을 막지 않는다. 없을 때도 AI가 본 범위를 밝힌다."""
+    head = '<div class="w-pt"><b>AI가 찾은 확인할 점</b> <span class="w-small">참고용 · 결정은 담당자</span>'
+    if row is None:
+        return head + '<div class="w-small">아직 만들지 않았습니다.</div></div>'
+    scope = f'<div class="w-small">AI가 본 범위: {esc(row["scope"])}</div>'
+    if row["status"] == "미연결":
+        return head + '<div>AI 미연결 — Gemini 연결이 없어 확인할 점을 찾지 않았습니다.</div>' + scope + "</div>"
+    if row["status"] == "실패":
+        return head + '<div>AI 호출 실패 — 이번에는 확인할 점을 찾지 못했습니다. 결재는 그대로 진행할 수 있습니다.</div>' + scope + "</div>"
+    items = json.loads(row["findings_json"])
+    dropped = json.loads(row["dropped_json"])
+    if items:
+        counts: dict[str, int] = {}
+        for f in items:
+            counts[f.get("kind", "기타")] = counts.get(f.get("kind", "기타"), 0) + 1
+        head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b>'
+                f'<span class="n">{len(items)}건</span>'
+                + "".join(f'<span class="sum">{KIND_ICON.get(k, KIND_ICON["기타"])}{esc(k)} {n}</span>' for k, n in counts.items())
+                + '<span class="w-small">참고용 · 결정은 담당자</span></div>')
+        body = "".join(
+            f'<div class="row"><div class="ic">{KIND_ICON.get(f.get("kind"), KIND_ICON["기타"])}</div><div>'
+            f'<div class="k">{esc(f.get("kind", "기타"))}<b>{esc(f["agency"])}</b></div>'
+            f'<div class="p">{emph(f["point"])}</div>'  # 확인 방법은 이 문장과 겹쳐 화면에서는 뺀다(보고서·원본에는 남음)
+            f'<div class="e">근거: {emph(f["evidence"])}</div></div></div>' for f in items)
+    else:  # 찾은 점이 없어도 머리 모양은 같게
+        head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b><span class="n">0건</span>'
+                '<span class="w-small">참고용 · 결정은 담당자</span></div>')
+        body = "<div>아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
+    note = (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'
+    return head + body + scope.replace("</div>", note + "</div>") + "</div>"
+
+
+REC_WHY = {  # 추천 한 줄 이유 (규칙 결과별 고정 문장)
+    "조건부승인": "정황은 소명 회신을 조건으로 확인합니다. 보류는 지급 회차를 놓칠 수 있어 권하지 않습니다.",
+    "승인": "지급을 막는 규칙이 없습니다.",
+}
+
+
+def rule_situation(facts: dict) -> list[str]:
+    """규칙 추천 상자의 '어떤 상황인가' (담당자용 짧은 말). 숫자는 결재 사실(facts)의 시스템 값."""
+    flags = set(facts.get("flags") or [])
+    out = []
+    for g in facts.get("groups") or []:
+        if g.get("required_approver") == "영업임원":
+            out.append(f"관련자 그룹 {g['group_id']} 합산 {man(g['group_sum'])} (200만원 초과)")
+    if facts.get("deposits"):
+        out.append(f"다른 대리점 계좌로 입금한 정황 {len(facts['deposits'])}건")
+    if "채권협의필요" in flags:
+        ar = facts.get("ar") or {}
+        out.append(f"90일 초과 연체 채권 {man(ar['over_amount'])}" if ar.get("over_amount") else "90일 초과 연체 채권 있음")
+    if "정보변경소명필요" in flags:
+        out.append("대리점 정보 변경 후 소명 전")
+    if any(g.get("gap_count") for g in facts.get("groups") or []):
+        out.append("1~5월 같은 그룹 권한 미달 이력")
+    return out or ["규칙에 걸린 표시 없음"]
+
+
+def rule_why(facts: dict, rec: str) -> str:
+    if rec == "승인" and "채권협의필요" in set(facts.get("flags") or []):
+        return "지급을 막는 규칙은 없고, 채권 협의가 끝나면 지급됩니다."
+    return REC_WHY.get(rec, "규칙 결과를 따릅니다.")
+
+
+# 직접 판단 사유(G32 위험 조건) → 규칙 추천 상자의 어느 줄인지
+_RISK_KEY = {"과거 권한 미달 이력": "권한 미달", "입금계좌 정황": "입금한 정황"}
+
+
+def risk_lines(facts: dict, risk: list[str]) -> list[str]:
+    """규칙 추천 상자의 상황 줄 중 직접 판단 사유에 해당하는 줄 (그대로 인용하기 위해)."""
+    lines = rule_situation(facts)
+    out = []
+    for r in risk:
+        key = _RISK_KEY.get(r)
+        out.append(next((x for x in lines if key and key in x), r))
+    return out

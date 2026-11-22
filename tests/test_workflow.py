@@ -15,7 +15,7 @@ from w07.store import StoreError
 from w07.workflow import WorkflowError
 
 DS = load_original()
-BASE = workflow.scenario_events(session_file=None)  # 원본적재 사건만
+BASE = [e for e in workflow.scenario_events(session_file=None) if e.event_type == "원본적재"]  # 원본적재 사건만 (B 사례 시나리오는 따로 시험)
 JUL1 = date(2026, 7, 1)
 
 # 결정목록 §4: 6월 정상 19건 (사용자 원본 대조 대기, C2)
@@ -42,8 +42,8 @@ def decide(seq, work_id, decision, by, items="", condition="", note="", received
                               "condition": condition, "note": note, "checked": checked, "opinion": opinion}, received)
 
 
-def submit(seq, work_id="AP-0003", items="", note="", received=JUL1, opinion="동의"):
-    """C12: 한도 초과 결재는 영업지원팀이 먼저 검토·상신한다. G32: AI 브리핑 의견 + 위험 건은 직접 판단."""
+def submit(seq, work_id="AP-0003", items="", note="", received=JUL1, opinion=""):
+    """C12: 한도 초과 결재는 영업지원팀이 먼저 검토·상신한다. G32: 브리핑 의견 + 위험 건은 직접 판단."""
     return decide(seq, work_id, "상신", "영업지원팀", items=items, note=(note + " / " if note else "") + JUDGE,
                   received=received, opinion=opinion)
 
@@ -272,21 +272,19 @@ class TestC19GroupApproval(unittest.TestCase):
     def test_risk_and_checks_listed(self):
         s = build()
         d = s.detail("AP-0003")
-        self.assertEqual(d["위험 조건"], ["과거 권한 미달 이력", "참고 신호(입금계좌 정황)"])
+        self.assertEqual(d["위험 조건"], ["과거 권한 미달 이력", "입금계좌 정황"])
         self.assertEqual([f["id"] for f in d["사실 확인"]], ["F1", "F2", "F3", "F4"])
         self.assertIn("3,888,097원", d["사실 확인"][0]["text"])
         self.assertNotIn("위험 조건", s.detail("AP-0001"))  # 전결 묶음에는 없음
 
-    def test_submit_needs_opinion_and_direct_judgment(self):
-        for bad in (decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE),  # 의견 없음
-                    decide(2, "AP-0003", "상신", "영업지원팀", note="확인함", opinion="동의"),  # 위험 건인데 직접 판단 짧음
-                    decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE, opinion="좋음")):  # 목록 밖 의견
-            with self.subTest(bad.payload):
-                with self.assertRaises(WorkflowError):
-                    build(bad)
-        s = build(submit(2, opinion="수정", note="참고 신호 설명 보완"))
+    def test_submit_needs_direct_judgment(self):
+        """11/22: 동의/수정/반대 의견은 받지 않는다. 직접 판단 사유가 있는 건은 판단을 30자 이상 적어야 한다(G32)."""
+        with self.assertRaises(WorkflowError):
+            build(decide(2, "AP-0003", "상신", "영업지원팀", note="확인함"))  # 직접 판단 짧음
+        s = build(decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE))
         d = s.detail("AP-0003")["상신"]
-        self.assertEqual((d["의견"], d["AI 원본"]), ("수정", "AI-0003"))
+        self.assertIsNone(d["의견"])
+        self.assertEqual(d["판단"], JUDGE)
         self.assertIn("과거 권한 미달 이력", d["위험 조건"])
 
     def test_exec_must_confirm_facts(self):
@@ -297,13 +295,13 @@ class TestC19GroupApproval(unittest.TestCase):
                                             note="x", checked=checked))
 
     def test_differs_from_ai_needs_reason_and_is_logged(self):
-        with self.assertRaises(WorkflowError):  # AI 권고 = 조건부승인, 결정 = 승인, 사유 없음
+        with self.assertRaises(WorkflowError):  # 규칙 추천 = 조건부승인, 결정 = 승인, 사유 없음
             build(submit(2), decide(3, "AP-0003", "승인", "영업임원"))
         s = build(submit(2), decide(3, "AP-0003", "승인", "영업임원", note="채권 협의로 충분"))
         log = s.one("SELECT * FROM audit_log WHERE action='C19 결재 기록'")
-        self.assertEqual(log["after"], "AI 권고와 다름")
+        self.assertEqual(log["after"], "규칙 추천과 다름")
         s2 = build(submit(2), decide(3, "AP-0003", "조건부 승인", "영업임원", condition="소명 회신 제출"))
-        self.assertEqual(s2.one("SELECT after FROM audit_log WHERE action='C19 결재 기록'")["after"], "AI 권고와 같음")
+        self.assertEqual(s2.one("SELECT after FROM audit_log WHERE action='C19 결재 기록'")["after"], "규칙 추천과 같음")
 
     def test_condition_list(self):
         for cond in ("채권관리팀 협의 완료 후 지급", "기타: 거래 확인서", "적당히 확인"):
@@ -330,8 +328,8 @@ class TestC19GroupApproval(unittest.TestCase):
         s = build(old, S2_CORRECT)
         self.assertEqual(s.work("AP-0003")["assignee"], "영업임원")
         self.assertTrue(s.one("SELECT 1 FROM audit_log WHERE action='C19 도입 전 기록'"))
-        with self.assertRaises(WorkflowError):  # 새 사건은 칸이 있으므로 검사를 받는다
-            build(decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE))
+        with self.assertRaises(WorkflowError):  # 새 사건은 칸이 있으므로 검사를 받는다(직접 판단 30자 미만 거부)
+            build(decide(2, "AP-0003", "상신", "영업지원팀", note="확인함"))
 
     def test_ai_original_cannot_change(self):
         s = build()

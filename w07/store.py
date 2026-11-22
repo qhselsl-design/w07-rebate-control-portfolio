@@ -68,6 +68,11 @@ CREATE TABLE ai_review (
     source TEXT NOT NULL, verdict TEXT NOT NULL, fact_conf TEXT NOT NULL, rec_conf TEXT NOT NULL,
     facts_json TEXT NOT NULL, verify_json TEXT NOT NULL, input_key TEXT NOT NULL
 );
+CREATE TABLE ai_finding (
+    finding_id TEXT PRIMARY KEY, work_id TEXT NOT NULL, event_id TEXT NOT NULL, biz_date TEXT NOT NULL,
+    status TEXT NOT NULL, model TEXT NOT NULL, findings_json TEXT NOT NULL, dropped_json TEXT NOT NULL,
+    scope TEXT NOT NULL, facts_json TEXT NOT NULL, input_key TEXT NOT NULL
+);
 CREATE TABLE payment (
     payment_id TEXT PRIMARY KEY, rebate_id TEXT NOT NULL, amount INTEGER NOT NULL, account TEXT,
     result TEXT NOT NULL, event_id TEXT NOT NULL, biz_date TEXT NOT NULL
@@ -82,6 +87,8 @@ CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABO
 CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, '이력은 삭제할 수 없습니다'); END;
 CREATE TRIGGER ai_no_update BEFORE UPDATE ON ai_review BEGIN SELECT RAISE(ABORT, 'AI 원본 검토는 수정할 수 없습니다(G32)'); END;
 CREATE TRIGGER ai_no_delete BEFORE DELETE ON ai_review BEGIN SELECT RAISE(ABORT, 'AI 원본 검토는 삭제할 수 없습니다(G32)'); END;
+CREATE TRIGGER finding_no_update BEFORE UPDATE ON ai_finding BEGIN SELECT RAISE(ABORT, 'AI가 찾은 확인할 점 원본은 수정할 수 없습니다'); END;
+CREATE TRIGGER finding_no_delete BEFORE DELETE ON ai_finding BEGIN SELECT RAISE(ABORT, 'AI가 찾은 확인할 점 원본은 삭제할 수 없습니다'); END;
 CREATE TRIGGER event_no_update BEFORE UPDATE ON event BEGIN SELECT RAISE(ABORT, '사건은 수정할 수 없습니다(취소 사건으로 정정)'); END;
 CREATE TRIGGER event_no_delete BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, '사건은 삭제할 수 없습니다(취소 사건으로 정정)'); END;
 """

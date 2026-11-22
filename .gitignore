@@ -15,3 +15,6 @@ data/session/
 
 # AI 같은 입력 저장 답 (시연용 답은 data/scenario 쪽에 따로 보관)
 data/ai_cache/
+
+# 소명 증빙 첨부 파일 보관함 (시연 중 올린 파일)
+data/attachments/

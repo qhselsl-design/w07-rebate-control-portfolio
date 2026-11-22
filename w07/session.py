@@ -13,7 +13,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-from . import config
+from . import attachments, config
 from .enums import EventType
 from .loader import load_original
 from .models import Event
@@ -72,12 +72,34 @@ def submit(event_type: EventType, payload: dict, original_ref: str, reason: str,
         source="모의", original_ref=clean(original_ref, "original_ref"), reason=clean(reason, "reason"),
         payload={k: clean(v, k) for k, v in payload.items() if v not in (None, "")},
     )
+    # 같은 회신을 다시 누른 경우 (처리를 기다리다 한 번 더 누름): 바로 앞 입력과 종류·내용이 같으면 거부
+    if (ev.event_type == EventType.소명회신.value and events and events[-1].event_type == ev.event_type
+            and events[-1].payload == ev.payload):
+        raise SubmitError(f"방금 넣은 회신({events[-1].event_id})과 같은 내용입니다. 결과는 ② 결재·작업에서 "
+                          f"{ev.payload.get('work_id', '')}를 열어 보세요")
     if ev.occurred_at > ev.received_at:
         raise SubmitError(f"발생일({ev.occurred_at})이 접수일({ev.received_at})보다 늦습니다")
+    # 첨부 파일은 입력할 때만 검사한다: 보관함에 있고 내용이 그대로여야 기록 (w07/attachments.py)
+    if ev.event_type == EventType.소명회신.value and ev.payload.get("answers"):
+        try:
+            refs = [f for v in json.loads(ev.payload["answers"]).values() for f in v.get("files", [])
+                    if attachments.is_ref(f)]
+            if refs:
+                attachments.check(";".join(refs))
+        except ValueError as e:  # json 오류 포함
+            raise SubmitError(str(e)) from None
     try:
         after = build(events + [ev])
     except (WorkflowError, StoreError, ValueError) as e:
         raise SubmitError(str(e)) from None
+
+    # 미리 만들어 보는 동안(Gemini 호출로 수십 초) 다른 접수가 먼저 기록됐으면 거부한다.
+    # 같은 번호가 두 번 기록되면 세션 전체를 다시 만들 수 없게 되기 때문이다(사건 ID 중복).
+    now = current_events()
+    if len(now) != len(events) or any(e.event_id == ev.event_id for e in now):
+        same = any(e.event_type == ev.event_type and e.payload == ev.payload for e in now[len(events):])
+        raise SubmitError("같은 입력이 이미 접수되었습니다 (버튼을 두 번 누름)" if same else
+                          "처리하는 동안 다른 입력이 먼저 기록되었습니다. 화면을 확인한 뒤 다시 넣어 주세요")
 
     config.SESSION_DIR.mkdir(parents=True, exist_ok=True)
     new_file = not config.SESSION_FILE.exists()
@@ -126,6 +148,8 @@ class Effects:
     items: list[str] = field(default_factory=list)
     works: list[str] = field(default_factory=list)
     claims: list[str] = field(default_factory=list)
+    ai: list[dict] = field(default_factory=list)  # 이 사건으로 새로 나온 1차 검토 (화면에 크게 보여 줌)
+    points: list[dict] = field(default_factory=list)  # 이 사건으로 새로 나온 AI가 찾은 확인할 점 (승인 건)
     lines: int = 0
 
 
@@ -154,6 +178,12 @@ def effects(store: Store, event_id: str) -> Effects:
         change = f"{r['before'] or ''} → {r['after']}" if r["after"] else ""
         out.works.append(f"[{r['actor_type']}·{r['actor']}] {r['action']} {w['work_id']} · {w['title']} {change}"
                          + (f"  ({r['reason'][:80]})" if r["reason"] and r["action"] != "작업 생성" else ""))
+    for r in store.q("SELECT work_id, recommendation, source, verdict, fact_conf, rec_conf, raw_json FROM ai_review "
+                     "WHERE event_id=? ORDER BY ai_id", (event_id,)):
+        out.ai.append({"work_id": r["work_id"], "rec": r["recommendation"], "source": r["source"], "verdict": r["verdict"],
+                       "fact": r["fact_conf"], "conf": r["rec_conf"], "summary": json.loads(r["raw_json"])["summary"]})
+    for r in store.q("SELECT work_id, status, findings_json FROM ai_finding WHERE event_id=? ORDER BY finding_id", (event_id,)):
+        out.points.append({"work_id": r["work_id"], "status": r["status"], "findings": json.loads(r["findings_json"])})
     agg: dict[tuple, list[str]] = {}
     for r in claim_rows:
         agg.setdefault((r["before"], r["after"]), []).append(r["target_id"])

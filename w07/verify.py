@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-PROMPT_VERSION = "v1-20261121"  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
+PROMPT_VERSION = "v5-20261122"  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
 
 # 권고 엄격도 순위: 숫자가 클수록 엄격하다. 규칙 결과(바닥선)보다 느슨한 권고는 받지 않는다.
 RANK = {
@@ -179,6 +179,9 @@ def l1(kind: str, facts: dict, answer: dict) -> list[dict]:
         out.append(_check("항목 대조(G39)", not wrong and not miss, "버림",
                           ("상태가 사실과 다름: " + ", ".join(wrong) if wrong else "") + (" 빠진 항목: " + ", ".join(miss) if miss else "")
                           if wrong or miss else f"질문 {len(st)}개 상태 일치"))
+    acct = account_check(facts, answer)
+    if acct:
+        out.append(acct)
     if facts.get("condition_options") is not None and answer.get("conditions"):
         bad_c = [c for c in answer["conditions"] if c not in facts["condition_options"]]
         out.append(_check("조건 목록(G34)", not bad_c, "수정",
@@ -196,15 +199,71 @@ def l1(kind: str, facts: dict, answer: dict) -> list[dict]:
     return out
 
 
+def _digits(text: str) -> str:
+    return re.sub(r"\D", "", str(text))
+
+
+def account_check(facts: dict, answer: dict) -> Optional[dict]:
+    """소명 회신: AI가 첨부에서 읽은 계좌번호(extracted)를 정정 값과 코드로 대조한다.
+    AI는 파일을 읽고, 코드는 읽은 값을 시스템 값과 맞춰 본다(은행명·띄어쓰기·'-'는 무시하고 숫자만 비교).
+    AI가 읽은 값이 정정 값과 다른데 '인정'을 추천하면 다시 쓰게 한다. 진위(위조 여부)는 확인하지 못한다."""
+    if "extracted" not in answer:
+        return None
+    want = {d["후"]: _digits(d["후"]) for d in facts.get("correction_detail", []) if d.get("항목") == "정산계좌"}
+    if not want:
+        return None
+    got = [x for x in answer.get("extracted") or [] if x.get("항목") == "계좌번호" and _digits(x.get("값", ""))]
+    target = ", ".join(want)
+    if not got:
+        return _check("계좌번호 대조(코드)", False, "참고", f"AI가 첨부에서 계좌번호를 읽어 내지 않음 (정정 값 {target})")
+    rows, bad = [], []
+    for x in got:
+        same = _digits(x["값"]) in want.values()
+        rows.append(f"{x.get('file', '첨부')} {x['값']} {'=' if same else '≠'} 정정 값 {target}")
+        if not same:
+            bad.append(x)
+    if bad and answer.get("recommendation") == "인정":
+        return _check("계좌번호 대조(코드)", False, "수정", "첨부 계좌가 정정 값과 다른데 '인정' 추천: " + "; ".join(rows))
+    return _check("계좌번호 대조(코드)", True, "참고", "; ".join(rows) + (" → 불일치" if bad else " → 일치"))
+
+
 # ---------------------------------------------------------------- 신뢰도
 
 def _down(level: str) -> str:
     return LEVELS[max(0, LEVELS.index(level) - 1)]
 
 
-def verify(kind: str, facts: dict, answer: dict, repeats: Optional[list[str]] = None) -> dict:
-    """L1 검사 + 신뢰도 두 가지. repeats: L3 반복 비교로 얻은 다른 회차 추천(없으면 L3 미실시)."""
+# L2 검증 AI 체크리스트 (§4.8). 3·4번 지적은 신뢰도 '낮음', 나머지는 '중간'까지
+L2_ITEMS = {1: "근거가 결론을 뒷받침", 2: "반대 근거·다른 해석", 3: "원본 규칙과 어긋남 없음",
+            4: "확인 안 된 것을 사실처럼 쓰지 않음", 5: "확신이 근거에 맞음", 6: "보류 권고 시 지연 영향"}
+L2_SEVERE = {3, 4}
+
+
+def l2_checks(facts: dict, l2: Optional[dict]) -> list[dict]:
+    """L2 검증 AI의 지적을 검사 항목으로 바꾼다. 검증 AI가 없는 번호를 인용하면 그 지적은 쓰지 않는다(L1로 다시 대조)."""
+    if not l2:
+        return []
+    _, ids = allowed(facts)
+    out = []
+    for it in l2.get("items", []):
+        no = it.get("no")
+        if no not in L2_ITEMS or it.get("ok", True):
+            continue
+        reason = str(it.get("reason", ""))[:200]
+        bad = sorted(set(CITE.findall(reason)) - ids)
+        if bad:
+            continue
+        out.append(_check(f"L2 {no}. {L2_ITEMS[no]}", False, "수정", reason or "지적"))
+    return out
+
+
+def verify(kind: str, facts: dict, answer: dict, repeats: Optional[list[str]] = None,
+           l2: Optional[dict] = None) -> dict:
+    """L1 검사(+ L2 지적) + 신뢰도 두 가지. repeats: L3 반복 비교로 얻은 다른 회차 추천(없으면 L3 미실시).
+    l2: L2 검증 AI 결과 {items: [{no, ok, reason}]} (없으면 L2 미실시)."""
     checks = l1(kind, facts, answer)
+    if not any(not c["ok"] and c["severity"] == "버림" for c in checks):
+        checks += l2_checks(facts, l2)
     fails = [c for c in checks if not c["ok"]]
     verdict = "버림" if any(c["severity"] == "버림" for c in fails) else ("수정 필요" if fails else "통과")
     reasons: list[str] = []
@@ -224,6 +283,14 @@ def verify(kind: str, facts: dict, answer: dict, repeats: Optional[list[str]] = 
         fact = "높음"
         reasons.append(f"숫자 {nums['detail']}, 인용 {cites['detail']}")
 
+    ac = by.get("계좌번호 대조(코드)")
+    if ac and ac["severity"] != "참고" and not ac["ok"]:
+        fact = "낮음"
+        reasons.append("계좌번호 대조와 추천이 맞지 않음")
+    elif ac and ac["ok"] and fact == "중간":
+        fact = "높음"
+        reasons.append(f"계좌번호 코드 대조: {ac['detail']}")
+
     if verdict == "버림":
         rec = "없음"
         reasons.append("AI 결과 버림 → 규칙 결과로 대체: " + "; ".join(c["detail"] for c in fails if c["severity"] == "버림"))
@@ -234,9 +301,20 @@ def verify(kind: str, facts: dict, answer: dict, repeats: Optional[list[str]] = 
         if floor in ranks and ranks[answer["recommendation"]] > ranks[floor]:
             rec = "중간"
             reasons.append(f"규칙 결과({floor})보다 엄격한 권고 → 근거 확인 필요")
+        l2_fails = [c for c in fails if c["name"].startswith("L2 ")]
+        if any(int(c["name"].split()[1].rstrip(".")) in L2_SEVERE for c in l2_fails):
+            rec = "낮음"
+            reasons.append("L2 검증 AI가 규칙 위반·미확인 단정을 지적")
+        elif l2_fails:
+            rec = min(rec, "중간", key=LEVELS.index)
+            reasons.append("L2 검증 AI가 누락·과신을 지적")
         if verdict == "수정 필요":
             rec = _down(rec)
             reasons.append("검사 지적: " + "; ".join(c["detail"] for c in fails))
+        if l2 is None:
+            reasons.append("L2 검증 AI 미실시")
+        elif not l2_fails:
+            reasons.append("L2 검증 AI 통과")
         if facts.get("limits") or (facts.get("evidence_rows") is not None and 0 < facts["evidence_rows"] <= 2):
             rec = _down(rec)
             reasons.append("자료 부족 → 한 단계 낮춤: " + ", ".join(facts.get("limits") or ["근거 행 적음"]))
@@ -264,19 +342,26 @@ def cache_key(kind: str, facts: dict, model: str) -> str:
 
 def run_checked(kind: str, facts: dict, produce: Callable[[Optional[list[str]]], dict],
                 fallback: Callable[[], dict], model: str, cache_dir: Optional[Path] = None,
-                repeats: int = 0, deterministic: bool = False) -> dict:
-    """AI 호출 → 검증 → (수정 1회) → 실패 시 규칙 문장. 결과: answer, verify, source, model, key.
+                repeats: int = 0, deterministic: bool = False,
+                checker: Optional[Callable[[dict], dict]] = None,
+                produce_repeat: Optional[Callable[[], dict]] = None) -> dict:
+    """AI 호출 → 검증(L1 → L2) → (수정 1회) → 실패 시 규칙 문장. 결과: answer, verify, source, model, key.
 
     produce(feedback): AI 답을 만든다. feedback은 다시 쓰게 할 때 검사 지적 목록.
     fallback(): AI가 없거나 검사에 걸렸을 때 쓰는 규칙 문장(가짜 AI).
     deterministic: 가짜 AI처럼 같은 입력에 같은 답이면 수정 요청·반복 비교·저장을 하지 않는다.
+    checker(answer): L2 검증 AI. L1을 통과한 답만 보낸다. 실패하면 L2 없이 진행한다.
+    produce_repeat(): L3 반복 비교용 호출(없으면 produce(None)). 같은 답만 나오지 않게 온도를 올려 부른다.
+    저장한 답에는 L2 결과와 반복 결과도 함께 남겨, 다시 만들 때 AI를 다시 부르지 않는다.
     """
     key = cache_key(kind, facts, model)
     path = cache_dir / f"{key}.json" if cache_dir else None
     source = "AI"
     answer: Optional[dict] = None
+    saved: dict = {}
     if path and path.exists():
-        answer, source = json.loads(path.read_text(encoding="utf-8"))["answer"], "저장한 답"
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        answer, source = saved["answer"], "저장한 답"
     if answer is None:
         try:
             answer = produce(None)
@@ -286,25 +371,49 @@ def run_checked(kind: str, facts: dict, produce: Callable[[Optional[list[str]]],
             v["reasons"].insert(0, f"AI 호출 실패({type(e).__name__}) → 규칙 문장 사용, AI 브리핑 없음")
             return {"answer": ans, "verify": v, "source": "규칙 문장(AI 실패)", "model": "규칙", "key": key}
 
-    reps: Optional[list[str]] = None
-    if repeats and not deterministic and source == "AI":
+    live = not deterministic and source == "AI"
+    reps: Optional[list[str]] = saved.get("repeats")
+    if repeats and live:
         reps = []
         for _ in range(repeats):
             try:
-                reps.append(produce(None).get("recommendation", "?"))
+                reps.append((produce_repeat or (lambda: produce(None)))().get("recommendation", "?"))
             except Exception:  # noqa: BLE001
                 reps.append("호출 실패")
-    v = verify(kind, facts, answer, reps)
+        reps = [r for r in reps if r != "호출 실패"] or None  # 호출 실패는 의견 갈림으로 치지 않는다
 
-    if v["verdict"] == "수정 필요" and not deterministic and source == "AI":
+    def _l2(ans: dict) -> Optional[dict]:
+        if not (checker and live):
+            return None
+        try:
+            return checker(ans)
+        except Exception:  # noqa: BLE001 — L2가 실패해도 L1 결과로 진행
+            return None
+
+    l2 = saved.get("l2")
+    v = verify(kind, facts, answer, reps, l2)
+    if live and v["verdict"] != "버림":
+        l2 = _l2(answer)
+        v = verify(kind, facts, answer, reps, l2)
+
+    if v["verdict"] == "수정 필요" and live:
         try:
             second = produce([c["detail"] for c in v["checks"] if not c["ok"]])
             v2 = verify(kind, facts, second, reps)
+            l2b = _l2(second) if v2["verdict"] != "버림" else None
+            v2 = verify(kind, facts, second, reps, l2b)
             if v2["verdict"] != "버림":
-                answer, v = second, v2
+                answer, v, l2 = second, v2, l2b
                 v["reasons"].insert(0, "검사 지적 후 1회 다시 씀")
         except Exception:  # noqa: BLE001
             pass
+    if l2 is not None:
+        v["l2"] = l2
+    # 검사에 걸린 답도 저장한다: 화면을 누를 때마다 다시 만들어지므로(S1) 같은 입력으로 AI를 계속 부르지 않게
+    if path and live:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"kind": kind, "model": model, "prompt": PROMPT_VERSION, "answer": answer,
+                                    "l2": l2, "repeats": reps}, ensure_ascii=False, indent=1), encoding="utf-8")
     if v["verdict"] == "수정 필요":
         v["verdict"] = "사람 확인"
         v["reasons"].insert(0, "검사 지적이 남아 사람 확인으로 넘김")
@@ -318,8 +427,62 @@ def run_checked(kind: str, facts: dict, produce: Callable[[Optional[list[str]]],
         v["discarded"] = bad
         return {"answer": answer, "verify": v, "source": "규칙 문장(검사 실패)", "model": "규칙", "key": key}
 
-    if path and source == "AI" and not deterministic:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"kind": kind, "model": model, "prompt": PROMPT_VERSION, "answer": answer},
-                                   ensure_ascii=False, indent=1), encoding="utf-8")
     return {"answer": answer, "verify": v, "source": source, "model": model, "key": key}
+
+
+# ---------------------------------------------------------------- 승인 건: AI가 찾은 확인할 점 검사 (11/22)
+
+PCT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+# 이력표가 말하지 않는 상태·관계 (11/22: 'D-017 5월 반려가 남아 있어 6월과 연계' 같은 덧붙임)
+UNSUPPORTED = re.compile(r"남아\s?있|미해결|해소되지\s?않|처리되지\s?않|연계|연관|관련성|의도|고의|숨기|회피|우회")
+NO_BASIS = re.compile(r"원본에\s?없|알\s?수\s?없|근거(가)?\s?없")  # '연계 여부는 원본에 없음'처럼 모른다고 밝힌 문장은 허용
+WON_PT = re.compile(r"(\d[\d,]*)\s*원(?!본)")  # '2026-05 원본 상태'의 05를 금액으로 읽지 않게
+DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
+
+
+def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
+    """AI가 찾은 확인할 점을 항목마다 검사한다. 걸린 항목만 빼고(이유를 남김) 나머지는 그대로 쓴다.
+    검사: 형식(필수 칸), 근거 종류가 그 대리점 이력과 맞음, 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음,
+    이력표에 없는 상태·관계(남아 있다, 연계, 의도 등)를 덧붙이지 않음. 해석이 맞는지 전부를 코드가 가릴 수는 없다."""
+    ints, ids = allowed(hist)
+    raw = json.dumps(hist, ensure_ascii=False, default=str)
+    floats = {float(x) for x in re.findall(r"\d+\.\d+", raw)} | {float(n) for n in ints if n < 1000}
+    dates = set(DATE.findall(raw))
+    agencies = {a["대리점"] for a in hist.get("대리점 이력", [])}
+    keep, dropped = [], []
+    for it in items:
+        fields_ok = isinstance(it, dict) and all(isinstance(it.get(k), str) and it[k].strip()
+                                                 for k in ("agency", "kind", "point", "evidence", "check"))
+        if not fields_ok:
+            dropped.append({"item": it, "why": "형식 오류(필수 칸)"})
+            continue
+        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check"))
+        bad = []
+        if it["agency"].strip() not in agencies:
+            bad.append(f"이력표에 없는 대리점 {it['agency']}")
+        else:  # 근거 종류가 그 대리점 이력과 맞는지 (예: 마스터 변경이라는데 변경 기록이 없음)
+            row = next(a for a in hist["대리점 이력"] if a["대리점"] == it["agency"].strip())
+            if it["kind"] == "마스터 변경" and not row.get("마스터 변경"):
+                bad.append("근거 종류 '마스터 변경'인데 이력표에 변경 기록이 없음")
+            if it["kind"] == "지난 회차 처리 결과" and not any(r.get("원본 상태") not in ("승인", "미지급") for r in row.get("회차", [])):
+                bad.append("근거 종류 '지난 회차 처리 결과'인데 승인·미지급 외 기록이 없음")
+        bad += [f"없는 번호 {x}" for x in sorted(set(CITE.findall(text)) - ids - agencies)]
+        for m in WON_PT.finditer(text):
+            if _num(m.group(1)) not in ints:
+                bad.append(f"이력표에 없는 금액 {m.group(0)}")
+        for m in MAN.finditer(text):
+            n = _num(m.group(1))
+            if not any(a >= 10_000 and (a // 10_000 == n or round(a / 10_000) == n) for a in ints):
+                bad.append(f"이력표에 없는 금액 {m.group(0)}")
+        for m in COUNT.finditer(text):
+            if _num(m.group(1)) not in ints:
+                bad.append(f"이력표에 없는 건수 {m.group(0)}")
+        for m in PCT.finditer(text):
+            if float(m.group(1)) not in floats:
+                bad.append(f"이력표에 없는 비율 {m.group(0)}")
+        bad += [f"이력표에 없는 날짜 {d}" for d in DATE.findall(text) if d not in dates and d[:7] not in dates]
+        bad += [f"단정 표현: {s.strip()[:40]}" for s in _sentences(text) if FORBIDDEN.search(s) and not NEGATION.search(s)]
+        bad += [f"이력표에 없는 해석 '{m.group(0)}': {s.strip()[:40]}" for s in _sentences(text)
+                for m in [UNSUPPORTED.search(s)] if m and not NO_BASIS.search(s)]
+        (dropped.append({"item": it, "why": "; ".join(bad)}) if bad else keep.append(it))
+    return keep, dropped
