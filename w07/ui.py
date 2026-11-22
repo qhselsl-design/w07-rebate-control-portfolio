@@ -329,7 +329,7 @@ def rule_situation(facts: dict) -> list[str]:
     if "정보변경소명필요" in flags:
         out.append("대리점 정보 변경 후 소명 전")
     if any(g.get("gap_count") for g in facts.get("groups") or []):
-        out.append("1~5월 같은 그룹 권한 미달 이력")
+        out.append("1~5월 같은 그룹 권한 미달 지급 (현재 마스터 기준, 승인 당시 관계는 확인 불가)")
     return out or ["규칙에 걸린 표시 없음"]
 
 

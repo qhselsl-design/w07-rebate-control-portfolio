@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-PROMPT_VERSION = "v7-20261122"  # v6: 증빙 불일치 회차 기준(G44), v7: 사후검토(C4)  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
+PROMPT_VERSION = "v8-20261122"  # v6: 증빙 불일치 회차 기준(G44), v7: 사후검토(C4), v8: 미확인 사실 단정 검사  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
 
 # 권고 엄격도 순위: 숫자가 클수록 엄격하다. 규칙 결과(바닥선)보다 느슨한 권고는 받지 않는다.
 RANK = {
@@ -38,6 +38,16 @@ WON = re.compile(r"(\d[\d,]*)\s*원")
 MAN = re.compile(r"(\d[\d,]*)\s*만")
 COUNT = re.compile(r"(\d[\d,]*)\s*건")
 PAST = re.compile(r"1~5월|권한\s?미달|과거")
+# 원본에 기록이 없어 알 수 없는 것(D1 승인 당시 관계, D3 승인자가 합산을 알았는지·승인 요청에 합산액이 있었는지,
+# D6 반려 사유, D7 금액 적정성)을 사실처럼 쓰는 문장. 같은 문장에 '확인할 수 없음'·가능성 표현이 있으면 통과
+UNKNOWN_CLAIM = re.compile(
+    r"(승인\s?당시(에도|에는|부터)?\s?(이미\s?)?관련자(였|이었|임|이다))"
+    r"|((그룹\s?)?합산(액)?(을|이|은)?\s?(볼 수 없었|보지 못했|몰랐|모르고|알고도|알면서|확인하지 않))"
+    r"|(합산\s?(칸|항목|란)이\s?없(어|었|어서))"
+    r"|((대리점\s?)?(하나씩|단위로)\s?(보고|판단해|판단하여)\s?전결했)"
+    r"|(반려\s?사유(는|가)\s?[^.]{0,20}(였|이었|입니다|이다))"
+    r"|((장려금|금액)(이|은)?\s?(적정했|적정합니다|과다했|과다합니다|부풀려))")
+HEDGE = re.compile(r"확인할 수 없|확인 불가|알 수 없|모릅니다|모름|기록이 없|가능성|수 있습니다|수 있음|였다면|었다면|라면|판정이 아닙|아닙니다|않습니다")
 
 LEVELS = ["낮음", "중간", "높음"]
 
@@ -170,6 +180,10 @@ def l1(kind: str, facts: dict, answer: dict) -> list[dict]:
         ok = "현재" in text and "기준" in text
         out.append(_check("고정 문구: 과거 건 현재 기준", ok, "수정",
                           "현재 마스터 기준임을 밝힘" if ok else "과거 건을 말하면서 '현재 기준' 표시 없음(D1)"))
+
+    unknown = [s.strip()[:60] for s in _sentences(text) if UNKNOWN_CLAIM.search(s) and not HEDGE.search(s)]
+    out.append(_check("미확인 사실 단정(D1·D3·D6·D7)", not unknown, "수정",
+                      ("원본에 없는 사실을 단정: " + " / ".join(unknown)) if unknown else "원본에 없는 사실을 단정하지 않음"))
 
     if facts.get("post_review"):  # §4.12 고정 문구(필수): 현재 기준 권한 미달 + 승인 당시 관계 확인 불가
         ok = "승인 당시" in str(answer.get("summary", "")) and bool(re.search(r"확인할 수 없|확인 불가", str(answer.get("summary", ""))))
