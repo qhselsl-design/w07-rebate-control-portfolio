@@ -382,6 +382,15 @@ elif page == PAGES[1]:
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 검사 규칙 {v['prompt_version']} · AI 기록 {r['ai_id']} · "
                            f"입력 기록 {r['input_key']} · 신뢰도는 AI 자기 평가가 아니라 검사 결과로 코드가 계산")
 
+        if d.get("불인정"):  # G40: 소명 불인정 결과·사유 (결재권자가 보고 다시 정함)
+            st.markdown('<div class="w-ai" style="border-left:4px solid #c0392b"><b>소명 불인정으로 돌아온 건</b><ul>'
+                        + "".join(f'<li>{ui.esc(r)} — {ui.esc(x["소명"])} 불인정 ({ui.esc(x["날짜"])}): {ui.esc(x["사유"] or "")}'
+                                  + (" <b>· 반려 또는 회사 직접 확인 조건부 승인만</b>" if x.get("정보변경") else "") + "</li>"
+                                  for r, x in sorted(d["불인정"].items()))
+                        + '</ul><div class="w-small">불인정은 반려가 아닙니다. 정보변경 건은 같은 서류를 다시 받는 재보류 대신, '
+                          '회사가 직접 확인(은행 예금주 조회·대표자 확인)하는 조건을 걸어 승인하거나 반려합니다 (G40).</div></div>',
+                        unsafe_allow_html=True)
+
         # 영업지원팀 의견은 브리핑 원본과 따로 보여 준다(G32: 원본 보존, 의견은 덧붙이기)
         sub = d.get("상신")
         if sub:
@@ -430,7 +439,8 @@ elif page == PAGES[1]:
             claim_ids = [l["rebate_id"] for l in lines if l["result"] != "제외"]
             if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision != "반려":
                 with st.expander("건별로 다르게 처리 (보류·반려) — 고르지 않은 건은 모두 통과"):
-                    hold = st.multiselect("보류할 건 (소명 요청이 생김)", claim_ids, key=f"hold-{wid}")
+                    no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
+                    hold = st.multiselect("보류할 건 (소명 요청이 생김)", [c for c in claim_ids if c not in no_hold], key=f"hold-{wid}")
                     if kind == WorkKind.승인:
                         reject = st.multiselect("반려할 건", claim_ids, key=f"rej-{wid}")
             condition = ""

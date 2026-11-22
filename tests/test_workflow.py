@@ -242,12 +242,14 @@ class TestScenarioS2(unittest.TestCase):
         self.assertEqual(lines(s, "AP-0003"), G01_JUN)
 
     def test_inquiry_rejected_keeps_hold(self):
-        """② 불인정: 결재(AP-0003)로 돌아가지만 R9 보류가 남아 통과 불가. 반려·보류만 가능."""
+        """② 불인정: 결재(AP-0003)로 돌아가고 R9 보류는 남는다. G40(11/22): 상신은 되지만(영업임원이 정함)
+        영업임원은 일반 승인 불가 — 반려 또는 '회사 직접 확인' 조건부 승인만 (자세한 시험은 test_disallowed.py)."""
         no = decide(11, "IQ-0001", "불인정", "영업지원팀", note="증빙 없음")
         s = build(S2_CORRECT, no)
         self.assertEqual(lines(s, "AP-0003"), G01_JUN)
-        with self.assertRaises(WorkflowError):
-            build(S2_CORRECT, no, submit(12))
+        with self.assertRaises(WorkflowError):  # 영업임원 일반 승인은 막힘
+            build(S2_CORRECT, no, submit(12), decide(13, "AP-0003", "승인", "영업임원", note="확인함",
+                                                     checked=";".join(f["id"] for f in s.detail("AP-0003")["사실 확인"])))
         s2 = build(S2_CORRECT, no, submit(12, items="RB-00180=반려;*=통과", note="정정 사유 미확인"))
         self.assertEqual(status(s2, "RB-00180"), ClaimStatus.반려)
 

@@ -326,7 +326,10 @@ def rule_situation(facts: dict) -> list[str]:
     if "채권협의필요" in flags:
         ar = facts.get("ar") or {}
         out.append(f"90일 초과 연체 채권 {man(ar['over_amount'])}" if ar.get("over_amount") else "90일 초과 연체 채권 있음")
-    if "정보변경소명필요" in flags:
+    dis = facts.get("disallowed") or []
+    if dis:
+        out.append(f"소명 불인정 {len(dis)}건 ({', '.join(x['rebate_id'] for x in dis)}) — 정보변경 건은 반려 또는 회사 직접 확인 조건부 승인만")
+    elif "정보변경소명필요" in flags:
         out.append("대리점 정보 변경 후 소명 전")
     if any(g.get("gap_count") for g in facts.get("groups") or []):
         out.append("1~5월 같은 그룹 권한 미달 지급 (현재 마스터 기준, 승인 당시 관계는 확인 불가)")
@@ -340,7 +343,7 @@ def rule_why(facts: dict, rec: str) -> str:
 
 
 # 직접 판단 사유(G32 위험 조건) → 규칙 추천 상자의 어느 줄인지
-_RISK_KEY = {"과거 권한 미달 이력": "권한 미달", "입금계좌 정황": "입금한 정황"}
+_RISK_KEY = {"과거 권한 미달 이력": "권한 미달", "입금계좌 정황": "입금한 정황", "소명 불인정 건": "소명 불인정"}
 
 
 def risk_lines(facts: dict, risk: list[str]) -> list[str]:

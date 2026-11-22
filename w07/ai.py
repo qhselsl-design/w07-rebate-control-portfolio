@@ -73,7 +73,11 @@ def fake_approval(facts: dict) -> dict:
             parts.append(f"다른 대리점 계좌로 입금한 정황({ids}) → 해당 건 소명 요청(건별 보류) 검토, {NOT_FRAUD}")
             rules.append("R3")
             missing.append("입금 계좌 사용 사유 증빙")
-        if engine.FLAG_HOLD in flags:
+        dis_corr = [x["rebate_id"] for x in facts.get("disallowed", []) if x["correction"]]
+        if dis_corr:
+            parts.append(f"정보변경 소명 불인정({', '.join(dis_corr)}) → 반려 또는 '{config.DIRECT_CHECK}' 조건부 승인 (G40)")
+            rules.append("G40")
+        elif engine.FLAG_HOLD in flags:
             parts.append("식별정보 변경 후 소명 전 → 해당 건은 보류 유지")
             rules.append("R9")
             missing.append("정보 변경 사유 증빙")
@@ -83,7 +87,8 @@ def fake_approval(facts: dict) -> dict:
            "missing_info": missing, "confidence": conf, "needs_human": True, "limits": list(facts["limits"])}
     if facts.get("options"):
         ans["brief"] = brief_approval(facts, rec)
-        ans["conditions"] = ["소명 회신 제출"] if rec == "조건부승인" and facts["deposits"] else []
+        ans["conditions"] = (["소명 회신 제출"] if rec == "조건부승인" and facts["deposits"] else []) + \
+            ([config.DIRECT_CHECK] if rec == "조건부승인" and any(x["correction"] for x in facts.get("disallowed", [])) else [])
     if verify.counter_required(facts, ans):
         counter = []
         if facts["deposits"]:

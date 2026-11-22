@@ -151,6 +151,7 @@ class Processor:
         self.today: Optional[date] = None
         self.loaded = False
         self.reapprove_reason: dict[str, str] = {}
+        self.disallowed: dict[str, dict] = {}  # G40: 소명 불인정 건 → 원래 결재에 붙일 결과·사유
 
     # ------------------------------------------------------------ 진입점
     def run(self, events: Iterable[Event]) -> None:
@@ -408,6 +409,12 @@ class Processor:
                 raise WorkflowError(f"{wid}: {decision} 결정에는 통과 건이 1건 이상 있어야 합니다 (P6 검사 ②)")
             if vals & {ItemResult.보류, ItemResult.반려} and not note:
                 raise WorkflowError(f"{wid}: 보류·반려 건이 있으면 사유(note)가 필요합니다 (P6 검사 ③)")
+            if kind == WorkKind.승인:
+                dis = self.s.detail(wid).get("불인정", {})
+                again = [r for r, v in results.items() if v == ItemResult.보류 and dis.get(r, {}).get("정보변경")]
+                if again:
+                    raise WorkflowError(f"{wid}: {', '.join(again)}은(는) 정보변경 소명이 이미 불인정되어 다시 보류(재소명)할 수 "
+                                        f"없습니다. 반려하거나 '{config.DIRECT_CHECK}' 조건부 승인을 고르세요 (G40)")
         if decision in (Decision.반려, Decision.인정, Decision.불인정, Decision.미이행, Decision.관계해소상신,
                         Decision.회수협의, Decision.추가확인요청, Decision.회수결과, *RELEASE_DECISIONS) and not note:
             raise WorkflowError(f"{wid}: '{decision}' 결정에는 사유(note)가 필요합니다 (P6 검사 ③)")
@@ -419,7 +426,7 @@ class Processor:
         if kind == WorkKind.승인:
             self._check_c19(w, p, decision, note, condition)
         if kind == WorkKind.승인:
-            self._recheck_before_approval(w, [r for r, v in results.items() if v == ItemResult.통과])
+            self._recheck_before_approval(w, [r for r, v in results.items() if v == ItemResult.통과], decision, condition)
 
         if decision == Decision.상신:
             self._submit(w, by, note, results)
@@ -447,6 +454,17 @@ class Processor:
                                    condition=condition, detail={"reason": f"{wid} 조건부 승인"}, rule="R10")
         elif kind == WorkKind.소명요청:
             d = self.s.detail(wid)
+            if decision == Decision.불인정:  # G40: 불인정 ≠ 반려. 결과·사유를 붙여 원래 결재로 돌아가고 결재권자가 다시 정한다
+                for l in lines:
+                    rid = l["rebate_id"]
+                    hold = engine.FLAG_HOLD in (self.s.claim_eval(rid)["flags"] or "")
+                    self.disallowed[rid] = {"소명": wid, "사유": note, "날짜": self.today.isoformat(),
+                                            "정보변경": bool(d.get("correction_events")) and hold}
+                self.s.audit(Actor.사람, by, "소명 불인정 → 원래 결재로", "작업", wid, None, "불인정", "G40",
+                             f"{', '.join(l['rebate_id'] for l in lines)} · {note}")
+            if decision == Decision.인정:
+                for l in lines:
+                    self.disallowed.pop(l["rebate_id"], None)
             if decision == Decision.인정 and d.get("correction_events"):
                 # G8 C안: 변경 사유 확인 → 보류만 해제, 변경 전 그룹·합산 유지
                 self.acknowledged |= set(d["correction_events"])
@@ -560,9 +578,12 @@ class Processor:
                 raise WorkflowError(f"{wid}: {rid}의 결과가 없습니다 (P6 검사 ①, 나머지는 '*=결과')")
         return out
 
-    def _recheck_before_approval(self, w, passed: list[str]) -> None:
-        """승인 직전 재검사 (S3): 통과시키는 건의 판정이 연결 당시와 같고, 승인권자가 맞고, 소명 중이 아닌지."""
+    def _recheck_before_approval(self, w, passed: list[str], decision: Optional[Decision] = None,
+                                 condition: Optional[str] = None) -> None:
+        """승인 직전 재검사 (S3): 통과시키는 건의 판정이 연결 당시와 같고, 승인권자가 맞고, 소명 중이 아닌지.
+        G40: 정보변경 소명이 불인정된 건은 '회사 직접 확인' 조건부 승인일 때만 통과(상신은 영업임원에게 넘기는 것이라 통과)."""
         lines = {l["rebate_id"]: l for l in self.s.active_lines(w["work_id"])}
+        dis = json.loads(w["detail"]).get("불인정", {})
         for rid in passed:
             c = self.s.claim(rid)
             if lines[rid]["run_id"] != c["judged_run_id"]:
@@ -573,6 +594,11 @@ class Processor:
             if any(o["kind"] == WorkKind.소명요청 for o in self.s.open_works_of_claim(rid)):
                 raise WorkflowError(f"{rid}: 소명 중인 건은 통과시킬 수 없습니다. 보류로 두세요 (P5 ②)")
             if engine.FLAG_HOLD in self.s.claim_eval(rid)["flags"]:
+                if dis.get(rid, {}).get("정보변경"):
+                    if decision == Decision.상신 or (decision == Decision.조건부승인 and config.DIRECT_CHECK in (condition or "")):
+                        continue
+                    raise WorkflowError(f"{rid}: 정보변경 소명이 불인정된 건({dis[rid]['소명']})은 반려하거나 "
+                                        f"'{config.DIRECT_CHECK}' 조건부 승인만 할 수 있습니다 (G40)")
                 raise WorkflowError(f"{rid}: 정보변경 소명이 확인되지 않은 건(R9)은 통과시킬 수 없습니다. "
                                     f"반려하거나 보류로 두세요 (G8)")
 
@@ -796,6 +822,7 @@ class Processor:
                 for c in claims:
                     self.s.add_line(wid, c["rebate_id"], c["judged_run_id"],
                                     self.reapprove_reason.get(c["rebate_id"], "같은 묶음 결재에 추가"))
+                self._attach_disallowed(wid, [c["rebate_id"] for c in claims])
                 active = self.s.active_lines(wid)
                 self.s.update_work_detail(wid, 건수=len(active),
                                           합계=sum(self.s.claim(l["rebate_id"])["amount"] for l in active))
@@ -824,6 +851,7 @@ class Processor:
             wid = self.s.create_work(WorkKind.승인, f"{title} ({len(claims)}건)", assignee,
                                      [(c["rebate_id"], c["judged_run_id"]) for c in claims],
                                      due_date=due, detail=detail, rule="R4·C12" if need == config.TEAM_SALES_EXEC else "R4")
+            self._attach_disallowed(wid, [c["rebate_id"] for c in claims])
             evals = [dict(self.s.claim_eval(c["rebate_id"])) | {"amount": c["amount"]} for c in claims]
             self._ai(wid, "승인", self._approval_facts(title, evals))
 
@@ -991,6 +1019,15 @@ class Processor:
             return ClaimStatus.회수협의완료
         return ClaimStatus.사후승인완료 if last["decision"] == Decision.사후승인.value else ClaimStatus.지급완료
 
+    def _attach_disallowed(self, wid: str, rids: list[str]) -> None:
+        """G40: 소명 불인정 결과·사유를 돌아간 결재에 붙인다(결재권자가 보고 다시 정함)."""
+        info = {r: self.disallowed[r] for r in rids if r in self.disallowed}
+        if not info:
+            return
+        self.s.update_work_detail(wid, 불인정=self.s.detail(wid).get("불인정", {}) | info)
+        self.s.audit(Actor.시스템, "시스템", "소명 불인정 건 결재 복귀", "작업", wid, None, ", ".join(sorted(info)), "G40",
+                     " / ".join(f"{r} {v['소명']} 불인정: {v['사유']}" for r, v in sorted(info.items()))[:200])
+
     def _gaps_by_group(self) -> dict[str, tuple[int, int]]:
         out = {}
         for r in self.s.q("SELECT e.group_id, COUNT(*) n, SUM(c.amount) amt FROM claim_eval e JOIN claim c "
@@ -1144,6 +1181,9 @@ class Processor:
                 checks.append(f"1~5월 같은 그룹 {g['gap_count']}건 {g['gap_amount']:,}원이 영업지원팀 전결(현재 마스터 기준), 처리는 사후검토")
         if deposits:
             checks.append(f"입금계좌 정황 {', '.join(x['deposit_id'] for x in deposits)}는 정황이며 부정 판단이 아님")
+        dis = {e["rebate_id"]: self.disallowed[e["rebate_id"]] for e in evals if e["rebate_id"] in self.disallowed}
+        if dis and exec_groups:
+            checks.append(f"소명 불인정 {', '.join(sorted(dis))} — 정보변경 건은 반려 또는 '{config.DIRECT_CHECK}' 조건부 승인만 가능 (G40)")
         if ar_detail:
             checks.append(f"90일 초과 연체 {ar_detail['over_amount']:,}원 → 채권 협의가 끝나야 지급")
         risk = []
@@ -1151,12 +1191,15 @@ class Processor:
             risk.append("과거 권한 미달 이력")
         if signals:
             risk.extend(signals)
+        if dis:
+            risk.append("소명 불인정 건")
         return {"title": title, "count": len(evals), "total": sum(e["amount"] for e in evals),
                 "ar": ar_detail, "options": options, "fact_checks": [{"id": f"F{i}", "text": t} for i, t in enumerate(checks, 1)],
                 "risk": risk, "condition_options": list(config.CONDITION_OPTIONS),
                 "threshold": engine.THRESHOLD_KRW, "flags": flags, "claims": claims, "groups": list(groups.values()),
                 "overdue_ar": ar, "deposits": deposits, "deposit_file_rows": len(self.deposits),
                 "reference_signals": signals, "evidence_rows": len(deposits) if deposits else None,
+                "disallowed": [{"rebate_id": r, "inquiry": v["소명"], "correction": v["정보변경"]} for r, v in sorted(dis.items())],
                 "past_gap_count": past, "limits": limits, "floor": ai.floor_approval(set(flags))}
 
     def _reply_round(self, wid: Optional[str]) -> int:
