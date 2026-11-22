@@ -285,7 +285,70 @@ class Processor:
         self.s.audit(Actor.사람, "영업지원팀", "마스터 정정", "대리점", aid, None, None, "R8",
                      f"{', '.join(f'{k}: {getattr(cur, k)} → {v}' for k, v in changes.items())} "
                      f"(발생 {ev.occurred_at}, 적용 {ev.effective_from})")
-        self._apply_changes(self._evaluate(ev))
+        self._attach_correction(new)  # 판정 전에: 새로 생길 소명이 다시 연 소명에 합쳐지게
+        diffs = self._evaluate(ev)
+        self._apply_changes(diffs)
+        self._follow_correction(new, {ch["rebate_id"] for ch in diffs})
+
+    def _agency_events(self, aid: str) -> list[str]:
+        """소명에서 확인할 그 대리점의 정정 사건 (관계 해소가 확인된 것과 아직 적용 전인 것은 뺀다)."""
+        return sorted(a.event_id for a in self.corrections
+                      if a.agency_id == aid and a.event_id not in self.cleared and a.valid_from <= self.today)
+
+    def _attach_correction(self, new: Agency) -> None:
+        """열린 정보변경 소명에 새 정정을 붙이고 다시 묻는다. 앞 값에 대한 답·서류로는 새 값을 인정할 수 없다(R9)."""
+        aid = new.agency_id
+        if new.valid_from > self.today:
+            return
+        own = {a.event_id for a in self.corrections if a.agency_id == aid}
+        for w in self.s.open_works():
+            if w["kind"] != WorkKind.소명요청:
+                continue
+            wid, d = w["work_id"], json.loads(w["detail"])
+            linked = set(d.get("correction_events", []))
+            if not linked & own:
+                continue
+            qs = d.get("questions", [])
+            for q in qs:
+                if q["type"] == "정보변경" and q["agency"] == aid:
+                    q.update(trigger=True, status="미답", answer="", files=[])  # 앞 회신 원문은 replies에 그대로 남는다
+                elif q["type"] == "추가자료":  # 앞 값으로 낸 추가 서류(옛 통장)가 새 값 대조에 섞이지 않게
+                    q.update(status="미답", answer="", files=[])
+            self.s.update_work_detail(wid, questions=qs, correction_events=sorted(linked | set(self._agency_events(aid))),
+                                      reason=d.get("reason", "") + f" / {aid} 추가 정정 {new.event_id}",
+                                      **{"다시 요청": True, "회차 새로": True})
+            self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "R9", "새 정정 → 변경 사유 다시 요청")
+            self.s.set_due(wid, add_bdays(self.today, config.INQUIRY_DAYS), "새 정정 → 새 회신 기한")
+            self.s.audit(Actor.시스템, "시스템", "소명에 새 정정 연결", "작업", wid, None, new.event_id, "R9·G39",
+                         f"{aid} 추가 정정 → 변경 사유 다시 요청")
+            if d.get("replies"):  # 앞 값으로 만든 '인정' 추천이 남지 않게
+                self._ai(wid, "소명요청", self._reply_facts(self.s.detail(wid), wid))
+
+    def _follow_correction(self, new: Agency, changed: set[str]) -> None:
+        """보류 중인 건에 정정이 또 들어오면 판정 표시가 그대로라 _apply_changes에 잡히지 않는다.
+        앞 결재·조건 확인을 무효로 하고, 새 정정을 확인하는 소명이 없으면 새로 요청한다(R9).
+        정보변경 소명이 이미 불인정된 건은 재소명 없이 결재로 돌려 현재 값을 회사가 직접 확인한다(G40)."""
+        aid = new.agency_id
+        if new.valid_from > self.today:
+            return
+        ask = []
+        for c in self.s.q("SELECT * FROM claim WHERE agency_id=? ORDER BY rebate_id", (aid,)):
+            rid, st = c["rebate_id"], ClaimStatus(c["status"])
+            if st in CLOSED_CLAIM:  # 귀속월로 거르지 않는다: 지급 계좌는 오늘 마스터 기준
+                continue
+            if engine.FLAG_HOLD not in self.s.claim_eval(rid)["flags"]:
+                continue
+            if rid not in changed:
+                self.s.x("UPDATE claim SET judged_run_id=last_run_id WHERE rebate_id=?", (rid,))
+                self._withdraw_decisions(rid, f"{new.event_id} 보류 중 추가 정정 → 현재 값으로 다시 확인")
+            if any(o["kind"] == WorkKind.소명요청 and new.event_id in json.loads(o["detail"]).get("correction_events", [])
+                   for o in self.s.open_works_of_claim(rid)):
+                continue
+            if not self.disallowed.get(rid, {}).get("정보변경"):
+                ask.append(rid)
+        if ask:
+            self._open_inquiry(aid, "정보변경", ask, f"보류 중 추가 정정 {new.event_id} — 변경 사유 소명 요청 (R9)",
+                               correction_events=self._agency_events(aid))
 
     def _deposit(self, ev: Event) -> None:
         p = ev.payload
@@ -333,7 +396,7 @@ class Processor:
         attachments = [f for v in answers.values() for f in v.get("files", []) if f.strip()]
         replies = d.get("replies", []) + [{"event_id": ev.event_id, "date": self.today.isoformat(), "text": all_text,
                                            "attachments": attachments, "late": late}]
-        self.s.update_work_detail(w["work_id"], replies=replies, questions=qs)
+        self.s.update_work_detail(w["work_id"], replies=replies, questions=qs, **{"다시 요청": False})
         answered = sum(q["status"] == "답함" for q in qs)
         self.s.audit(Actor.사람, d.get("agency", "대리점"), "소명 회신 접수", "작업", w["work_id"], None, None, "P4·G39",
                      ("기한 후 회신 · " if late else "") + f"질문 {len(qs)}개 중 답함 {answered}개 · 증빙 {len(attachments)}건")
@@ -691,10 +754,8 @@ class Processor:
             if engine.FLAG_AR in flags and not any(o["kind"] == WorkKind.채권협의 for o in self.s.open_works_of_claim(rid)):
                 ar.append(rid)
         for aid, rids in sorted(hold.items()):
-            events = sorted(a.event_id for a in self.corrections
-                            if a.agency_id == aid and a.event_id not in self.cleared and a.valid_from <= self.today)
             self._open_inquiry(aid, "정보변경", rids, "식별정보 변경으로 관련자 그룹 이탈 — 변경 사유 소명 요청 (R9)",
-                               correction_events=events)
+                               correction_events=self._agency_events(aid))
         for aid, rids in sorted(deposit.items()):
             self._open_inquiry(aid, "입금계좌", rids, "다른 대리점 계좌로 입금한 정황 — 사유 소명 요청 (R3)")
         if ar:
@@ -1304,9 +1365,10 @@ class Processor:
                 "past_gap_count": past, "limits": limits, "floor": ai.floor_approval(set(flags))}
 
     def _reply_round(self, wid: Optional[str]) -> int:
-        """몇 번째 회신인지: 1 = 처음 소명 요청, 2 이상 = '추가자료 요청'으로 이어진 소명(G44, 11/22)."""
+        """몇 번째 회신인지: 1 = 처음 소명 요청, 2 이상 = '추가자료 요청'으로 이어진 소명(G44, 11/22).
+        새 정정으로 다시 물은 소명부터는 새 값에 대한 첫 요청이라 1부터 다시 센다."""
         n, w = 1, self.s.work(wid) if wid else None
-        while w and w["parent_work_id"]:
+        while w and w["parent_work_id"] and not json.loads(w["detail"]).get("회차 새로"):
             w = self.s.work(w["parent_work_id"])
             if w and w["kind"] == WorkKind.소명요청:
                 n += 1
@@ -1347,19 +1409,30 @@ class Processor:
         return out
 
     def _correction_detail(self, event_ids: list[str]) -> list[dict]:
-        """정정 사건의 바뀐 값 (첨부 파일 대조용). 원본 값은 마스터 이력에서 가져온다."""
+        """정정 사건들의 바뀐 값 (첨부 파일 대조용): 대리점·항목마다 '첫 정정 전 값 → 마지막 정정 값' 한 줄.
+        사건마다 한 줄씩 주면 중간 값(옛 계좌) 서류도 '일치'로 통과한다."""
         names = {"name": "상호", "representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
         allv = list(self.ds.agencies) + self.corrections
+        linked = defaultdict(list)
+        for a in self.corrections:
+            if a.event_id in event_ids:
+                linked[a.agency_id].append(a)
         out = []
-        for a in [x for x in self.corrections if x.event_id in set(event_ids)]:
-            prev = max((x for x in allv if x.agency_id == a.agency_id and x.valid_from < a.valid_from),
-                       key=lambda x: x.valid_from, default=None)
-            row = self.s.one("SELECT occurred_at FROM event WHERE event_id=?", (a.event_id,))
+        for aid, versions in linked.items():
+            versions.sort(key=lambda a: a.valid_from)  # 같은 적용일이면 접수 순서 유지
+            first, last = versions[0], versions[-1]
+            before = max((x for x in allv if x.agency_id == aid and x.valid_from < first.valid_from),
+                         key=lambda x: x.valid_from, default=None)
+            if before is None:
+                continue
             for k, nm in names.items():
-                if prev is not None and getattr(prev, k) != getattr(a, k):
-                    out.append({"대리점": a.agency_id, "상호": a.name, "대표자": a.representative, "항목": nm,
-                                "전": getattr(prev, k), "후": getattr(a, k), "적용일": a.valid_from.isoformat(),
-                                "발생일": row["occurred_at"] if row else None})
+                if getattr(before, k) == getattr(last, k):
+                    continue
+                at = [b for a, b in zip([before] + versions, versions) if getattr(a, k) != getattr(b, k)][-1]
+                row = self.s.one("SELECT occurred_at FROM event WHERE event_id=?", (at.event_id,))
+                out.append({"대리점": aid, "상호": last.name, "대표자": last.representative, "항목": nm,
+                            "전": getattr(before, k), "후": getattr(last, k), "적용일": at.valid_from.isoformat(),
+                            "발생일": row["occurred_at"] if row else None})
         return out
 
     def _ai(self, work_id: str, kind: str, facts: dict) -> None:

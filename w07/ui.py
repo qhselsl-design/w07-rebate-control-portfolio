@@ -125,11 +125,16 @@ def detail(w) -> dict:
     return json.loads(w["detail"])
 
 
+def replied(d: dict) -> bool:
+    """검토할 회신이 있는가. 새 정정으로 다시 물은 뒤에는 새 회신이 올 때까지 없는 것으로 본다."""
+    return bool(d.get("replies")) and not d.get("다시 요청")
+
+
 def headline(w) -> str:
     """할 일 카드 제목: 무엇이 왔나."""
     d = detail(w)
     kind = WorkKind(w["kind"])
-    if kind == WorkKind.소명요청 and d.get("replies"):
+    if kind == WorkKind.소명요청 and replied(d):
         if d.get("group"):
             return f"{d['group']} 그룹 합본 소명 회신 왔음 ({d.get('agency', '')} {d.get('type', '')} 외)"
         return f"{d.get('agency', '')} {d.get('type', '')} 소명 회신 왔음"
@@ -149,7 +154,7 @@ def todo(w) -> str:
             return "보류 중 · 소명 회신 기다림 (끝나면 다시 결재)"
         return "묶음 승인" if "정상 일괄" in w["title"] else "승인 결정"
     if kind == WorkKind.소명요청:
-        return "인정할지 결정" if d.get("replies") else "회신 기다림 · 기한 관리"
+        return "인정할지 결정" if replied(d) else "회신 기다림 · 기한 관리"
     if kind == WorkKind.채권협의:
         return "상계 후 지급할지 결정"
     if kind == WorkKind.조건이행:
@@ -187,7 +192,7 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
         who, typ = d.get("agency", ""), d.get("type", "")
         if d.get("group"):
             who, typ = f"{d['group']} 그룹({', '.join(d.get('members', []))})", "합본 소명"
-        if not d.get("replies"):
+        if not replied(d):
             return (f"{who}에 보낸 {typ} 소명 요청 — 회신을 기다리는 중입니다",
                     "회신은 ③ 사건 입력 → 소명 회신 접수에서 받습니다. 기한까지 회신이 없으면 기한경과로 상위자에게 올라가고, "
                     "그동안 지급은 막혀 있습니다.")
