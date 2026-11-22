@@ -20,6 +20,7 @@ from . import ai, attachments, config, engine
 from .enums import (
     DECISIONS_BY_KIND,
     OPEN_WORK,
+    POST_DECISIONS,
     RELEASE_DECISIONS,
     SUBMIT_DECISIONS,
     Actor,
@@ -34,7 +35,8 @@ from .loader import Dataset, load_mock_events, load_original
 from .models import Agency, Deposit, Event
 from .store import Store, StoreError
 
-PAID = {ClaimStatus.지급완료, ClaimStatus.사후검토필요}
+PAID = {ClaimStatus.지급완료, ClaimStatus.사후검토필요, ClaimStatus.사후승인완료, ClaimStatus.회수협의중,
+        ClaimStatus.회수협의완료}
 CLOSED_CLAIM = PAID | {ClaimStatus.반려}
 COMPARED = ("group_id", "group_members", "group_sum", "required_approver", "flags")
 STATUS_BY_KIND = [  # 표시 우선순위: 소명 > 채권 > 조건 > 승인 (처리 순서가 아님, P5 ②)
@@ -61,6 +63,11 @@ def allowed_decisions(work) -> tuple:
         return RELEASE_DECISIONS
     if kind == WorkKind.승인 and detail.get("단계") == "상신":
         return SUBMIT_DECISIONS  # C12: 영업지원팀은 검토 후 상신(또는 반려)만, 승인은 영업임원
+    if kind == WorkKind.사후검토 and detail.get("type") == "권한미달":
+        # C4·G36: 영업지원팀은 상신만('확인 불필요' 선택 없음, 보완책 ①), 회신 대기 중엔 결정 없음, 결정은 영업임원만(②)
+        return {"상신": (Decision.상신,), "결정": POST_DECISIONS}.get(detail.get("단계"), ())
+    if kind == WorkKind.사후검토 and detail.get("type") == "회수협의":
+        return (Decision.회수결과,)
     return DECISIONS_BY_KIND[kind]
 
 
@@ -245,6 +252,7 @@ class Processor:
             self.s.set_claim_status(rid, ClaimStatus.관련자검토중, Actor.시스템, "시스템", "R1~R4",
                                     "관련자 그룹·합산·승인권자 판정")
         self._route_flags(intake, initial=True)
+        self._open_post_reviews()
 
     def _master_change(self, ev: Event) -> None:
         p = ev.payload
@@ -324,6 +332,7 @@ class Processor:
         self.s.set_work_status(w["work_id"], WorkStatus.검토중, Actor.시스템, "시스템", "P4", "회신 접수 → 담당자 검토")
         self.s.set_due(w["work_id"], add_bdays(self.today, config.REVIEW_DAYS), "회신 후 회사 검토 기한 (T4)")
         self._ai(w["work_id"], "소명요청", self._reply_facts(self.s.detail(w["work_id"]), w["work_id"]))
+        self._advance_post_reviews(w["work_id"])
 
     def _bank(self, ev: Event) -> None:
         p = ev.payload
@@ -373,6 +382,8 @@ class Processor:
         except ValueError:
             raise WorkflowError(f"{wid}: 알 수 없는 결정 '{p.get('decision')}'") from None
         allowed = allowed_decisions(w)
+        if not allowed:
+            raise WorkflowError(f"{wid}: 지금은 결정할 단계가 아닙니다 — 관계 확인 회신을 기다리는 중입니다 (C4)")
         if decision not in allowed:
             ok = " / ".join(d.value for d in allowed)
             raise WorkflowError(f"{wid}: {kind} 작업에는 '{decision}' 결정을 할 수 없습니다 (가능: {ok})")
@@ -398,10 +409,13 @@ class Processor:
             if vals & {ItemResult.보류, ItemResult.반려} and not note:
                 raise WorkflowError(f"{wid}: 보류·반려 건이 있으면 사유(note)가 필요합니다 (P6 검사 ③)")
         if decision in (Decision.반려, Decision.인정, Decision.불인정, Decision.미이행, Decision.관계해소상신,
-                        *RELEASE_DECISIONS) and not note:
+                        Decision.회수협의, Decision.추가확인요청, Decision.회수결과, *RELEASE_DECISIONS) and not note:
             raise WorkflowError(f"{wid}: '{decision}' 결정에는 사유(note)가 필요합니다 (P6 검사 ③)")
         if decision == Decision.조건부승인 and not condition:
             raise WorkflowError(f"{wid}: 조건부 승인에는 조건(condition)이 필요합니다 (P6 검사 ④)")
+        if kind == WorkKind.사후검토 and self.s.detail(wid).get("type") == "권한미달":
+            self._post_decide(w, p, decision, by, note)
+            return
         if kind == WorkKind.승인:
             self._check_c19(w, p, decision, note, condition)
         if kind == WorkKind.승인:
@@ -620,7 +634,7 @@ class Processor:
             rows = [(rid, self.s.claim(rid)["judged_run_id"]) for rid, _ in post_review]
             self.s.create_work(WorkKind.사후검토, f"지급 완료 건 재판정 변화 사후검토 ({len(rows)}건)",
                                config.TEAM_SALES_EXEC, rows,
-                               detail={"changes": {rid: {f: [self._fmt(b), self._fmt(a)] for f, (b, a) in ch["changes"].items()}
+                               detail={"type": "재판정", "reason": "지급 완료 건의 판정이 바뀜 (R6)", "changes": {rid: {f: [self._fmt(b), self._fmt(a)] for f, (b, a) in ch["changes"].items()}
                                                    for rid, ch in post_review}}, rule="R6")
 
     @staticmethod
@@ -651,7 +665,7 @@ class Processor:
 
     def _open_inquiry(self, agency: str, typ: str, rebate_ids: list[str], reason: str,
                       parent: Optional[str] = None, correction_events: Optional[list[str]] = None,
-                      carry: Optional[list[dict]] = None) -> str:
+                      carry: Optional[list[dict]] = None, pr: Optional[str] = None) -> str:
         """소명 요청. G39: 관련자 그룹이면 그룹 합본 1건 — 열려 있는(회신 전) 합본이 있으면 질문만 더하고,
         없으면 그룹 질문(관계 사유·입금 정황·과거 관계) + 이번 사유로 새로 만든다. 질문마다 답함/미답."""
         lines = [(rid, self.s.claim(rid)["judged_run_id"]) for rid in rebate_ids]
@@ -661,22 +675,36 @@ class Processor:
         deps = self._group_deposits(members) if gid else []
         trig = self._question(typ, agency, rebate_ids, reason, members,
                               [x for x, payer in deps if payer == agency] or [x for x, _ in deps], True)
+        if pr:
+            trig["사후검토"] = pr  # G38: 이 답으로 사후검토(pr)를 결정 단계로 넘긴다. 6월 결정과는 따로
         if gid and carry is None:
             same = next((w for w in self.s.open_works() if w["kind"] == WorkKind.소명요청 and w["status"] == WorkStatus.열림
                          and json.loads(w["detail"]).get("group") == gid), None)
             if same:
                 wid, d = same["work_id"], json.loads(same["detail"])
                 have = {l["rebate_id"] for l in self.s.active_lines(wid)}
-                for rid, run in lines:
-                    if rid not in have:
-                        self.s.add_line(wid, rid, run, f"그룹 합본 소명에 추가: {agency} {typ}")
+                if not pr:  # 사후검토 건(이미 지급)은 6월 소명의 건 목록에 넣지 않는다(G38, 결정 분리)
+                    for rid, run in lines:
+                        if rid not in have:
+                            self.s.add_line(wid, rid, run, f"그룹 합본 소명에 추가: {agency} {typ}")
                 qs = d["questions"]
-                old = next((q for q in qs if q["type"] == typ and q["agency"] == agency), None)
-                if old:
-                    old["trigger"] = True
+                if pr:  # 같은 1~5월 관계 질문(과거관계)이 이미 있으면 그 질문에 표시만 한다 — 대리점은 한 번만 답함
+                    old = next((q for q in qs if q["type"] in ("과거관계", typ) and not q.get("사후검토")), None)
+                    if old:
+                        old["사후검토"] = pr
+                    else:
+                        trig.update(id=f"Q{len(qs) + 1}", trigger=False)
+                        qs.append(trig)
                 else:
-                    trig["id"] = f"Q{len(qs) + 1}"
-                    qs.append(trig)
+                    old = next((q for q in qs if q["type"] == typ and q["agency"] == agency), None)
+                    if old:
+                        old["trigger"] = True
+                    else:
+                        trig["id"] = f"Q{len(qs) + 1}"
+                        qs.append(trig)
+                    for q in qs:  # 6월 사유가 들어오면 이 소명의 결정 항목은 6월 것만 (사후검토 질문은 참고 항목으로)
+                        if q.get("사후검토") and q is not trig:
+                            q["trigger"] = False
                 ce = sorted(set(d.get("correction_events", [])) | set(correction_events or []))
                 extra = {"correction_events": ce} if ce else {}
                 self.s.update_work_detail(wid, questions=qs, types=sorted(set(d.get("types", [])) | {typ}),
@@ -686,6 +714,8 @@ class Processor:
                 return wid
         if carry is not None:
             questions = [dict(q) for q in carry] + [trig]
+        elif typ == "사후추가확인":
+            questions = [trig]  # 영업임원 추가 확인: 이미 답한 그룹 질문은 다시 묻지 않는다
         else:
             questions = []
             if gid:
@@ -694,7 +724,7 @@ class Processor:
                     for payer in sorted({payer for _, payer in deps}):
                         questions.append(self._question("입금계좌", payer, rebate_ids, reason, members,
                                                         [x for x, p_ in deps if p_ == payer], False))
-                if self._gaps_by_group().get(gid):
+                if self._gaps_by_group().get(gid) and not pr:  # 사후검토 요청이면 결정 항목이 같은 내용을 묻는다
                     questions.append(self._question("과거관계", agency, rebate_ids, reason, members, [], False))
             questions.append(trig)
         for i, q in enumerate(questions, 1):
@@ -707,6 +737,8 @@ class Processor:
         if correction_events:
             detail["correction_events"] = correction_events
         title = f"{detail['group']} 그룹 합본 소명 요청 — {agency} {typ}" if detail.get("group") else f"{agency} {typ} 소명 요청"
+        if pr:
+            title = f"{detail.get('group') or agency} 1~5월 관계 확인 요청 ({pr} 사후검토)"
         return self.s.create_work(WorkKind.소명요청, title, config.TEAM_SALES_SUPPORT, lines,
                                   due_date=add_bdays(self.today, config.INQUIRY_DAYS), parent_work_id=parent,
                                   detail=detail, rule="R9·G39" if typ == "정보변경" else "R5·G39")
@@ -794,6 +826,170 @@ class Processor:
                                      due_date=due, detail=detail, rule="R4·C12" if need == config.TEAM_SALES_EXEC else "R4")
             evals = [dict(self.s.claim_eval(c["rebate_id"])) | {"amount": c["amount"]} for c in claims]
             self._ai(wid, "승인", self._approval_facts(title, evals))
+
+    # ------------------------------------------------------------ C4 권한 미달 지급 사후검토 (AI위임방안 §4.12, G36~G38)
+    def _open_post_reviews(self) -> None:
+        """이미 지급된 건 중 현재 판정상 권한 미달(그룹 합산 초과인데 영업지원팀 전결)인 건을 원인 × 그룹으로 묶는다(G37).
+        담당은 영업지원팀(상신), 결정은 관계 확인 회신 뒤 영업임원(G36). 영업지원팀은 1~5월 전결 부서라 이해충돌 표시를 붙인다."""
+        have = {l["rebate_id"] for w in self.s.q("SELECT * FROM work_item WHERE kind=?", (str(WorkKind.사후검토),))
+                if json.loads(w["detail"]).get("type") == "권한미달" for l in self.s.active_lines(w["work_id"])}
+        buckets = defaultdict(list)
+        for r in self.s.q("SELECT c.rebate_id, c.judged_run_id, c.agency_id, c.amount, e.group_id, e.group_members "
+                          "FROM claim c JOIN claim_eval e ON e.rebate_id=c.rebate_id AND e.run_id=c.last_run_id "
+                          "WHERE e.authority_gap=1 AND c.status=? ORDER BY c.rebate_id", (str(ClaimStatus.지급완료),)):
+            if r["rebate_id"] not in have:
+                buckets[("관련자 합산 누락" if r["group_id"] else "기타", r["group_id"] or r["agency_id"])].append(r)
+        for (cause, key), rows in sorted(buckets.items()):
+            gid = rows[0]["group_id"]
+            members = rows[0]["group_members"].split(", ") if gid else [rows[0]["agency_id"]]
+            n, total = len(rows), sum(r["amount"] for r in rows)
+            periods = sorted({self.s.claim(r["rebate_id"])["period_ym"] for r in rows})
+            span = f"{int(periods[0][5:])}~{int(periods[-1][5:])}월"
+            checks = [f"{key} {span} {n}건 {total:,}원이 영업지원팀 전결로 지급됨 (현재 마스터 기준 영업임원 승인 대상)",
+                      "승인 당시 마스터 이력이 없어 그때도 관련자였는지는 확인할 수 없음 (D1)",
+                      "승인 요청에 그룹 합산액이 있었는지 원본에 기록 없음 (D3)"]
+            detail = {"type": "권한미달", "원인": cause, "group": gid, "members": members, "건수": n, "합계": total,
+                      "기간": span, "단계": "상신",
+                      "reason": f"{cause}: {key} {span} {n}건 {total:,}원 영업지원팀 전결 (현재 기준 영업임원 승인 대상)",
+                      "위험 조건": [config.POST_CONFLICT],
+                      "이해충돌": "영업지원팀은 이 건들을 1~5월에 직접 전결한 부서입니다. 결정은 영업임원만 합니다.",
+                      "사실 확인": [{"id": f"F{i}", "text": t} for i, t in enumerate(checks, 1)]}
+            wid = self.s.create_work(WorkKind.사후검토, f"{key} {span} 권한 미달 지급 사후검토 ({n}건)",
+                                     config.TEAM_SALES_SUPPORT, [(r["rebate_id"], r["judged_run_id"]) for r in rows],
+                                     due_date=add_bdays(self.today, config.SUBMIT_DAYS), detail=detail, rule="C4·G37")
+            self._ai(wid, "사후검토", self._post_review_facts(wid))
+
+    def _post_decide(self, w, p: dict, decision: Decision, by: str, note: Optional[str]) -> None:
+        """사후검토 결정 (G36): 영업지원팀 상신(직접 판단 필수 + 관계 확인 필수) → 회신 → 영업임원 3갈래."""
+        wid, d = w["work_id"], json.loads(w["detail"])
+        ai_row = self.s.one("SELECT * FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (wid,))
+        if decision == Decision.상신:
+            if len((note or "").strip()) < config.RISK_NOTE_MIN:
+                raise WorkflowError(f"{wid}: {config.POST_CONFLICT} — 직접 판단을 {config.RISK_NOTE_MIN}자 이상 적어야 합니다 (G36)")
+            self.s.update_work_detail(wid, 단계="회신 대기", 상신자=by, 상신일=self.today.isoformat(), 상신의견=note,
+                                      상신={"의견": None, "판단": note, "AI 원본": ai_row["ai_id"] if ai_row else None,
+                                           "위험 조건": d.get("위험 조건", []), "이해충돌": True})
+            self.s.audit(Actor.사람, by, "결정: 상신", "작업", wid, None, Decision.상신.value, "C4·G36",
+                         f"{config.POST_CONFLICT} · 직접 판단: {note[:150]}")
+            self.s.reassign(wid, config.TEAM_SALES_EXEC, Actor.사람, by, "C4·G36", "영업지원팀 상신 → 관계 확인 회신 뒤 영업임원 결정")
+            self._request_relation(wid, "사후관계확인")
+            return
+        need = [f["id"] for f in d.get("사실 확인", [])]
+        got = {x.strip() for x in (p.get("checked") or "").split(";") if x.strip()}
+        if got - set(need):
+            raise WorkflowError(f"{wid}: 없는 사실 확인 항목 {', '.join(sorted(got - set(need)))}")
+        missing = [x for x in need if x not in got]
+        if missing:
+            raise WorkflowError(f"{wid}: 결정 전에 핵심 사실 확인이 필요합니다(미확인 {', '.join(missing)}) (C4)")
+        rec = json.loads(ai_row["raw_json"])["recommendation"] if ai_row else None
+        same = rec is None or rec.replace(" ", "") == decision.value.replace(" ", "")
+        if not same and not note:
+            raise WorkflowError(f"{wid}: AI 권고({rec})와 다른 결정({decision})에는 사유가 필요합니다 (C4)")
+        self.s.audit(Actor.사람, by, "사후검토 결정 기록", "작업", wid, None, "AI 권고와 같음" if same else "AI 권고와 다름", "C4",
+                     f"사실 확인 {len(need)}개 · AI 권고 {rec or '-'} → 결정 {decision}" + (f" · 보고서 원본 {ai_row['ai_id']}" if ai_row else ""))
+        if decision == Decision.추가확인요청:  # M8: 보류로 끝나지 않고 다시 묻고 기한을 건다
+            self.s.audit(Actor.사람, by, f"결정: {decision}", "작업", wid, None, decision.value, "C4·M8", note or "")
+            self.s.update_work_detail(wid, 단계="회신 대기",
+                                      추가확인=d.get("추가확인", []) + [{"date": self.today.isoformat(), "note": note}])
+            self._request_relation(wid, "사후추가확인")
+            return
+        self.s.record_decision(wid, decision.value, by, None, note, {})
+        if decision == Decision.회수협의:
+            lines = [(l["rebate_id"], l["run_id"]) for l in self.s.active_lines(wid)]
+            self.s.create_work(WorkKind.사후검토, f"{d.get('group') or ''} {d.get('기간', '')} 지급분 회수 협의 ({len(lines)}건)".strip(),
+                               config.TEAM_SALES_SUPPORT, lines, due_date=add_bdays(self.today, config.AR_DAYS),
+                               parent_work_id=wid, rule="C4",
+                               detail={"type": "회수협의", "group": d.get("group"), "합계": d.get("합계"),
+                                       "reason": f"{wid} 영업임원 결정: 회수 협의 — {note}",
+                                       "안내": "회수 방법(다음 장려금 차감, 반환 요청 등)과 금액은 원본에 없어 사람이 정합니다(교육용 가정). "
+                                               "결과를 사유에 적습니다."})
+
+    def _request_relation(self, pr: str, typ: str) -> None:
+        """관계 확인 요청 (G38): 열려 있는 그룹 소명이 있으면 같은 회신으로 묻고, 없으면 새로 보낸다."""
+        d = self.s.detail(pr)
+        rids = [l["rebate_id"] for l in self.s.active_lines(pr)]
+        agency = (d.get("members") or [self.s.claim(rids[0])["agency_id"]])[0]
+        iq = self._open_inquiry(agency, typ, rids, f"{pr} 사후검토 관계 확인", parent=pr, pr=pr)
+        links = list(dict.fromkeys(d.get("관계 확인", []) + [iq]))
+        self.s.update_work_detail(pr, **{"관계 확인": links})
+        self.s.set_due(pr, add_bdays(self.today, config.INQUIRY_DAYS + config.EXEC_APPROVAL_DAYS),
+                       "관계 확인 회신 + 영업임원 결정 기한")
+        if WorkStatus(self.s.work(pr)["status"]) == WorkStatus.기한경과:
+            self.s.set_work_status(pr, WorkStatus.열림, Actor.시스템, "시스템", "C4", "관계 확인 요청으로 새 기한")
+        self.s.audit(Actor.시스템, "시스템", "사후검토 관계 확인 요청", "작업", pr, None, iq, "G38",
+                     f"{iq}에 1~5월 관계 질문 ({typ}) — 6월 소명과 같은 회신, 결정은 따로")
+
+    def _advance_post_reviews(self, iq: str) -> None:
+        """회신에 사후검토 질문의 답이 모두 오면 그 사후검토를 영업임원 결정 단계로 넘기고 AI 보고서를 다시 만든다."""
+        qs = self.s.detail(iq).get("questions", [])
+        for pr in sorted({q["사후검토"] for q in qs if q.get("사후검토")}):
+            w = self.s.work(pr)
+            if WorkStatus(w["status"]) not in OPEN_WORK or json.loads(w["detail"]).get("단계") != "회신 대기":
+                continue
+            if not all(q["status"] == "답함" for q in qs if q.get("사후검토") == pr):
+                continue
+            self.s.update_work_detail(pr, 단계="결정")
+            self.s.set_due(pr, add_bdays(self.today, config.EXEC_APPROVAL_DAYS), "관계 확인 회신 → 영업임원 결정 기한")
+            if WorkStatus(w["status"]) == WorkStatus.기한경과:
+                self.s.set_work_status(pr, WorkStatus.열림, Actor.시스템, "시스템", "C4", "회신으로 새 기한")
+            self.s.audit(Actor.시스템, "시스템", "관계 확인 회신 → 영업임원 결정", "작업", pr, None, "결정", "G38", f"{iq} 회신")
+            self._ai(pr, "사후검토", self._post_review_facts(pr))
+
+    def _post_review_facts(self, wid: str) -> dict:
+        """AI 사후검토 보고서에 줄 사실 (§4.12 '코드가 준비하는 사실'). 숫자는 모두 시스템 값."""
+        d = self.s.detail(wid)
+        claims = []
+        for l in self.s.active_lines(wid):
+            c = self.s.claim(l["rebate_id"])
+            claims.append({"rebate_id": c["rebate_id"], "agency_id": c["agency_id"], "period": c["period_ym"],
+                           "amount": c["amount"], "approver": c["orig_approver"] or "-", "payment_date": c["payment_date"]})
+        monthly = defaultdict(int)
+        for c in claims:
+            monthly[c["period"]] += c["amount"]
+        last = max(monthly) if monthly else None
+        approvers = defaultdict(int)
+        for r in self.s.q("SELECT orig_approver FROM claim WHERE orig_status=? AND period_ym<=?", (engine.STATUS_APPROVED, last)):
+            approvers[r["orig_approver"] or "-"] += 1
+        approvers.setdefault(config.TEAM_SALES_EXEC, 0)
+        relation = {}
+        for w in self.s.q("SELECT * FROM work_item WHERE kind=? ORDER BY work_id", (str(WorkKind.소명요청),)):
+            for q in json.loads(w["detail"]).get("questions", []):
+                if q.get("사후검토") == wid:
+                    relation[(q["type"], q["text"])] = {
+                        "work_id": w["work_id"], "id": q["id"], "text": q["text"], "status": q["status"],
+                        "answer": q["answer"], "files": [attachments.display(f) for f in q["files"]],
+                        "uploaded": sum(attachments.is_ref(f) for f in q["files"])}
+        relation = list(relation.values())
+        answered = bool(relation) and all(q["status"] == "답함" for q in relation)
+        limits = ["승인 당시 마스터 이력 없음(D1): 1~5월 건은 현재 마스터 기준으로 다시 본 결과",
+                  "승인 요청에 그룹 합산액이 있었는지 모름(D3)",
+                  "사후 처리 절차·회수 방법이 원본에 없음(교육용 가정)"]
+        if any(q["uploaded"] for q in relation):
+            limits.append("관계 확인 증빙 파일의 내용 대조는 소명 작업의 AI 검토에서 함(이 보고서는 회신 글과 증빙 유무만 봄)")
+        return {"post_review": True, "group_id": d.get("group"), "members": d.get("members", []), "cause": d.get("원인"),
+                "count": len(claims), "total": sum(c["amount"] for c in claims), "claims": claims,
+                "monthly": [{"period": p_, "sum": v, "ratio": round(v / engine.THRESHOLD_KRW, 1)} for p_, v in sorted(monthly.items())],
+                "threshold": engine.THRESHOLD_KRW, "approvers_to_date": dict(approvers),
+                "submitter": config.TEAM_SALES_SUPPORT, "conflict": config.POST_CONFLICT,
+                "submit_note": (d.get("상신") or {}).get("판단", ""), "relation": relation,
+                "extra_requests": d.get("추가확인", []), "past_gap_count": len(claims), "limits": limits,
+                "floor": None if answered else "추가 확인 요청"}
+
+    def _paid_status(self, rid: str, works) -> ClaimStatus:
+        """지급된 건의 상태: 사후검토 진행·결과를 보여 준다 (C4)."""
+        open_pr = [w for w in works if w["kind"] == WorkKind.사후검토]
+        if any(json.loads(w["detail"]).get("type") == "회수협의" for w in open_pr):
+            return ClaimStatus.회수협의중
+        if open_pr:
+            return ClaimStatus.사후검토필요
+        last = self.s.one("SELECT w.* FROM work_item w JOIN work_claim l ON l.work_id=w.work_id WHERE l.rebate_id=? "
+                          "AND w.kind=? AND w.status=? ORDER BY w.work_id DESC LIMIT 1",
+                          (rid, str(WorkKind.사후검토), str(WorkStatus.완료)))
+        if last is None:
+            return ClaimStatus.지급완료
+        if json.loads(last["detail"]).get("type") == "회수협의":
+            return ClaimStatus.회수협의완료
+        return ClaimStatus.사후승인완료 if last["decision"] == Decision.사후승인.value else ClaimStatus.지급완료
 
     def _gaps_by_group(self) -> dict[str, tuple[int, int]]:
         out = {}
@@ -1133,7 +1329,7 @@ class Processor:
                 kinds.add(k)
             names = ", ".join(w["work_id"] for w in works)
             if st in PAID:
-                new = ClaimStatus.사후검토필요 if WorkKind.사후검토 in kinds else ClaimStatus.지급완료
+                new = self._paid_status(rid, works)
             else:
                 new = next((s for k, s in STATUS_BY_KIND if k in kinds), None)
                 if new is None:

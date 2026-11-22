@@ -353,7 +353,7 @@ def cmd_decide(a) -> None:
     d = json.loads(w["detail"])
     opinion, checked = a.opinion or "", a.checked or ""
     # 11/22: 상신 때 동의/수정/반대 의견은 받지 않는다(직접 판단은 사유 칸에)
-    if d.get("단계") == "승인" and d.get("사실 확인") and a.checked is None and not a.yes:  # C19 사실 확인
+    if d.get("단계") in ("승인", "결정") and d.get("사실 확인") and a.checked is None and not a.yes:  # C19·C4 사실 확인
         for f in d["사실 확인"]:
             print(f"  {f['id']}. {f['text']}")
         checked = ask("확인한 사실 번호 (예: F1;F2;F3;F4)")

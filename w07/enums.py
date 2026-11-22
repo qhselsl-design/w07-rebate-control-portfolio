@@ -26,6 +26,10 @@ class ClaimStatus(KoEnum):
     지급실패 = "지급실패"
     반려 = "반려"
     사후검토필요 = "사후검토필요"
+    # C4 사후검토 결과 (11/22): 돈은 이미 나간 상태에서 결재 절차를 채웠는지, 회수 협의 중인지
+    사후승인완료 = "사후승인완료"
+    회수협의중 = "회수협의중"
+    회수협의완료 = "회수협의완료"
 
 
 WAITING = {ClaimStatus.승인대기, ClaimStatus.소명대기, ClaimStatus.채권협의대기, ClaimStatus.조건이행대기}
@@ -38,7 +42,10 @@ ALLOWED: dict[ClaimStatus, set[ClaimStatus]] = {
     ClaimStatus.지급예정: WAITING | {ClaimStatus.지급완료, ClaimStatus.지급실패, ClaimStatus.반려},
     ClaimStatus.지급실패: WAITING | {ClaimStatus.지급예정, ClaimStatus.반려},
     ClaimStatus.지급완료: {ClaimStatus.사후검토필요},
-    ClaimStatus.사후검토필요: {ClaimStatus.지급완료},
+    ClaimStatus.사후검토필요: {ClaimStatus.지급완료, ClaimStatus.사후승인완료, ClaimStatus.회수협의중},
+    ClaimStatus.사후승인완료: {ClaimStatus.사후검토필요},
+    ClaimStatus.회수협의중: {ClaimStatus.회수협의완료, ClaimStatus.사후검토필요},
+    ClaimStatus.회수협의완료: {ClaimStatus.사후검토필요},
     ClaimStatus.반려: {ClaimStatus.관련자검토중},  # 재상신일 때만
 }
 
@@ -112,6 +119,11 @@ class Decision(KoEnum):
     미이행 = "미이행"
     # 사후검토·에스컬레이션
     확인 = "확인"
+    # C4 권한 미달 지급 사후검토 (영업임원, 관계 확인 회신 뒤). 회수 협의 작업은 결과 기록
+    사후승인 = "사후 승인"
+    회수협의 = "회수 협의"
+    추가확인요청 = "추가 확인 요청"
+    회수결과 = "회수 결과 기록"
 
 
 DECISIONS_BY_KIND = {  # 순서 = 터미널에 보이는 번호 순서
@@ -124,6 +136,8 @@ DECISIONS_BY_KIND = {  # 순서 = 터미널에 보이는 번호 순서
 }
 # 관계 해소 확인 작업(에스컬레이션 종류, detail.type = "관계해소")에서만 쓰는 결정
 RELEASE_DECISIONS = (Decision.해소확인, Decision.해소불인정)
+# C4 권한 미달 사후검토(detail.type = "권한미달"): 영업지원팀 상신 → (관계 확인 회신) → 영업임원 3갈래 (G36)
+POST_DECISIONS = (Decision.사후승인, Decision.회수협의, Decision.추가확인요청)
 # 한도 초과 결재의 상신 단계(detail.단계 = "상신")에서 영업지원팀이 쓰는 결정 (C12). 보류는 건별 결과로
 SUBMIT_DECISIONS = (Decision.상신, Decision.반려)
 

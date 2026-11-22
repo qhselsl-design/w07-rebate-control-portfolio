@@ -264,6 +264,9 @@ elif page == PAGES[1]:
                 "JOIN claim c ON c.rebate_id=l.rebate_id WHERE l.work_id=? ORDER BY l.rebate_id", (wid,))
     evals = {l["rebate_id"]: s.claim_eval(l["rebate_id"], l["run_id"]) for l in lines}
 
+    if d.get("이해충돌") and is_open:  # 사후검토: 상신 부서가 1~5월 전결 부서라는 표시 (G36 보완책 ④)
+        st.markdown(f'{ui.chip(config.POST_CONFLICT, "red")}<span class="w-small"> {ui.esc(d["이해충돌"])}</span>',
+                    unsafe_allow_html=True)
     st.markdown(f'<div class="w-small">{wid} · 담당: {w["assignee"]} '
                 f'{ui.due_chip(w["due_date"], today, is_open)}</div>', unsafe_allow_html=True)
 
@@ -325,6 +328,32 @@ elif page == PAGES[1]:
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 기록 {r['ai_id']}")
             st.markdown(ui.points_html(s.one("SELECT * FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))),
                         unsafe_allow_html=True)
+        elif j and j.get("report"):  # C4 사후검토: AI 사후검토 보고서 (원본, 수정 불가)
+            rep = j["report"]
+            st.markdown(
+                f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
+                f'{ui.chip("사실 정확도 " + r["fact_conf"], ui.conf_color(r["fact_conf"]))}'
+                f'{ui.chip("권고 확신 " + r["rec_conf"], ui.conf_color(r["rec_conf"]))}'
+                f'{ui.chip("검증 " + r["verdict"], "grn" if r["verdict"] == "통과" else "yel" if r["verdict"] == "사람 확인" else "red")}'
+                f'<div style="margin-top:4px">{ui.esc(rep.get("요약", ""))}</div>'
+                f'<ul>{"".join(f"<li>{ui.esc(x)}</li>" for x in rep.get("원인 분석", []))}</ul>'
+                f'<div class="w-small">관계 확인: {ui.esc(" / ".join(rep.get("관계 확인", [])))}</div></div>',
+                unsafe_allow_html=True)
+            with st.expander(f"AI 사후검토 보고서 전체 (검증 {sum(c['ok'] for c in v['checks'])}/{len(v['checks'])} 통과)"):
+                for k in ("고정 문구", "건별·월별", "경위", "재발 방지", "권고"):
+                    val = rep.get(k)
+                    if val:
+                        st.markdown(f"**{k}**\n" + ("\n".join(f"- {x}" for x in val) if isinstance(val, list) else val))
+                if j.get("counter"):
+                    st.markdown("**반대 해석**\n" + "\n".join(f"- {t}" for t in j["counter"]))
+                if j.get("limits"):
+                    st.markdown("**자료 한계**\n" + "\n".join(f"- {t}" for t in j["limits"]))
+                st.markdown("**검증 결과**")
+                for c in v["checks"]:
+                    st.markdown(ui.check_line(c))
+                st.caption(f"근거 규칙 {', '.join(j['rules'])} · 출처 {r['source']} · AI 기록 {r['ai_id']} · 원본은 고칠 수 없고 의견은 따로 붙습니다")
+            st.download_button("사후검토 보고서 내려받기 (.md)", report.post_review_report(s, wid),
+                               file_name=f"사후검토보고서_{wid}_{today:%Y%m%d}.md", mime="text/markdown", key=f"prr-{wid}")
         elif j:
             st.markdown(
                 f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
@@ -360,12 +389,16 @@ elif page == PAGES[1]:
                        if sub.get("의견") in config.OPINIONS else "")  # 11/22 전에 상신한 건만 동의/수정/반대 기록이 있다
             empty = ("(규칙 도입 전 상신이라 의견·판단 기록이 없습니다)" if (sub.get("의견") or "").startswith("기록 없음")
                      else "(판단 생략 — 기본 건)")
+            if sub.get("이해충돌"):  # G36 보완책 ④
+                op_chip += ui.chip(config.POST_CONFLICT, "red")
             st.markdown(f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>영업지원팀 상신 의견</b> {op_chip}'
                         f'<span class="w-small"> {ui.esc(d.get("상신일", ""))}</span>'
                         f'<div>{ui.esc(sub["판단"]) or empty}</div></div>',
                         unsafe_allow_html=True)
 
-        if is_open:
+        if is_open and not allowed_decisions(w):  # 사후검토 회신 대기: 결정할 단계가 아님
+            st.info("지금은 결정할 단계가 아닙니다. 관계 확인 회신이 오면 영업임원 결정 단계로 넘어갑니다.")
+        elif is_open:
             st.markdown('<div style="height:2.5rem"></div>', unsafe_allow_html=True)  # 위 상자들과 결정 입력 사이 여백 (모든 작업 같게)
             if role != w["assignee"]:
                 st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. 지금 사용자 {role}이(가) 결정하면 시스템이 권한 검사로 거부합니다. "
@@ -381,7 +414,7 @@ elif page == PAGES[1]:
                     st.markdown(f"**직접 판단 필수 ({config.RISK_NOTE_MIN}자 이상)** — 규칙 추천의 {quoted} 때문입니다. "
                                 "<span class='w-small'>G32</span>", unsafe_allow_html=True)
             checked = []
-            if stage == "승인" and d.get("사실 확인"):
+            if stage in ("승인", "결정") and d.get("사실 확인"):
                 st.markdown("**결정 전 핵심 사실 확인** <span class='w-small'>(모두 체크해야 제출됩니다)</span>",
                             unsafe_allow_html=True)
                 for f in d["사실 확인"]:
@@ -413,7 +446,8 @@ elif page == PAGES[1]:
                 condition = "; ".join(parts)
 
             need_note = differs or bool(hold or reject) or ui.key(decision or "") in {
-                "반려", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정"}
+                "반려", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
+                "회수협의", "추가확인요청", "회수결과기록"}
             if stage == "상신" and decision == "상신":
                 if risk:
                     label = f"직접 판단 (필수, {config.RISK_NOTE_MIN}자 이상)"
@@ -438,7 +472,7 @@ elif page == PAGES[1]:
             if stage == "상신" and decision == "상신":
                 if risk and len(note.strip()) < config.RISK_NOTE_MIN:
                     short_judgment = True  # 안내는 입력칸 위·이름에 이미 있어 아래에 다시 쓰지 않는다
-            if stage == "승인" and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
+            if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
                 why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
             if decision and ui.key(decision) == "조건부승인" and not condition:
                 why_blocked.append("조건을 고르세요")

@@ -98,7 +98,7 @@ REQUIRED_ON_CREATE = {
     WorkKind.승인: ("assignee", "due_date", "claims"),
     WorkKind.소명요청: ("assignee", "due_date", "detail.reason"),
     WorkKind.채권협의: ("assignee", "due_date", "claims", "detail.offset"),
-    WorkKind.사후검토: ("assignee", "claims", "detail.changes"),
+    WorkKind.사후검토: ("assignee", "claims", "detail.reason"),
     WorkKind.조건이행: ("assignee", "due_date", "parent_work_id", "condition", "claims"),
     WorkKind.에스컬레이션: ("assignee", "due_date", "parent_work_id", "detail.reason"),
 }

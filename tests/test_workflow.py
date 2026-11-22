@@ -97,11 +97,12 @@ class TestInitialRouting(unittest.TestCase):
 
     def test_original_status_mapping(self):
         counts = {r["status"]: r["n"] for r in self.s.q("SELECT status, COUNT(*) n FROM claim GROUP BY status")}
-        self.assertEqual(counts, {"지급완료": 196, "반려": 4, "승인대기": 19, "채권협의대기": 21})
+        # C4(11/22): 1~5월 G-01 권한 미달 지급 15건은 사후검토 작업이 열려 사후검토필요
+        self.assertEqual(counts, {"지급완료": 181, "사후검토필요": 15, "반려": 4, "승인대기": 19, "채권협의대기": 21})
 
     def test_ai_is_recommendation_only(self):
         ai = {r["work_id"]: r["recommendation"] for r in self.s.q("SELECT * FROM ai_review")}
-        self.assertEqual(ai, {"AP-0001": "승인", "AP-0002": "승인", "AP-0003": "조건부승인"})
+        self.assertEqual(ai, {"AP-0001": "승인", "AP-0002": "승인", "AP-0003": "조건부승인", "PR-0001": "추가 확인 요청"})
         self.assertEqual(self.s.one("SELECT COUNT(*) n FROM work_item WHERE decided_by IS NOT NULL")["n"], 0)
 
 

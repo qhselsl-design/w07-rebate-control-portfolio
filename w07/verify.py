@@ -19,12 +19,13 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-PROMPT_VERSION = "v6-20261122"  # v6: 증빙 불일치 회차 기준(G44)  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
+PROMPT_VERSION = "v7-20261122"  # v6: 증빙 불일치 회차 기준(G44), v7: 사후검토(C4)  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
 
 # 권고 엄격도 순위: 숫자가 클수록 엄격하다. 규칙 결과(바닥선)보다 느슨한 권고는 받지 않는다.
 RANK = {
     "승인": {"승인": 0, "조건부승인": 1, "보류": 2, "반려": 3},
     "소명요청": {"인정": 0, "추가자료 요청": 1, "불인정": 1, "관계해소상신": 1},
+    "사후검토": {"사후 승인": 0, "추가 확인 요청": 1, "회수 협의": 1},
 }
 REQUIRED = ("recommendation", "summary", "rules", "evidence", "missing_info", "confidence", "needs_human")
 
@@ -74,6 +75,8 @@ def _answer_text(answer: dict) -> str:
     parts = [str(answer.get("summary", ""))]
     for k in ("evidence", "missing_info", "counter", "limits", "conditions"):
         v = answer.get(k) or []
+        parts.extend(str(x) for x in (v if isinstance(v, list) else [v]))
+    for v in (answer.get("report") or {}).values():  # C4 사후검토 보고서도 같은 검사
         parts.extend(str(x) for x in (v if isinstance(v, list) else [v]))
     for v in (answer.get("brief") or {}).values():  # C19 결재 브리핑도 같은 검사를 받는다
         parts.extend(str(x) for x in (v if isinstance(v, list) else [v]))
@@ -167,6 +170,11 @@ def l1(kind: str, facts: dict, answer: dict) -> list[dict]:
         ok = "현재" in text and "기준" in text
         out.append(_check("고정 문구: 과거 건 현재 기준", ok, "수정",
                           "현재 마스터 기준임을 밝힘" if ok else "과거 건을 말하면서 '현재 기준' 표시 없음(D1)"))
+
+    if facts.get("post_review"):  # §4.12 고정 문구(필수): 현재 기준 권한 미달 + 승인 당시 관계 확인 불가
+        ok = "승인 당시" in str(answer.get("summary", "")) and bool(re.search(r"확인할 수 없|확인 불가", str(answer.get("summary", ""))))
+        out.append(_check("고정 문구: 승인 당시 관계 확인 불가", ok, "수정",
+                          "요약에 고정 문구 있음" if ok else "요약에 '승인 당시 관련자였는지 확인할 수 없음'이 없음(D1)"))
 
     if facts.get("limits"):
         ok = bool(answer.get("limits"))
