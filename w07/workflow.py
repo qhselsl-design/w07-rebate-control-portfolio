@@ -861,7 +861,8 @@ class Processor:
                             self.s.add_line(wid, rid, run, f"그룹 합본 소명에 추가: {agency} {typ}")
                 qs = d["questions"]
                 if pr:  # 같은 1~5월 관계 질문(과거관계)이 이미 있으면 그 질문에 표시만 한다 — 대리점은 한 번만 답함
-                    old = next((q for q in qs if q["type"] in ("과거관계", typ) and not q.get("사후검토")), None)
+                    old = (None if typ == "사후추가확인" else  # 추가 확인은 이미 답한 질문으로 대신하지 않고 새로 묻는다
+                           next((q for q in qs if q["type"] in ("과거관계", typ) and not q.get("사후검토")), None))
                     if old:
                         old["사후검토"] = pr
                     else:
@@ -1088,7 +1089,8 @@ class Processor:
                 continue
             self.s.audit(Actor.시스템, "시스템", "사후검토 질문 미답으로 소명 종료", "작업", pr, None, iq, "G38",
                          f"{iq}가 닫혔지만 1~5월 관계 질문이 미답 → 관계 확인 다시 요청")
-            self._request_relation(pr, "사후관계확인", only=True)
+            more = any(q["type"] == "사후추가확인" and q["status"] != "답함" for q in qs if q.get("사후검토") == pr)
+            self._request_relation(pr, "사후추가확인" if more else "사후관계확인", only=True)
 
     def _request_relation(self, pr: str, typ: str, only: bool = False) -> None:
         """관계 확인 요청 (G38): 열려 있는 그룹 소명이 있으면 같은 회신으로 묻고, 없으면 새로 보낸다.
@@ -1111,11 +1113,14 @@ class Processor:
     def _advance_post_reviews(self, iq: str) -> None:
         """회신에 사후검토 질문의 답이 모두 오면 그 사후검토를 영업임원 결정 단계로 넘기고 AI 보고서를 다시 만든다."""
         qs = self.s.detail(iq).get("questions", [])
+        open_qs = [q for o in self.s.open_works() if o["kind"] == WorkKind.소명요청
+                   for q in json.loads(o["detail"]).get("questions", [])]
         for pr in sorted({q["사후검토"] for q in qs if q.get("사후검토")}):
             w = self.s.work(pr)
             if WorkStatus(w["status"]) not in OPEN_WORK or json.loads(w["detail"]).get("단계") != "회신 대기":
                 continue
-            if not all(q["status"] == "답함" for q in qs if q.get("사후검토") == pr):
+            # 이 소명뿐 아니라 열린 다른 소명의 질문도: 앞 소명에 다시 회신해도 추가 확인을 건너뛰지 못하게
+            if not all(q["status"] == "답함" for q in qs + open_qs if q.get("사후검토") == pr):
                 continue
             self.s.update_work_detail(pr, 단계="결정")
             self.s.set_due(pr, add_bdays(self.today, config.EXEC_APPROVAL_DAYS), "관계 확인 회신 → 영업임원 결정 기한")
