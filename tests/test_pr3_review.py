@@ -87,5 +87,39 @@ class TestPostApprovalKept(unittest.TestCase):
         self.assertEqual(Counter(s.claim(r)["status"] for r in ids), Counter({"사후승인완료": 15}))
 
 
+class TestFoundByRandomRuns(unittest.TestCase):
+    """무작위 흐름 시험(11/22)에서 찾은 버그."""
+
+    def test_already_answered_question_advances(self):
+        """회신 뒤 기한 연장으로 다시 열린 6월 소명에, 이미 답한 1~5월 질문이 있으면 사후검토는 바로 결정 단계로 간다."""
+        s = build(S2_CORRECT)
+        past = next(q["id"] for q in qs(s) if q["type"] == "과거관계")
+        jul10 = date(2026, 7, 10)
+        events = [S2_CORRECT, reply(11, {past: {"text": "1~5월에도 같은 대표", "files": ["등록증.pdf"]}}),
+                  ev(1, "날짜진행", {}, received=jul10)]
+        s = build(*events)
+        es = s.one("SELECT * FROM work_item WHERE kind='에스컬레이션' AND parent_work_id='IQ-0001'")
+        events.append(decide(2, es["work_id"], "확인", es["assignee"], note="연장", received=jul10))
+        events[-1].payload["extend_to"] = "2026-07-20"
+        s = build(*events)
+        self.assertEqual(s.work("IQ-0001")["status"], "열림")
+        events.append(decide(3, "PR-0001", "상신", "영업지원팀", note=NOTE, received=jul10))
+        s = build(*events)
+        self.assertEqual(s.detail("PR-0001")["단계"], "결정")  # 전에는 '회신 대기'에서 멈춤
+
+    def test_extend_after_parent_closed(self):
+        """원래 작업이 먼저 끝난 뒤 상위자가 기한 연장을 골라도 오류 없이 넘어간다(연장은 생략하고 기록)."""
+        jul15 = date(2026, 7, 15)
+        events = [ev(1, "날짜진행", {}, received=jul15)]
+        s = build(*events)
+        es = s.one("SELECT * FROM work_item WHERE kind='에스컬레이션' AND parent_work_id='AP-0001'")
+        events.append(decide(2, "AP-0001", "승인", "영업지원팀", received=jul15))
+        events.append(decide(3, es["work_id"], "확인", es["assignee"], note="연장", received=jul15))
+        events[-1].payload["extend_to"] = "2026-07-25"
+        s = build(*events)  # 전에는 StoreError(닫힌 작업 상태 변경)
+        self.assertEqual(s.work("AP-0001")["status"], "완료")
+        self.assertTrue(s.one("SELECT 1 FROM audit_log WHERE action='기한 연장 생략'"))
+
+
 if __name__ == "__main__":
     unittest.main()

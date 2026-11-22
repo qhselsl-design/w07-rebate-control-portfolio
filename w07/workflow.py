@@ -519,8 +519,13 @@ class Processor:
             self._apply_changes(self._evaluate(ev))
         elif kind == WorkKind.에스컬레이션 and p.get("extend_to"):
             parent = w["parent_work_id"]
-            self.s.set_due(parent, date.fromisoformat(p["extend_to"]), f"{wid} 결정: 기한 연장")
-            self.s.set_work_status(parent, WorkStatus.열림, Actor.사람, by, "J6", "기한 연장으로 재개")
+            if WorkStatus(self.s.work(parent)["status"]) not in OPEN_WORK:
+                # 무작위 시험(11/22)에서 발견: 원래 작업이 먼저 끝났는데 연장하면 닫힌 작업을 다시 열려다 오류가 났다
+                self.s.audit(Actor.시스템, "시스템", "기한 연장 생략", "작업", parent, None, None, "J6",
+                             f"{wid} 연장 요청 — 원래 작업 {parent}가 이미 닫혀 연장하지 않음")
+            else:
+                self.s.set_due(parent, date.fromisoformat(p["extend_to"]), f"{wid} 결정: 기한 연장")
+                self.s.set_work_status(parent, WorkStatus.열림, Actor.사람, by, "J6", "기한 연장으로 재개")
 
     def _submit(self, w, by: str, note: Optional[str], results: dict[str, ItemResult]) -> None:
         """C12 상신: 영업지원팀이 검토한 뒤 같은 결재 작업을 영업임원에게 넘긴다.
@@ -1021,6 +1026,8 @@ class Processor:
             self.s.set_work_status(pr, WorkStatus.열림, Actor.시스템, "시스템", "C4", "관계 확인 요청으로 새 기한")
         self.s.audit(Actor.시스템, "시스템", "사후검토 관계 확인 요청", "작업", pr, None, iq, "G38",
                      f"{iq}에 1~5월 관계 질문 ({typ}) — 6월 소명과 같은 회신, 결정은 따로")
+        # 이미 답한 같은 질문에 표시만 한 경우(예: 회신 뒤 기한 연장으로 다시 열린 소명) 회신을 기다리지 않고 바로 넘긴다 (무작위 시험 11/22)
+        self._advance_post_reviews(iq)
 
     def _advance_post_reviews(self, iq: str) -> None:
         """회신에 사후검토 질문의 답이 모두 오면 그 사후검토를 영업임원 결정 단계로 넘기고 AI 보고서를 다시 만든다."""
