@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-PROMPT_VERSION = "v5-20261122"  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
+PROMPT_VERSION = "v6-20261122"  # v6: 증빙 불일치 회차 기준(G44)  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
 
 # 권고 엄격도 순위: 숫자가 클수록 엄격하다. 규칙 결과(바닥선)보다 느슨한 권고는 받지 않는다.
 RANK = {
@@ -203,6 +203,11 @@ def _digits(text: str) -> str:
     return re.sub(r"\D", "", str(text))
 
 
+def mismatch_rec(round_no: int) -> str:
+    """증빙 값이 정정 값과 다를 때 추천 (G44): 첫 회신은 다시 받을 기회(추가자료 요청), 두 번째부터 불인정."""
+    return "추가자료 요청" if round_no <= 1 else "불인정"
+
+
 def account_check(facts: dict, answer: dict) -> Optional[dict]:
     """소명 회신: AI가 첨부에서 읽은 계좌번호(extracted)를 정정 값과 코드로 대조한다.
     AI는 파일을 읽고, 코드는 읽은 값을 시스템 값과 맞춰 본다(은행명·띄어쓰기·'-'는 무시하고 숫자만 비교).
@@ -222,8 +227,12 @@ def account_check(facts: dict, answer: dict) -> Optional[dict]:
         rows.append(f"{x.get('file', '첨부')} {x['값']} {'=' if same else '≠'} 정정 값 {target}")
         if not same:
             bad.append(x)
-    if bad and answer.get("recommendation") == "인정":
-        return _check("계좌번호 대조(코드)", False, "수정", "첨부 계좌가 정정 값과 다른데 '인정' 추천: " + "; ".join(rows))
+    if bad:  # G44 (11/22): 첫 회신에서 다르면 추가자료 요청, 추가자료 요청 뒤 회신도 다르면 불인정
+        rec, rnd = answer.get("recommendation"), int(facts.get("round") or 1)
+        want_rec = mismatch_rec(rnd)
+        if rec != want_rec and rec != "관계해소상신":
+            return _check("계좌번호 대조(코드)", False, "수정",
+                          f"첨부 계좌가 정정 값과 다름({rnd}번째 회신) → '{want_rec}'이어야 하는데 '{rec}' 추천: " + "; ".join(rows))
     return _check("계좌번호 대조(코드)", True, "참고", "; ".join(rows) + (" → 불일치" if bad else " → 일치"))
 
 

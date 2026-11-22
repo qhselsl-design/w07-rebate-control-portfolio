@@ -323,7 +323,7 @@ class Processor:
                      ("기한 후 회신 · " if late else "") + f"질문 {len(qs)}개 중 답함 {answered}개 · 증빙 {len(attachments)}건")
         self.s.set_work_status(w["work_id"], WorkStatus.검토중, Actor.시스템, "시스템", "P4", "회신 접수 → 담당자 검토")
         self.s.set_due(w["work_id"], add_bdays(self.today, config.REVIEW_DAYS), "회신 후 회사 검토 기한 (T4)")
-        self._ai(w["work_id"], "소명요청", self._reply_facts(self.s.detail(w["work_id"])))
+        self._ai(w["work_id"], "소명요청", self._reply_facts(self.s.detail(w["work_id"]), w["work_id"]))
 
     def _bank(self, ev: Event) -> None:
         p = ev.payload
@@ -963,7 +963,16 @@ class Processor:
                 "reference_signals": signals, "evidence_rows": len(deposits) if deposits else None,
                 "past_gap_count": past, "limits": limits, "floor": ai.floor_approval(set(flags))}
 
-    def _reply_facts(self, d: dict) -> dict:
+    def _reply_round(self, wid: Optional[str]) -> int:
+        """몇 번째 회신인지: 1 = 처음 소명 요청, 2 이상 = '추가자료 요청'으로 이어진 소명(G44, 11/22)."""
+        n, w = 1, self.s.work(wid) if wid else None
+        while w and w["parent_work_id"]:
+            w = self.s.work(w["parent_work_id"])
+            if w and w["kind"] == WorkKind.소명요청:
+                n += 1
+        return n
+
+    def _reply_facts(self, d: dict, wid: Optional[str] = None) -> dict:
         """회신 판단에 줄 사실: 질문별 상태·답·증빙 (상태는 코드가 정한 값, AI는 바꿀 수 없음).
         실제로 올린 파일(attachments 참조)은 files에 따로 적고, 보관 뒤 내용이 바뀐 파일은 증빙으로 치지 않는다.
         파일 내용과 맞춰 볼 정정 내용(전·후 값, 발생일·적용일, 상호·대표자)도 함께 준다."""
@@ -988,7 +997,8 @@ class Processor:
         floor = "인정" if trig and all(q["status"] == "답함" and q["files"] for q in trig) else "추가자료 요청"
         limits = [f"보관 뒤 내용이 바뀐 첨부: {', '.join(n for q in qs for n in q.get('tampered', []))} (증빙에서 제외)"]             if any(q.get("tampered") for q in qs) else []
         out = {"text": last.get("text", ""), "attachments": [attachments.display(a) for a in last.get("attachments", [])],
-               "questions": qs, "correction": bool(d.get("correction_events")), "limits": limits, "floor": floor}
+               "questions": qs, "correction": bool(d.get("correction_events")), "limits": limits, "floor": floor,
+               "round": self._reply_round(wid)}
         if files:
             out["files"] = files
         detail = self._correction_detail(d.get("correction_events") or [])

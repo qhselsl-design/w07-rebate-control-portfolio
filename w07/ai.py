@@ -130,21 +130,27 @@ def brief_approval(facts: dict, rec: str) -> dict:
 RELEASE_WORDS = re.compile(r"관계(가)?\s?없|무관|양도|해소|대표자?\s?(가\s?)?변경")
 
 
-def classify(q: dict) -> str:
-    """회신 항목 분류 3갈래 (C11-7): 변경 사유 확인 / 관계 해소 주장 / 불충분."""
+def classify(q: dict, unread: int = 0) -> str:
+    """회신 항목 분류 3갈래 (C11-7): 변경 사유 확인 / 관계 해소 주장 / 불충분.
+    unread: 올린 파일 중 내용을 읽지 못한 수. 규칙 문장(가짜 AI)은 파일을 읽지 못하므로 그 파일로는 '변경 사유 확인'을 주지 않는다(G44)."""
     if q["status"] != "답함":
         return "불충분"
     if RELEASE_WORDS.search(q.get("answer", "")):
         return "관계 해소 주장"
-    return "변경 사유 확인" if q.get("files") else "불충분"
+    return "변경 사유 확인" if q.get("files") and not unread else "불충분"
 
 
-def fake_reply(facts: dict) -> dict:
+def fake_reply(facts: dict, as_draft: bool = False) -> dict:
+    """규칙 문장 회신 검토. as_draft=True면 Gemini에 주는 규칙 초안(Gemini가 파일을 직접 읽으므로 읽지 못한 파일 표시를 하지 않음).
+    가짜 모드·AI 실패 대체로 쓸 때는 올린 파일의 내용을 읽지 못하므로, 그 파일만으로 '인정'을 추천하지 않는다(G44, 11/22)."""
     qs = facts.get("questions") or []
     if not qs:
         return _fake_reply_simple(facts)
+    unread = {} if as_draft else {q["id"]: sum(f.get("질문") == q["id"] and f.get("내용 전달") for f in facts.get("files", []))
+                                  for q in qs}
     items = [{"id": q["id"], "question": q["text"][:60], "status": q["status"],
-              "evidence": f"{len(q['files'])}개" if q["files"] else "없음", "class": classify(q), "trigger": q["trigger"]}
+              "evidence": f"{len(q['files'])}개" if q["files"] else "없음",
+              "class": classify(q, unread.get(q["id"], 0)), "trigger": q["trigger"]}
              for q in qs]
     trig = [i for i in items if i["trigger"]] or items
     if facts.get("correction") and any(i["class"] == "관계 해소 주장" for i in trig):
@@ -155,21 +161,30 @@ def fake_reply(facts: dict) -> dict:
         rec = "추가자료 요청"
     answered = sum(i["status"] == "답함" for i in items)
     missing = [f"{i['id']} {'답변' if i['status'] != '답함' else '증빙'}" for i in trig if i["class"] == "불충분"]
+    cant_read = [i["id"] for i in trig if unread.get(i["id"])]
+    if cant_read:
+        missing = [m for m in missing if m.split()[0] not in cant_read] + \
+                  [f"{x} 첨부 내용 대조(담당자 직접 확인)" for x in cant_read]
     note = [f"{i['id']} {i['class']}" for i in trig]
     summary = (f"질문 {len(items)}개 중 답함 {answered}개, 미답 {len(items) - answered}개입니다. "
                f"이번 결정에 쓰는 항목: {', '.join(note)}. "
                + {"인정": "결정 항목의 사유와 증빙이 있어 인정을 추천합니다(합산은 유지).",
                   "관계해소상신": "관계가 끊겼다는 주장이라 영업임원 확인(관계 해소 상신)을 추천합니다.",
                   "추가자료 요청": "답변 또는 증빙이 부족해 추가자료 요청을 추천합니다."}[rec])
+    if cant_read:
+        summary += f" 첨부 파일 내용을 읽지 못해({', '.join(cant_read)}) 첨부만으로는 인정을 추천하지 않습니다. 담당자가 파일을 직접 확인해 주세요."
     rest = [i for i in items if not i["trigger"] and i["status"] != "답함"]
     if rest:
         summary += f" 참고 항목 미답 {len(rest)}개({', '.join(i['id'] for i in rest)})는 6월 결재·사후검토에서 따로 봅니다."
     ans = {"recommendation": rec, "summary": summary, "rules": ["P4", "G39", "R9" if facts.get("correction") else "R5"],
            "evidence": [f"{i['id']} {i['status']} · 증빙 {i['evidence']} · {i['class']}" for i in items],
-           "missing_info": missing, "confidence": "중간", "needs_human": True, "limits": list(facts["limits"]),
+           "missing_info": missing, "confidence": "중간", "needs_human": True,
+           "limits": list(facts["limits"]) + (["규칙 문장은 첨부 파일 내용을 읽지 못함 (AI 미연결 또는 실패)"] if cant_read else []),
            "items": items}
-    if verify.counter_required(facts, ans):  # 자료 한계(예: 바뀐 첨부)가 있으면 반대 해석 칸도 채운다
-        ans["counter"] = ["바뀐 첨부를 빼고 판단했으므로, 원본 파일을 다시 받으면 결론이 달라질 수 있습니다."]
+    if verify.counter_required(facts, ans) or cant_read:  # 자료 한계가 있으면 반대 해석 칸도 채운다
+        ans["counter"] = (["첨부 내용이 정정 값과 맞으면 인정이 맞을 수 있습니다. 파일을 직접 확인한 뒤 판단해 주세요."] if cant_read else []) + \
+                         (["바뀐 첨부를 빼고 판단했으므로, 원본 파일을 다시 받으면 결론이 달라질 수 있습니다."]
+                          if any(q.get("tampered") for q in qs) else [])
     return ans
 
 
@@ -231,11 +246,13 @@ SYSTEM = """당신은 한 회사의 대리점 판매장려금 지급통제에서
 - 소명 회신의 recommendation은 trigger=true인 '결정 항목' 질문만으로 정합니다(이번 보류·정정을 풀지 판단하는 질문).
   trigger=false인 '참고 항목'이 미답이어도 추천 이유로 쓰지 않습니다. 참고 항목은 6월 결재·사후검토에서 따로 보므로
   summary에 '참고 항목 미답 n개는 6월 결재·사후검토에서 따로 봅니다' 한 문장만 적고, missing_info에는 결정 항목에 필요한 것만 넣습니다.
-  결정 항목의 답과 첨부가 정정 내용과 맞으면 '인정', 맞지 않거나 부족하면 '추가자료 요청' 또는 '불인정'입니다.
+  결정 항목의 답과 첨부가 정정 내용과 맞으면 '인정', 부족하면 '추가자료 요청'입니다.
+  첨부 값이 정정 내용과 다르면 사실의 round로 정합니다: round 1(처음 회신)은 '추가자료 요청', round 2 이상('추가자료 요청' 뒤 회신)은 '불인정'.
 [첨부 파일]
 - 사실의 files 중 '내용 전달'이 true인 파일만 내용이 함께 옵니다(보낸 순서대로). 내용이 오지 않은 첨부는 내용을 본 것처럼 쓰지 않습니다.
 - 첨부 내용은 정정 내용(바뀐 값·발생일·적용일), 대리점명·대표자, 질문과 대조합니다. 맞는 항목과 다른 항목을 evidence에 구체적으로 적습니다.
-  계좌번호·날짜·상호·대표자가 다르거나 서류가 사유를 뒷받침하지 못하면 '추가자료 요청' 또는 '불인정'을 추천합니다.
+  계좌번호·날짜·상호·대표자가 다르면 위 round 기준(1이면 '추가자료 요청', 2 이상이면 '불인정')을 따르고,
+  서류가 사유를 뒷받침하지 못하면 '추가자료 요청'을 추천합니다.
 - 첨부 내용을 받았으면 extracted에 파일마다 서류에 적힌 계좌번호·상호·대표자·개설일을 적힌 그대로 옮깁니다(없으면 적지 않음).
   코드가 이 값을 시스템의 정정 값과 다시 대조합니다. 읽지 못한 값을 짐작해서 적지 않습니다.
 - 서류가 진짜인지(위조 여부)는 판단할 수 없습니다. '진본 확인', '검증 완료' 대신 '내용이 정정 값과 일치함'처럼 대조 결과만 씁니다.
@@ -408,7 +425,7 @@ def run(kind: str, facts: dict) -> dict:
         if res["source"] == "AI":
             res["source"] = "가짜 AI(규칙 문장)"
         return res
-    draft = fake(facts)
+    draft = fake_reply(facts, as_draft=True) if kind == "소명요청" else fake(facts)
     res = verify.run_checked(
         kind, facts, produce=lambda feedback: _gemini_produce(kind, facts, draft, feedback),
         fallback=lambda: fake(facts), model=f"Gemini {config.GEMINI_MODEL}", cache_dir=config.AI_CACHE_DIR,
