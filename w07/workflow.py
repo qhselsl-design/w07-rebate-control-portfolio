@@ -716,10 +716,7 @@ class Processor:
                 continue
             why = f"{self.s.claim(rid)['last_run_id']} 재판정: " + ", ".join(
                 f"{f} {self._fmt(b)} → {self._fmt(a)}" for f, (b, a) in ch["changes"].items())
-            self.reapprove_reason[rid] = why
-            for o in self.s.open_works_of_claim(rid):
-                if o["kind"] in (WorkKind.승인, WorkKind.조건이행):
-                    self.s.exclude_line(o["work_id"], rid, why)
+            self._withdraw_decisions(rid, why)
             reroute.append(rid)
         if reroute:
             self._route_flags(reroute, new_flags=added)
@@ -729,6 +726,27 @@ class Processor:
                                config.TEAM_SALES_EXEC, rows,
                                detail={"type": "재판정", "reason": "지급 완료 건의 판정이 바뀜 (R6)", "changes": {rid: {f: [self._fmt(b), self._fmt(a)] for f, (b, a) in ch["changes"].items()}
                                                    for rid, ch in post_review}}, rule="R6")
+
+    def _withdraw_decisions(self, rid: str, why: str) -> None:
+        """판정 근거가 바뀐 건을 진행 중인 결재·조건 확인에서 뺀다.
+        보류 중인 결재는 그룹·승인권자가 그대로면 빼지 않고 새 판정으로 바꿔 둔다. 빼면 작업이 취소되어
+        보류한 사람에게 돌아가지 못하고 상신부터 다시 하게 된다 (G41 ②)."""
+        self.reapprove_reason[rid] = why
+        for o in self.s.open_works_of_claim(rid):
+            if o["kind"] not in (WorkKind.승인, WorkKind.조건이행):
+                continue
+            if self._stays_held(o, rid):
+                self.s.add_line(o["work_id"], rid, self.s.claim(rid)["judged_run_id"], f"보류 유지(G41): {why}")
+            else:
+                self.s.exclude_line(o["work_id"], rid, why)
+
+    def _stays_held(self, work, rid: str) -> bool:
+        d = json.loads(work["detail"])
+        if work["kind"] != WorkKind.승인 or d.get("단계") != "보류":
+            return False
+        e = self.s.claim_eval(rid)
+        _, _, gid, need = d["묶음"].split("|")  # 묶음 = 귀속월|순서|그룹|승인권자 (_ensure_routing)
+        return (e["group_id"] or "", e["required_approver"]) == (gid, need)
 
     @staticmethod
     def _fmt(v) -> str:
