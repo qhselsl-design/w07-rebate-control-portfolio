@@ -14,7 +14,7 @@ import streamlit as st
 
 from w07 import attachments, config, report, session, ui
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
-from w07.loader import FILES, find_original_dir
+from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
 
 st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", layout="wide")
@@ -614,22 +614,37 @@ elif page == PAGES[2]:
     ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
     t1, t2, t3 = st.tabs(["대리점 정보 변경", f"소명 회신 접수 ({len(iqs)})", f"은행 이체 결과 ({len(ready)})"])
     with t1:
-        agencies = sorted({a.agency_id for a in session.dataset().agencies})
-        names = {"representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
+        names = {"bank_account": "정산계좌", "address": "주소", "representative": "대표자"}
+        cols_of = {"bank_account": "bank_account_no", "address": "address", "representative": "representative_name"}
+        original = {a.agency_id: a for a in session.dataset().agencies}
+        agencies = sorted(original)
+
+        # S2 시연 값(D-037 정산계좌)은 대리점과 바꿀 항목이 둘 다 맞을 때만 채운다
+        prepared = {}
+        for e in load_mock_events(config.APP_DIR / "data" / "mock" / "s2_master_change.csv"):
+            org = original[e.payload["agency_id"]]
+            for k, col in cols_of.items():
+                if e.payload[col] != getattr(org, k):  # 파일에는 마스터 한 줄이 통째로 있어 바뀐 항목만 쓴다
+                    prepared[(org.agency_id, k)] = (e.payload[col], e)
+
         with st.container(border=True):
-            st.markdown(ui.head("대리점 정보가 바뀌었나요?",
-                                "정정은 덮어쓰지 않고 새 버전으로 쌓입니다. 관련자 그룹 구성원이면 확인 전까지 그룹을 유지하고, "
-                                "해당 건은 보류 + 소명 요청이 생깁니다(R9)."), unsafe_allow_html=True)
-            aid = st.selectbox("대리점", agencies, index=agencies.index("D-037"))
-            versions = [a for a in list(session.dataset().agencies) + s.processor.corrections if a.agency_id == aid]
-            cur = max(versions, key=lambda a: a.valid_from)
-            st.markdown('<div class="w-ai">' + "<br>".join(
-                f'{nm} <b>{ui.esc(getattr(cur, k))}</b>' for k, nm in names.items())
-                + f'<div class="w-small">현재 적용 버전: {cur.valid_from}</div></div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="w-q">대리점 정보가 바뀌었나요? {ui.chip("모의", "yel")}</div>'
+                        '<div class="w-sub">원본에는 변경 이력이 없어 여기서 넣는 변경은 모의 입력으로 기록됩니다. '
+                        '정정은 덮어쓰지 않고 새 버전으로 쌓이며, 변경으로 관련자 그룹에서 빠지게 되면 확인 전까지 그룹을 유지하고 '
+                        '보류 + 소명 요청이 생깁니다(R9).</div>', unsafe_allow_html=True)
+            c = st.columns(2)
+            aid = c[0].selectbox("대리점", agencies, index=agencies.index("D-037"),
+                                 format_func=lambda x: f"{x} {original[x].name}")
+            # 항목은 st.form 밖에 둔다: 안에 두면 접수 전까지 화면이 항목 변경을 몰라 앞 항목의 값이 남는다
+            field = c[1].selectbox("바꿀 항목", list(names), format_func=names.get)
+            fixes = [a for a in s.processor.corrections if a.agency_id == aid]
+            cur = sorted([original[aid], *fixes], key=lambda a: a.valid_from)[-1]  # 적용일이 같으면 나중 정정 (판정과 같게)
+            st.markdown(f'<div class="w-ai">현재 {names[field]} <b>{ui.esc(getattr(cur, field))}</b>'
+                        f'<div class="w-small">현재 적용 버전: {cur.valid_from}</div></div>', unsafe_allow_html=True)
             # 이미 접수된 정정 안내: 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부되므로 먼저 알려 준다
-            prev = next(a for a in session.dataset().agencies if a.agency_id == aid)
+            prev = original[aid]
             done = []
-            for a in [x for x in s.processor.corrections if x.agency_id == aid]:
+            for a in fixes:
                 diff = [f"{names[k]} {getattr(prev, k)} → {getattr(a, k)}" for k in names if getattr(prev, k) != getattr(a, k)]
                 done.append(f"- {a.event_id} (적용 {a.valid_from}): {', '.join(diff)}")
                 prev = a
@@ -637,19 +652,29 @@ elif page == PAGES[2]:
                 st.warning(f"**{aid}는 이미 정정되어 있습니다.** 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부됩니다.\n\n"
                            + "\n".join(done)
                            + "\n\n처음부터 다시 하려면 왼쪽 **처음으로 (7/1) → 초기화**를 누르세요.")
-            s2_value = "국민 555-00-000037"  # S2 시연 값: 아직 반영 전일 때만 미리 채움
+
+            fill_value, mock = prepared.get((aid, field), ("", None))
+            if mock and any(getattr(a, field) == fill_value for a in fixes):  # 이미 접수한 준비 값은 다시 채우지 않는다
+                fill_value, mock = "", None
+            # 기존 정정보다 이른 적용일이면 새 변경이 뒤 버전에서 사라지므로, 기본값은 마지막 정정일보다 앞서지 않게
+            effective_default = max(mock.effective_from if mock else date(2026, 6, 20), cur.valid_from)
+            k_ = f"{aid}-{field}-{len(s.processor.corrections)}"  # 조합마다 칸을 따로 둬 앞에서 채운 값이 따라오지 않게
             with st.form("correct", border=False):
-                c = st.columns([1, 2])
-                field = c[0].selectbox("바꿀 항목", ["정산계좌", "주소", "대표자"])
-                value = c[1].text_input("새 값", value=s2_value if aid == "D-037" and cur.bank_account != s2_value else "")
+                value = st.text_input("새 값", value=fill_value, key=f"fix-value-{k_}")
                 c = st.columns(2)
-                occurred = c[0].date_input("발생일 (실제로 바뀐 날)", value=date(2026, 6, 15), max_value=today)
-                effective = c[1].date_input("적용일 (판정에 반영할 날)", value=date(2026, 6, 20))
-                reason = st.text_input("사유", value="S2 변경 사례: 그룹 구성원의 정산계좌 변경")
+                occurred = c[0].date_input("발생일 (실제로 바뀐 날)", value=mock.occurred_at if mock else date(2026, 6, 15),
+                                           max_value=today, key=f"fix-occurred-{k_}")
+                effective = c[1].date_input("적용일 (판정에 반영할 날)", value=effective_default,
+                                            key=f"fix-effective-{k_}")
+                reason = st.text_input("사유", value=mock.reason if mock else "", key=f"fix-reason-{k_}")
                 if st.form_submit_button("정정 접수", type="primary"):
-                    col = {"정산계좌": "bank_account_no", "주소": "address", "대표자": "representative_name"}[field]
-                    do_submit(EventType.마스터정정, {"agency_id": aid, col: value}, f"m_agency_cv.csv#{aid}", reason,
-                              occurred=occurred, effective=effective)
+                    if not reason.strip():
+                        st.error("사유를 적어 주세요. 접수하지 않았습니다.")
+                    elif mock and value.strip() != fill_value and reason.strip() == mock.reason.strip():
+                        st.error("새 값을 고쳤으니 사유도 고쳐 주세요. 접수하지 않았습니다.")
+                    else:
+                        do_submit(EventType.마스터정정, {"agency_id": aid, cols_of[field]: value}, f"m_agency_cv.csv#{aid}",
+                                  reason, occurred=occurred, effective=effective)
     with t2:
         with st.container(border=True):
             st.markdown(ui.head("대리점 소명 회신을 받았나요?",
