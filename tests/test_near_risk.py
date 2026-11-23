@@ -252,6 +252,33 @@ class TestRelationHoldQuestion(unittest.TestCase):
         self.assertEqual(report.letter_hits(report.inquiry_letter(s, iq["work_id"])), [])
 
 
+class TestDraftAndCompare(unittest.TestCase):
+    def test_submit_draft_mark(self):
+        for note, mark in (("AI 초안 문장", "그대로"), ("고친 문장", "수정함")):
+            with self.subTest(mark=mark):
+                e = decide(2, "AP-0003", "상신", "영업지원팀", note=note)
+                e.payload["draft"] = "AI 초안 문장"
+                s = build(e)
+                self.assertEqual(s.detail("AP-0003")["상신"]["AI 초안"], mark)
+
+    def test_final_compare_logged(self):
+        from unittest import mock
+        from w07 import ai
+
+        def fake(hist):
+            on = any(r["대리점"] == "D-041" for r in hist["대리점 이력"])
+            fn = {"decision": "승인", "items": [{"agency": "D-041", "rebate_id": "RB-00198", "stage": 2,
+                                                 "condition": "대표자 동일인 확인"}]} if on else {}
+            return {"status": "AI", "findings": [], "dropped": [], "scope": "", "model": "m", "key": "k", "final": fn}
+        same = decide(2, "AP-0001", "승인", "영업지원팀", note="AI 추천대로")
+        same.payload["item_conditions"] = "RB-00198=대표자 동일인 확인"
+        other = decide(2, "AP-0001", "승인", "영업지원팀", note="조건 없이")
+        with mock.patch.object(ai, "find_points", fake):
+            for ev_, want in ((same, "같음"), (other, "다름")):
+                s = build(ev_)
+                self.assertEqual(s.one("SELECT after FROM audit_log WHERE action='AI 최종 추천 비교'")["after"], want)
+
+
 class TestScreen(unittest.TestCase):
     def test_candidates_shown_without_ai(self):
         s = build()

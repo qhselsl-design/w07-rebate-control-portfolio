@@ -558,6 +558,9 @@ class Processor:
         if kind == WorkKind.승인:
             self._recheck_before_approval(w, [r for r, v in results.items() if v == ItemResult.통과], decision, condition)
 
+        self.pending_draft = (p.get("draft") or "").strip()  # 11/23 ⑬: 화면이 채워 준 AI 상신 의견 초안
+        if kind == WorkKind.승인 and decision != Decision.상신:
+            self._audit_ai_final(wid, by, decision, results, item_cond)
         if decision == Decision.상신:
             self._submit(w, by, note, results)
             return
@@ -697,9 +700,13 @@ class Processor:
         self.s.reassign(wid, to, Actor.사람, by, "C12", "영업지원팀 검토 후 상신")
         d = self.s.detail(wid)
         ai_row = self.s.one("SELECT ai_id FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (wid,))
+        draft = getattr(self, "pending_draft", "")
+        mark = None if not draft else ("그대로" if (note or "").strip() == draft else "수정함" if note else "지움")
         self.s.update_work_detail(wid, 단계="승인", 상신자=by, 상신일=self.today.isoformat(), 상신의견=note or "",
                                   상신={"의견": self.pending_opinion, "판단": note or "", "AI 원본": ai_row["ai_id"] if ai_row else None,
-                                       "위험 조건": d.get("위험 조건", [])})
+                                       "위험 조건": d.get("위험 조건", []), "AI 초안": mark})
+        if mark:
+            self.s.audit(Actor.사람, by, "상신 의견 AI 초안", "작업", wid, None, mark, "G46", draft[:150])
         self.s.audit(Actor.사람, by, "상신 판단", "작업", wid, None, self.pending_opinion or ("직접 판단" if note else "생략"), "G32",
                      (f"위험 조건({', '.join(d.get('위험 조건', []))}) · 직접 판단: " if d.get("위험 조건") else "")
                      + (note or "")[:150])
@@ -754,6 +761,25 @@ class Processor:
             if rids:
                 evals = [dict(self.s.claim_eval(r)) | {"amount": self.s.claim(r)["amount"]} for r in rids]
                 self._ai(wid, "승인", self._approval_facts(w["title"], evals))
+
+    def _audit_ai_final(self, wid: str, by: str, decision: Decision, results: dict, item_cond: dict) -> None:
+        """AI 최종 추천(G46)과 사람의 실제 결정이 같은지 이력에 남긴다. 결정을 막지는 않는다(M4: 결정은 사람)."""
+        r = self.s.one("SELECT finding_id, final_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))
+        fn = json.loads(r["final_json"]) if r and r["final_json"] else {}
+        if not fn.get("decision"):
+            return
+        want_hold = {i["rebate_id"] for i in fn.get("items", []) if i["stage"] == 3 and i.get("rebate_id")}
+        want_cond = {i["rebate_id"] for i in fn.get("items", []) if i["stage"] == 2 and i.get("rebate_id")}
+        got_hold = {rid for rid, v in results.items() if v == ItemResult.보류}
+        diff = []
+        if fn["decision"].replace(" ", "") != decision.value.replace(" ", ""):
+            diff.append(f"결정 {fn['decision']}→{decision.value}")
+        if want_hold != got_hold:
+            diff.append(f"보류 {sorted(want_hold)}→{sorted(got_hold)}")
+        if want_cond != set(item_cond):
+            diff.append(f"건별 조건 {sorted(want_cond)}→{sorted(item_cond)}")
+        self.s.audit(Actor.사람, by, "AI 최종 추천 비교", "작업", wid, None, "같음" if not diff else "다름", "G46",
+                     f"{r['finding_id']} · " + ("; ".join(diff) if diff else f"AI 추천 {fn['decision']} 그대로"))
 
     def _ai_relation_agencies(self, wid: str) -> set[str]:
         """이 결재의 최신 AI 확인할 점에서 관계 위험으로 짚은 대리점 (보류 시 '관계확인' 질문으로, G46)."""
