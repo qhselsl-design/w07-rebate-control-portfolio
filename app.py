@@ -541,9 +541,10 @@ elif page == PAGES[1]:
                            and ui.key(decision) != ui.key(ai_rec))
             hold, reject = [], []
             claim_ids = [l["rebate_id"] for l in lines if l["result"] != "제외"]
-            # 건 선택 칸에 대리점 이름이 보이게 (11/23): RB-00198 · D-041 금강상사41 · 902,052원
-            rid_label = {l["rebate_id"]: f'{l["rebate_id"]} · {l["agency_id"]} {ag_names.get(l["agency_id"], "")} · {ui.won(l["amount"])}'
-                         for l in lines}
+            # 건 선택 칸은 대리점으로 보이게 (11/23): D-041 금강상사41 · 6월 · 902,052원
+            # 장려금 번호(RB-)는 담당자에게 의미가 없어 뺐다(건별 목록 표·이력에는 남음). 월로 같은 대리점의 여러 달을 구분
+            rid_label = {l["rebate_id"]: f'{l["agency_id"]} {ag_names.get(l["agency_id"], "")} · '
+                                         f'{int(l["period_ym"][5:])}월 · {ui.won(l["amount"])}' for l in lines}
             item_cond = {}
             if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
                 with st.expander("건별로 다르게 처리 (보류·조건·반려) — 고르지 않은 건은 모두 통과"

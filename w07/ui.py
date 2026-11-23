@@ -442,7 +442,7 @@ def final_html(fn: dict, model: str = "", names: dict | None = None) -> str:
     """AI가 규칙 결과·위험을 읽고 낸 최종 추천. 코드가 바닥선·처리 상한으로 맞춘 뒤의 값이며, 결정은 사람이 한다."""
     rows = "".join(
         f'<li>{chip(STAGE_WORDS[i["stage"]] + (": " + i["condition"] if i.get("condition") else ""), STAGE_COLOR[i["stage"]])}'
-        f'{who(i["agency"], names)} <span class="w-small">{esc(i.get("rebate_id") or "")} · {esc(i.get("kind") or "")}</span></li>'
+        f'{who(i["agency"], names)} <span class="w-small">· {esc(i.get("kind") or "")}</span></li>'
         for i in fn.get("items", []))
     adj = ("<div class='w-small'>코드가 맞춘 것: " + esc(" / ".join(fn["adjust"])) + "</div>") if fn.get("adjust") else ""
     return (f'<div class="w-ai" style="border-left:4px solid #2f6fdf"><b>AI 최종 추천: {esc(fn["decision"])}</b> '
