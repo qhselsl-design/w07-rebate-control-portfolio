@@ -21,7 +21,8 @@ st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", la
 st.markdown(ui.CSS, unsafe_allow_html=True)
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "내부통제담당"]
-PAGES = ["① 오늘 할 일", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "⑤ 이력", "⑥ 원천 데이터"]
+PAGES = ["① 오늘 할 일", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터"]
+MENU, EXTRA = PAGES[:4], PAGES[4:]  # 이력·원천 데이터는 메뉴 대신 사이드바 맨 아래 접힌 칸에서 연다 (관리·감사용, 11/23)
 # 1차 발표 시연(5분 중 약 2.5분) 3장면 + 질의응답용. (이름, 머리 안내문, 바로가기: (메뉴 번호, 역할, 작업)) — 11/23
 SCENES = [
     ("—", "", None),
@@ -74,7 +75,7 @@ def ai_of(s, wid: str):
 def go(page: str, **state) -> None:
     """화면 이동. 메뉴 위젯이 이미 그려진 뒤에는 page 값을 바꿀 수 없으므로
     이동할 곳을 적어 두고 다음 실행 맨 앞(위젯을 그리기 전)에 반영한다."""
-    st.session_state._goto = {"page": page, **state}
+    st.session_state._goto = {**({"extra": page} if page in EXTRA else {"page": page, "extra": None}), **state}
     st.rerun()
 
 
@@ -134,6 +135,8 @@ if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work
     qp = st.query_params
     if qp.get("page", "").isdigit() and 1 <= int(qp["page"]) <= len(PAGES):
         st.session_state.page = PAGES[int(qp["page"]) - 1]
+    if st.session_state.page in EXTRA:
+        st.session_state.extra, st.session_state.page = st.session_state.page, PAGES[0]
     if qp.get("role") in ROLES:
         st.session_state.role = qp["role"]
     if qp.get("work"):
@@ -152,7 +155,10 @@ with st.sidebar:
         if st.button(ui.readable(w['title'])[:24], key=f"mine-{w['work_id']}", width="stretch"):
             go(PAGES[1], work=w["work_id"])
     st.divider()
-    page = st.radio("메뉴", PAGES, key="page")
+    if st.session_state.page not in MENU:
+        st.session_state.page = PAGES[0]
+    menu = st.radio("메뉴", MENU, key="page", on_change=lambda: st.session_state.update(extra=None))
+    page = st.session_state.get("extra") or menu
     st.divider()
     st.markdown("### 📅 업무일")
     st.markdown(f"## {today:%Y-%m-%d} ({'월화수목금토일'[today.weekday()]})")
@@ -185,6 +191,14 @@ with st.sidebar:
         moved = session.reset()
         st.session_state.flash = ("ok", session.Effects("초기화"), "처음 상태로" + (f" · 보관 {moved.name}" if moved else ""))
         go(PAGES[0], scene="표지", role="영업지원팀", **{"reset-sure": False})
+    st.divider()
+    with st.expander("🗂 기록·근거 (관리·감사용)", expanded=page in EXTRA):
+        st.caption("매일 쓰는 화면은 아니지만, 누가 언제 무엇을 했는지와 원본을 어떻게 읽는지 확인할 때 엽니다.")
+        for x in EXTRA:
+            if st.button(("▸ " if page == x else "") + x, key=f"extra-{x}", width="stretch"):
+                go(x)
+        if page in EXTRA and st.button("← 메뉴 화면으로", width="stretch"):
+            go(menu)
 
 # ------------------------------------------------------------------ 머리
 head = st.columns([3, 2])
