@@ -12,7 +12,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from w07 import attachments, config, report, session, ui
+from w07 import ai, attachments, config, report, session, ui
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
@@ -21,8 +21,22 @@ st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", la
 st.markdown(ui.CSS, unsafe_allow_html=True)
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "내부통제담당"]
-PAGES = ["① 오늘 할 일", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터"]
-MENU, EXTRA = PAGES[:4], PAGES[4:]  # 이력·원천 데이터는 메뉴 대신 사이드바 맨 아래 접힌 칸에서 연다 (관리·감사용, 11/23)
+PAGES = ["① 오늘 할 일", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
+         "⑤ 은행 이체 결과"]
+MENU, EXTRA = PAGES[:4], PAGES[4:6]
+# 소명 질문을 화면에 보일 때 쓰는 열린 문장 (대리점·입금 번호 없이). 대리점 요청서에는 config.INQUIRY_QUESTIONS의 구체 문장이 나간다
+GENERIC_Q = {"관계": "대표자·주소·정산계좌 등 정보를 함께 쓰는 사유",
+             "입금계좌": "입금이 다른 대리점 정산계좌에서 이루어진 사유",
+             "정보변경": "대리점 정보(정산계좌 등) 변경 사유",
+             "과거관계": "2026년 1~5월에도 같은 관계였는지 여부",
+             "건별보류": "장려금 실적 근거 확인",
+             "계좌확인": "정산계좌 확인 (지급 실패)",
+             "추가자료": "앞선 회신에 대한 추가 자료",
+             "결재보류": "장려금 지급 확인을 위한 자료",
+             "사후관계확인": "2026년 1~5월 지급 당시 대표자·사업장·정산계좌를 함께 쓰는 관계였는지와 그 기간",
+             "사후추가확인": "2026년 1~5월 관계에 대한 추가 확인"}
+GROUP_Q_ORDER = ["관계", "입금계좌", "과거관계"]  # G39 그룹 합본 소명의 공통 질문 (화면에서 이 순서로 앞에, 이번 사유는 뒤에)
+ROLE_MENU = {"회계팀": [PAGES[6]]}  # 역할 전용 메뉴: 은행 이체 결과는 회계팀으로 접속했을 때만 보인다 (11/23)  # 이력·원천 데이터는 메뉴 대신 사이드바 맨 아래 접힌 칸에서 연다 (관리·감사용, 11/23)
 # 1차 발표 시연(5분 중 약 2.5분) 3장면 + 질의응답용. (이름, 머리 안내문, 바로가기: (메뉴 번호, 역할, 작업)) — 11/23
 SCENES = [
     ("—", "", None),
@@ -155,9 +169,10 @@ with st.sidebar:
         if st.button(ui.readable(w['title'])[:24], key=f"mine-{w['work_id']}", width="stretch"):
             go(PAGES[1], work=w["work_id"])
     st.divider()
-    if st.session_state.page not in MENU:
+    menus = MENU + ROLE_MENU.get(role, [])
+    if st.session_state.page not in menus:
         st.session_state.page = PAGES[0]
-    menu = st.radio("메뉴", MENU, key="page", on_change=lambda: st.session_state.update(extra=None))
+    menu = st.radio("메뉴", menus, key="page", on_change=lambda: st.session_state.update(extra=None))
     page = st.session_state.get("extra") or menu
     st.divider()
     st.markdown("### 📅 업무일")
@@ -659,8 +674,7 @@ elif page == PAGES[2]:
                         "모든 입력은 사건으로 기록됩니다. 발생일·접수일·적용일이 남고, 처리기가 거부하면 아무것도 기록하지 않습니다."),
                 unsafe_allow_html=True)
     iqs = [w for w in s.open_works() if w["kind"] == WorkKind.소명요청]
-    ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
-    t1, t2, t3 = st.tabs(["대리점 정보 변경", f"소명 회신 접수 ({len(iqs)})", f"은행 이체 결과 ({len(ready)})"])
+    t1, t2 = st.tabs(["대리점 정보 변경", f"소명 회신 접수 ({len(iqs)})"])  # 은행 이체 결과는 회계팀 전용 메뉴 ⑤로 옮김
     with t1:
         names = {"bank_account": "정산계좌", "address": "주소", "representative": "대표자"}
         cols_of = {"bank_account": "bank_account_no", "address": "address", "representative": "representative_name"}
@@ -723,6 +737,76 @@ elif page == PAGES[2]:
                     else:
                         do_submit(EventType.마스터정정, {"agency_id": aid, cols_of[field]: value}, f"m_agency_cv.csv#{aid}",
                                   reason, occurred=occurred, effective=effective)
+
+        # ---------- 정정 뒤 흐름을 한 화면에서 따라간다: 소명 요청 → 대리점 회신 → AI 분류 → 영업지원팀 검토 (11/23)
+        # 회신까지의 시차는 글로만 보여 준다. 업무일을 넘기면 다른 작업 기한이 움직여 시연 장면이 바뀌기 때문이다.
+        if fixes:
+            fix_ids = {a.event_id for a in fixes}
+            flow = [w for w in s.q("SELECT * FROM work_item WHERE kind='소명요청' ORDER BY work_id")
+                    if fix_ids & set(json.loads(w["detail"]).get("correction_events") or [])]
+            with st.container(border=True):
+                st.markdown(ui.head(f"{aid} 정정 뒤 진행",
+                                    "정정 접수 → 소명 요청 → 대리점 회신 → AI 분류 → 영업지원팀 검토 순서로 이어집니다."),
+                            unsafe_allow_html=True)
+                st.markdown(f'{ui.chip("① 정정 접수", "grn")} {", ".join(sorted(fix_ids))}', unsafe_allow_html=True)
+                if not flow:
+                    st.info("이 정정으로는 소명 요청이 생기지 않았습니다. 관련자 그룹에서 빠지게 되는 변경일 때만 "
+                            "보류 + 소명 요청이 생깁니다(R9).")
+                ev_dir = config.APP_DIR / "data" / "mock" / "evidence"
+                for w in flow:
+                    wid_, d_ = w["work_id"], json.loads(w["detail"])
+                    is_open = w["status"] in (WorkStatus.열림, WorkStatus.기한경과)
+                    qs_ = d_.get("questions", [])
+                    answered = [q for q in qs_ if q["status"] == "답함"]
+                    st.divider()
+                    st.markdown(f'{ui.chip("② 소명 요청", "grn")} <b>{ui.esc(ui.name(w))}</b> '
+                                f'{ui.due_chip(w["due_date"], today, w["status"] in OPEN_WORK)} {ui.status_chip(w["status"])}'
+                                f'<div class="w-small">기한 {w["due_date"]} · {ui.esc(d_.get("reason", ""))}</div>',
+                                unsafe_allow_html=True)
+                    if ui.run_line(d_, today):
+                        st.caption(ui.run_line(d_, today))
+                    if answered or d_.get("replies"):
+                        files = [f for q in answered for f in q["files"]] or \
+                                [f for rp in d_.get("replies", []) for f in rp.get("attachments", [])]
+                        st.markdown(f'{ui.chip("③ 대리점 회신", "grn")} 질문 {len(qs_)}개 중 {len(answered)}개 답함 · 증빙 '
+                                    f'{ui.esc(", ".join(attachments.display(f) for f in files)) or "없음"}',
+                                    unsafe_allow_html=True)
+                    elif is_open:
+                        st.markdown(f'{ui.chip("③ 대리점 회신 대기", "yel")} '
+                                    f'<span class="w-sub">실제로는 대리점이 자료를 준비해 회신하기까지 며칠 걸립니다'
+                                    f'(기한 {w["due_date"]}). 시연에서는 업무일을 넘기지 않고 바로 회신을 넣습니다.</span>',
+                                    unsafe_allow_html=True)
+                        c1, c2 = st.columns([3, 2])
+                        pick_ev = c1.radio("회신에 붙일 증빙", ["증빙A.pdf", "증빙B.pdf", "증빙 없이"], horizontal=True,
+                                           key=f"ev-{wid_}", help="증빙A: 계좌가 정정 값과 같음 · 증빙B: 계좌 끝자리·개설일이 다름")
+                        if c2.button("회신 도착 (모의)", type="primary", key=f"arrive-{wid_}", width="stretch"):
+                            refs = [] if pick_ev == "증빙 없이" else [attachments.save_file(ev_dir / pick_ev)]
+                            if qs_:
+                                answers = {q["id"]: {"text": "거래 은행 변경. 동일 대표가 운영하는 별도 법인"
+                                                     if q["type"] == "정보변경" else "요청하신 자료를 다시 제출합니다",
+                                                     "files": refs}
+                                           for q in qs_ if q["trigger"]}
+                                payload = {"work_id": wid_, "answers": json.dumps(answers, ensure_ascii=False)}
+                            else:
+                                payload = {"work_id": wid_, "text": "거래 은행 변경. 동일 대표가 운영하는 별도 법인",
+                                           "attachments": ";".join(refs)}
+                            do_submit(EventType.소명회신, payload, f"work_item#{wid_}", f"{wid_} 소명 회신 (모의, 정정 화면)")
+                        st.caption("질문마다 답을 다르게 넣거나 다른 파일을 올리려면 '소명 회신 접수' 탭을 쓰세요.")
+                        continue
+                    r_ = ai_of(s, wid_) if (answered or d_.get("replies")) else None
+                    if w["decision"]:
+                        st.markdown(f'{ui.chip("④ 검토 끝", "grn")} 결정 <b>{ui.esc(w["decision"])}</b> · '
+                                    f'{ui.esc(w["decided_by"] or "")}' + (f' · 사유: {ui.esc(w["note"])}' if w["note"] else ""),
+                                    unsafe_allow_html=True)
+                    elif w["status"] in OPEN_WORK:
+                        c1, c2 = st.columns([3, 2])
+                        rec = (ui.chip(f"AI 추천 {r_['recommendation']}", ui.rec_color(r_["recommendation"]))
+                               if r_ else ui.chip("AI 분류 없음", "gry"))
+                        c1.markdown(f'{ui.chip("④ 영업지원팀 검토", "yel")} {rec}'
+                                    f'<div class="w-small">결정은 사람이 합니다 (검토 기한 2영업일)</div>',
+                                    unsafe_allow_html=True)
+                        if c2.button("② 결재·작업에서 검토 ▸", key=f"review-{wid_}", width="stretch"):
+                            go(PAGES[1], work=wid_, role=w["assignee"])
     with t2:
         with st.container(border=True):
             st.markdown(ui.head("대리점 소명 회신을 받았나요?",
@@ -740,45 +824,101 @@ elif page == PAGES[2]:
                             f'<span class="w-sub">{ui.esc(d_iq.get("reason", ""))}</span>', unsafe_allow_html=True)
                 if ui.run_line(d_iq, today):
                     st.caption(ui.run_line(d_iq, today))
-                with st.form(f"reply-{iq}", border=False):
-                    inputs = {}
-                    qs_ = d_iq.get("questions", [])
-                    if qs_:
-                        st.caption("질문마다 대리점 답과 증빙을 넣으세요. 파일을 올리면 AI가 내용을 정정 값과 맞춰 봅니다"
-                                   f"(PDF·PNG·JPG·TXT, 한 파일 {attachments.MAX_BYTES // 1024 // 1024}MB). "
-                                   "비워 두면 '미답'으로 남습니다(G39).")
-                    for q in qs_:
-                        demo = "거래 은행 변경. 동일 대표가 운영하는 별도 법인" if q["trigger"] and q["type"] == "정보변경" else ""
-                        st.markdown(f'{ui.chip(q["status"], "grn" if q["status"] == "답함" else "yel")}'
-                                    f'{ui.chip("결정 항목", "gry") if q["trigger"] else ""}<b>{q["id"]}</b> {ui.esc(q["text"])}'
-                                    f'<div class="w-small">제출 가능한 자료: {ui.esc(", ".join(q["evidence"]))}</div>',
-                                    unsafe_allow_html=True)
-                        c1, c2 = st.columns([3, 2])
-                        t_ = c1.text_input("답", value=demo, key=f"a-{iq}-{q['id']}", label_visibility="collapsed",
-                                           placeholder="대리점 답 (없으면 비움)")
-                        f_ = c2.text_input("증빙", key=f"f-{iq}-{q['id']}", label_visibility="collapsed",
-                                           placeholder="파일 없이 이름만 적을 증빙 (';'로 구분)")
-                        up_ = st.file_uploader(f"{q['id']} 증빙 파일", type=sorted(x.lstrip(".") for x in attachments.ALLOWED),
-                                               accept_multiple_files=True, key=f"u-{iq}-{q['id']}",
-                                               label_visibility="collapsed")
-                        inputs[q["id"]] = (t_, f_, up_ or [])
-                    if not qs_:
+                qs_ = d_iq.get("questions", [])
+                if not qs_:  # 질문 목록이 없는 예전 형식 소명: 본문·증빙 이름만 받는다
+                    with st.form(f"reply-{iq}", border=False):
                         text = st.text_area("회신 내용", value="거래 은행 변경. 동일 대표가 운영하는 별도 법인", height=80)
                         attach = st.text_input("첨부 증빙 (파일 이름, 여러 개면 ';'로 구분, 없으면 비움)")
-                    if st.form_submit_button("회신 접수", type="primary"):
-                        try:
-                            answers = {}
-                            for qid, (t_, f_, up_) in inputs.items():
-                                files = [x.strip() for x in f_.split(";") if x.strip()]
-                                files += [attachments.save(u.name, u.getvalue()) for u in up_]  # 내용 해시로 보관, 읽기 전용
-                                if t_.strip() or files:
-                                    answers[qid] = {"text": t_.strip(), "files": files}
-                        except ValueError as e:
-                            st.error(f"첨부 파일을 받을 수 없습니다: {e}")
+                        if st.form_submit_button("회신 접수", type="primary"):
+                            do_submit(EventType.소명회신, {"work_id": iq, "text": text, "attachments": attach},
+                                      f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면)")
+                else:
+                    # 11/23: 질문마다 칸을 채우지 않는다. 자료를 올리면 AI가 서류 종류를 보고 어느 질문의 답인지 나누고,
+                    # 사람이 나눈 결과를 확인·수정한 뒤 접수한다 (docs/재배치계획.md 4-1)
+                    # 화면에는 대리점·입금 번호를 뺀 열린 문장으로, 같은 유형 질문(예: 입금계좌 Q2·Q3)은 한 줄로 묶어 보인다.
+                    # 저장된 질문(대리점 요청서에 나가는 구체 문장·번호)은 그대로다
+                    groups = {}
+                    for q in sorted(qs_, key=lambda q: GROUP_Q_ORDER.index(q["type"]) if q["type"] in GROUP_Q_ORDER
+                                    else len(GROUP_Q_ORDER)):  # 그룹 공통 질문을 앞에 고정 순서로, 이번 사유는 뒤에
+                        groups.setdefault(q["type"], []).append(q)
+                    # 화면에는 질문 번호를 보이지 않는다(11/23): 저장 번호(Q5 등)와 화면 순서가 어긋나지 않게. 문제 생기면 docs/재배치계획.md 4-3
+                    glabel = {t: GENERIC_Q.get(t, g[0]["text"]) for t, g in groups.items()}
+                    n_ans = sum(all(q["status"] == "답함" for q in g) for g in groups.values())
+                    with st.expander(f"물어본 질문 {len(groups)}개 (답함 {n_ans}개)"):
+                        for t, g in groups.items():
+                            k_ans = sum(q["status"] == "답함" for q in g)
+                            stt = "답함" if k_ans == len(g) else "일부 답함" if k_ans else "미답"
+                            st.markdown(f'{ui.chip(stt, "grn" if stt == "답함" else "yel")}'
+                                        f'{ui.chip("결정 항목", "gry") if any(q["trigger"] for q in g) else ""}'
+                                        f'{ui.esc(glabel[t])}', unsafe_allow_html=True)
+                    up_ = st.file_uploader("대리점이 보낸 회신 자료", type=sorted(x.lstrip(".") for x in attachments.ALLOWED),
+                                           accept_multiple_files=True, key=f"u-{iq}",
+                                           help=f"PDF·PNG·JPG·TXT, 한 파일 {attachments.MAX_BYTES // 1024 // 1024}MB. "
+                                                "여러 파일을 한꺼번에 올리면 AI가 파일마다 어느 질문의 답인지 나눕니다.")
+                    body = st.text_area("회신 본문 (선택)", key=f"body-{iq}", height=70,
+                                        placeholder="메일 본문처럼 글로 온 답이 있으면 붙여 넣으세요")
+                    sk = f"assign-{iq}"
+                    sig = (tuple(sorted(u.name for u in up_ or [])), body.strip())
+                    if st.session_state.get(sk, {}).get("sig") != sig:
+                        st.session_state.pop(sk, None)  # 자료가 바뀌면 이전 분류 결과는 버린다
+                    if sk not in st.session_state:
+                        if st.button("자료 분류", type="primary", key=f"classify-{iq}", disabled=not (up_ or body.strip())):
+                            try:
+                                refs = [attachments.save(u.name, u.getvalue()) for u in up_ or []]  # 내용 해시로 보관, 읽기 전용
+                            except ValueError as e:
+                                st.error(f"첨부 파일을 받을 수 없습니다: {e}")
+                            else:
+                                with st.spinner("AI가 자료를 읽고 질문에 나누는 중입니다"):
+                                    st.session_state[sk] = dict(ai.assign_files(qs_, refs, body), sig=sig)
+                                st.rerun()
+                    else:
+                        res = st.session_state[sk]
+                        opts = list(groups) + [ai.NO_MATCH]  # 고르는 단위 = 질문 유형(묶인 질문 모두에 답이 들어간다)
+                        type_of = {q["id"]: q["type"] for q in qs_}
+                        fmt = lambda x: x if x == ai.NO_MATCH else glabel[x][:50]
+                        if res["status"] in ("미연결", "실패"):
+                            st.warning("AI가 " + ("연결되지 않아" if res["status"] == "미연결" else "응답하지 않아")
+                                       + " 자료 내용을 읽지 못했습니다. 모두 결정 항목 질문에 넣었으니 직접 확인해 고르세요.")
                         else:
-                            payload = ({"work_id": iq, "answers": json.dumps(answers, ensure_ascii=False)} if qs_
-                                       else {"work_id": iq, "text": text, "attachments": attach})
-                            do_submit(EventType.소명회신, payload, f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면)")
+                            st.caption(f"AI가 나눈 결과 ({res['status']} · {res['model']}). 틀렸으면 고른 뒤 접수하세요.")
+                        picks = []
+                        for k, f in enumerate(res["files"]):
+                            c1, c2 = st.columns([3, 2])
+                            c1.markdown(f'📎 <b>{ui.esc(f["name"])}</b> {ui.chip(f["doc_type"], "gry")}'
+                                        f'<div class="w-small">{ui.esc(f["summary"]) or "내용 요약 없음"}</div>',
+                                        unsafe_allow_html=True)
+                            picks.append(c2.selectbox("질문", opts, index=opts.index(type_of.get(f["question"], ai.NO_MATCH)),
+                                                      format_func=fmt,
+                                                      key=f"pick-{iq}-{k}", label_visibility="collapsed"))
+                        text_q = type_of.get(res["text_question"], ai.NO_MATCH)
+                        if body.strip():
+                            c1, c2 = st.columns([3, 2])
+                            c1.markdown(f'✉️ <b>회신 본문</b><div class="w-small">{ui.esc(body.strip()[:80])}</div>',
+                                        unsafe_allow_html=True)
+                            text_q = c2.selectbox("본문 질문", opts, index=opts.index(text_q), format_func=fmt,
+                                                  key=f"pick-{iq}-body", label_visibility="collapsed")
+                        by_type = {}
+                        for f, t in zip(res["files"], picks):
+                            if t != ai.NO_MATCH:
+                                a = by_type.setdefault(t, {"text": [], "files": []})
+                                a["files"].append(f["ref"])
+                                if f["summary"]:
+                                    a["text"].append(f"{f['name']}: {f['summary']}")
+                        if body.strip() and text_q != ai.NO_MATCH:
+                            by_type.setdefault(text_q, {"text": [], "files": []})["text"].insert(0, body.strip())
+                        answers = {q["id"]: {"text": " / ".join(a["text"]), "files": a["files"]}  # 묶인 질문 모두에 같은 답
+                                   for t, a in by_type.items() for q in groups[t]}
+                        st.caption("답이 들어갈 질문: " + (" / ".join(glabel[t] for t in groups if t in by_type) or "없음")
+                                   + " · 나머지 질문은 '미답'으로 남습니다(G39).")
+                        c1, c2 = st.columns(2)
+                        if c1.button("회신 접수", type="primary", key=f"go-reply-{iq}", disabled=not answers, width="stretch"):
+                            st.session_state.pop(sk, None)
+                            do_submit(EventType.소명회신,
+                                      {"work_id": iq, "answers": json.dumps(answers, ensure_ascii=False)},
+                                      f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면, AI 질문 배정)")
+                        if c2.button("다시 분류", key=f"reclassify-{iq}", width="stretch"):
+                            st.session_state.pop(sk, None)
+                            st.rerun()
         closed = s.q("SELECT * FROM work_item WHERE kind='소명요청' AND status NOT IN ('열림','검토중','기한경과') ORDER BY work_id")
         with st.expander(f"끝난 소명 {len(closed)}건"):
             if closed:
@@ -787,24 +927,26 @@ elif page == PAGES[2]:
                              hide_index=True, width="stretch")
             else:
                 st.caption("아직 없습니다.")
-    with t3:
-        with st.container(border=True):
-            st.markdown(ui.head("은행 이체 결과가 왔나요? (회계팀)",
-                                "성공이면 지급완료, 실패면 지급실패로 바뀌고 이력에 남습니다. 지급예정인 건만 넣을 수 있습니다."),
+# ------------------------------------------------------------------ ⑤ 은행 이체 결과 (회계팀 전용)
+elif page == PAGES[6]:
+    ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
+    with st.container(border=True):
+        st.markdown(ui.head("은행 이체 결과가 왔나요? (회계팀)",
+                            "성공이면 지급완료, 실패면 지급실패로 바뀌고 이력에 남습니다. 지급예정인 건만 넣을 수 있습니다."),
+                    unsafe_allow_html=True)
+        if not ready:
+            st.info("지급예정인 장려금이 없습니다. 결재가 끝나고 남은 작업(채권 협의·소명·조건)이 없어야 지급예정이 됩니다.")
+        else:
+            st.markdown(ui.chip(f"지급예정 {len(ready)}건 · {ui.man(sum(r['amount'] for r in ready))}", "grn"),
                         unsafe_allow_html=True)
-            if not ready:
-                st.info("지급예정인 장려금이 없습니다. 결재가 끝나고 남은 작업(채권 협의·소명·조건)이 없어야 지급예정이 됩니다.")
-            else:
-                st.markdown(ui.chip(f"지급예정 {len(ready)}건 · {ui.man(sum(r['amount'] for r in ready))}", "grn"),
-                            unsafe_allow_html=True)
-                with st.form("bank", border=False):
-                    pick = st.multiselect("이체 결과를 넣을 건", [r["rebate_id"] for r in ready],
-                                          format_func=lambda x: next(f"{r['rebate_id']} · {r['agency_id']} · {ui.won(r['amount'])}"
-                                                                     for r in ready if r["rebate_id"] == x))
-                    result = st.radio("은행 회신", ["성공", "실패"], horizontal=True)
-                    if st.form_submit_button("회신 입력", type="primary"):
-                        do_submit(EventType.은행회신, {"rebate_ids": ";".join(pick), "result": result},
-                                  f"sales_rebate_payment_cv.csv#{';'.join(pick)}", f"은행 회신 {result} (모의, 화면)")
+            with st.form("bank", border=False):
+                pick = st.multiselect("이체 결과를 넣을 건", [r["rebate_id"] for r in ready],
+                                      format_func=lambda x: next(f"{r['rebate_id']} · {r['agency_id']} · {ui.won(r['amount'])}"
+                                                                 for r in ready if r["rebate_id"] == x))
+                result = st.radio("은행 회신", ["성공", "실패"], horizontal=True)
+                if st.form_submit_button("회신 입력", type="primary"):
+                    do_submit(EventType.은행회신, {"rebate_ids": ";".join(pick), "result": result},
+                              f"sales_rebate_payment_cv.csv#{';'.join(pick)}", f"은행 회신 {result} (모의, 화면)")
 
 # ------------------------------------------------------------------ ④ 장려금 조회
 elif page == PAGES[3]:
