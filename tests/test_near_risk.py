@@ -107,7 +107,8 @@ class TestTimingNearAndLimit(unittest.TestCase):
 
     def test_near_is_candidate(self):
         self.assertEqual(self.c[("D-033", "시점 위험")]["수준"], "근접")   # 52일 → 지급일 86일
-        self.assertEqual(self.c[("D-014", "시점 위험")]["수준"], "근접")   # 50일 → 84일
+        self.assertEqual(self.c[("D-023", "시점 위험")]["수준"], "근접")   # 53일 → 87일, 회수율 64%(강한 규모)와 겹침
+        self.assertNotIn(("D-014", "시점 위험"), self.c)  # 50일 → 84일, 다른 신호 없는 근접 단독은 후보 아님
         self.assertEqual(self.c[("D-048", "시점 위험")]["수준"], "초과")   # 73일 → 107일
 
     def test_scale_only_when_overlap_or_very_large(self):

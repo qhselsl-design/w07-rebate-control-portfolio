@@ -1665,13 +1665,21 @@ class Processor:
             cands.append({"유형": "관계 위험", "대리점": me,
                           "근거": f"{nm.b if me == nm.a else nm.a}와 {'·'.join(nm.matched)}만 같음(그룹 아님), "
                                   f"합산 200만원 초과 {len(over)}개월"})
-        # 규모 위험 거르기 (11/23): 다른 신호(시점·관계·지난 회차 반려·마스터 변경)와 겹치거나 NEAR_AR_LARGE배 이상일 때만
-        other = {c["대리점"] for c in cands if c["유형"] != "규모 위험"} | {
+        # 근처 신호 거르기 (11/23): 시점 '근접'과 규모는 혼자면 후보로 올리지 않는다(수치는 AI에 그대로 간다)
+        # - 근접: 관계 후보·지난 회차 반려·마스터 변경 또는 강한 규모(NEAR_AR_LARGE배 이상, 회수율 기준 미만)와 겹칠 때만
+        # - 규모: 시점(초과·근접 후보)·관계·반려·마스터 변경과 겹치거나 NEAR_AR_LARGE배 이상일 때만
+        def strong(a):
+            ar = rows[a].get("채권") or {}
+            return ((ar.get("이번 장려금 대비 배수") or 0) >= config.NEAR_AR_LARGE
+                    or (ar.get("회수율%") is not None and ar["회수율%"] < config.NEAR_COLLECT_PCT))
+        base = {c["대리점"] for c in cands if c["유형"] == "관계 위험"} | {
             a for a, r in rows.items() if r.get("마스터 변경") or any(x.get("원본 상태") == "반려" for x in r.get("회차", []))}
+        cands = [c for c in cands if c.get("수준") != "근접" or c["대리점"] in base or strong(c["대리점"])]
+        other = base | {c["대리점"] for c in cands if c["유형"] == "시점 위험"}
         cands = [c for c in cands if c["유형"] != "규모 위험" or c["대리점"] in other
                  or (rows[c["대리점"]]["채권"]["이번 장려금 대비 배수"] or 0) >= config.NEAR_AR_LARGE]
         return {"규칙 근처 후보": cands, "후보 기준": (
-            f"시점: 지급일({pay.isoformat()}) 기준 {config.OVERDUE_DAYS}일 초과, 또는 {config.NEAR_TIMING_MARGIN}일 안으로 근접 / "
+            f"시점: 지급일({pay.isoformat()}) 기준 {config.OVERDUE_DAYS}일 초과, 또는 {config.NEAR_TIMING_MARGIN}일 안으로 근접(다른 신호와 겹칠 때만) / "
             f"규모: 장려금의 {config.NEAR_AR_MULTIPLE:g}배 이상 또는 회수율 {config.NEAR_COLLECT_PCT}% 미만이면서 다른 신호와 겹침, "
             f"또는 {config.NEAR_AR_LARGE:g}배 이상 / 관계: 식별정보 1개만 같고 월 합산 200만원 초과 — 모두 [가정] G46")}
 
