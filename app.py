@@ -54,7 +54,9 @@ SCENES = [
      (2, "영업임원", "AP-0003")),
     ("③-1 사후검토", "이미 지급된 1~5월 G-01 15건 22,238,349원 → AI 사후검토 보고서(승인 당시 관계는 '확인할 수 없음'). "
                     "1~5월 전결 부서가 올리므로 이해충돌 표시", (2, "영업지원팀", "PR-0001")),
-    ("③-2 사후 결정", "관계 확인 회신 뒤 영업임원이 사후 승인 · 회수 협의 · 추가 확인 요청 중에서 결정", (2, "영업임원", "PR-0001")),
+    ("③-2 관계 확인 회신", "상신과 함께 대표자에게 1~5월 관계 확인 요청이 나갔습니다 → 회신 자료를 올리면 AI가 어느 질문의 답인지 "
+                         "나누고, 담당자가 확인한 뒤 접수합니다", (3, "영업지원팀", "PR-0001")),
+    ("③-3 사후 결정", "관계 확인 회신 뒤 영업임원이 사후 승인 · 회수 협의 · 추가 확인 요청 중에서 결정", (2, "영업임원", "PR-0001")),
     ("마무리", "정상 19건은 한 번에, 예외는 정확하게 — 모든 판정·추천·결정은 이력으로 남습니다", (5, "영업지원팀", None)),
     ("(질문) 정상 일괄", "표시가 하나도 없는 정상 19건(16,353,042원)은 영업지원팀이 한 번에 승인 → 지급예정", (2, "영업지원팀", "AP-0001")),
     ("(질문) 확인할 점", "규칙에는 안 걸리지만 AI가 지난 회차·마스터 변경에서 찾은 확인할 점 (D-018)", (2, "영업지원팀", "AP-0002")),
@@ -89,8 +91,31 @@ def ai_of(s, wid: str):
 def go(page: str, **state) -> None:
     """화면 이동. 메뉴 위젯이 이미 그려진 뒤에는 page 값을 바꿀 수 없으므로
     이동할 곳을 적어 두고 다음 실행 맨 앞(위젯을 그리기 전)에 반영한다."""
-    st.session_state._goto = {**({"extra": page} if page in EXTRA else {"page": page, "extra": None}), **state}
+    st.session_state._goto = {**({"extra": page} if page in EXTRA else {"page": page, "extra": None}),
+                              **({} if page == PAGES[2] else {"reply_focus": False}), **state}
     st.rerun()
+
+
+def reply_iq_for(s, wid: str):
+    """사후검토(PR)의 관계 확인 소명 중 아직 열린 것 (회신 영역 바로가기용)."""
+    d = json.loads(s.work(wid)["detail"])
+    return next((iq for iq in reversed(d.get("관계 확인", []))
+                 if WorkStatus(s.work(iq)["status"]) in OPEN_WORK), None)
+
+
+def go_reply(iq: str) -> None:
+    """③ 사건 입력의 소명 회신 영역을 맨 위로 열고 그 소명을 미리 골라 둔다 (11/23)."""
+    go(PAGES[2], reply_iq=iq, reply_focus=True, role=config.TEAM_SALES_SUPPORT)
+
+
+def scene_target(nav) -> dict:
+    """장면 바로가기의 작업 지정. ③ 사건 입력이면 그 사후검토(PR)·소명의 회신 영역을 맨 위로 연다 (11/23)."""
+    if not nav[2]:
+        return {}
+    if nav[0] == 3:
+        iq = reply_iq_for(s, nav[2]) if nav[2].startswith("PR-") else nav[2]
+        return {"reply_iq": iq, "reply_focus": True} if iq else {}
+    return {"work": nav[2]}
 
 
 def do_submit(event_type: EventType, payload: dict, ref: str, reason: str, **kw) -> None:
@@ -172,7 +197,7 @@ with st.sidebar:
     menus = MENU + ROLE_MENU.get(role, [])
     if st.session_state.page not in menus:
         st.session_state.page = PAGES[0]
-    menu = st.radio("메뉴", menus, key="page", on_change=lambda: st.session_state.update(extra=None))
+    menu = st.radio("메뉴", menus, key="page", on_change=lambda: st.session_state.update(extra=None, reply_focus=False))
     page = st.session_state.get("extra") or menu
     st.divider()
     st.markdown("### 📅 업무일")
@@ -191,11 +216,11 @@ with st.sidebar:
     nav = SCENE_NAV[scene]
     c1, c2 = st.columns(2)
     if nav and c1.button("이 장면 화면", width="stretch", help="장면에 맞는 메뉴·역할·작업을 엽니다"):
-        go(PAGES[nav[0] - 1], role=nav[1], **({"work": nav[2]} if nav[2] else {}))
+        go(PAGES[nav[0] - 1], role=nav[1], **scene_target(nav))
     i = names.index(scene)
     if i + 1 < len(names) and c2.button("다음 장면 ▶", width="stretch"):
         nxt_nav = SCENE_NAV[names[i + 1]]
-        extra = {"role": nxt_nav[1], **({"work": nxt_nav[2]} if nxt_nav[2] else {})} if nxt_nav else {}
+        extra = {"role": nxt_nav[1], **scene_target(nxt_nav)} if nxt_nav else {}
         go(PAGES[nxt_nav[0] - 1] if nxt_nav else page, scene=names[i + 1], **extra)
     n_input = sum(1 for _ in open(config.SESSION_FILE, encoding="utf-8")) - 1 if config.SESSION_FILE.exists() else 0
     st.caption(f"시연 입력 **{n_input}건** · 업무일 {today:%m/%d}" + (" · 원본 적재 직후 상태" if not n_input else ""))
@@ -323,6 +348,9 @@ elif page == PAGES[1]:
                     unsafe_allow_html=True)
     st.markdown(f'<div class="w-small">{wid} · 담당: {w["assignee"]} '
                 f'{ui.due_chip(w["due_date"], today, is_open)}</div>', unsafe_allow_html=True)
+    if kind == WorkKind.사후검토 and d.get("단계") == "회신 대기" and reply_iq_for(s, wid):  # 11/23 회신 영역 바로가기
+        if st.button(f"관계 확인 회신 넣으러 가기 ▸ ({reply_iq_for(s, wid)})", key=f"to-reply-{wid}"):
+            go_reply(reply_iq_for(s, wid))
 
     if kind == WorkKind.승인:  # 결재선은 한 줄로 (C12: 한도 초과 = 영업지원팀 상신 → 영업임원 승인)
         two_step = final_approver(w) != config.TEAM_SALES_SUPPORT
@@ -674,7 +702,12 @@ elif page == PAGES[2]:
                         "모든 입력은 사건으로 기록됩니다. 발생일·접수일·적용일이 남고, 처리기가 거부하면 아무것도 기록하지 않습니다."),
                 unsafe_allow_html=True)
     iqs = [w for w in s.open_works() if w["kind"] == WorkKind.소명요청]
-    t1, t2 = st.tabs(["대리점 정보 변경", f"소명 회신 접수 ({len(iqs)})"])  # 은행 이체 결과는 회계팀 전용 메뉴 ⑤로 옮김
+    # 11/23: 탭 없이 한 화면 — 둘 다 영업지원팀 입력이고, 정정 → 소명 → 회신 순서로 위에서 아래로 이어진다.
+    # 은행 이체 결과는 회계팀 전용 메뉴 ⑤로 옮김
+    if st.session_state.get("reply_focus"):  # 사후검토 등에서 '회신 넣으러 가기'로 왔으면 회신 영역을 맨 위에
+        t2, t1 = st.container(), st.container()
+    else:
+        t1, t2 = st.container(), st.container()
     with t1:
         names = {"bank_account": "정산계좌", "address": "주소", "representative": "대표자"}
         cols_of = {"bank_account": "bank_account_no", "address": "address", "representative": "representative_name"}
@@ -738,75 +771,7 @@ elif page == PAGES[2]:
                         do_submit(EventType.마스터정정, {"agency_id": aid, cols_of[field]: value}, f"m_agency_cv.csv#{aid}",
                                   reason, occurred=occurred, effective=effective)
 
-        # ---------- 정정 뒤 흐름을 한 화면에서 따라간다: 소명 요청 → 대리점 회신 → AI 분류 → 영업지원팀 검토 (11/23)
-        # 회신까지의 시차는 글로만 보여 준다. 업무일을 넘기면 다른 작업 기한이 움직여 시연 장면이 바뀌기 때문이다.
-        if fixes:
-            fix_ids = {a.event_id for a in fixes}
-            flow = [w for w in s.q("SELECT * FROM work_item WHERE kind='소명요청' ORDER BY work_id")
-                    if fix_ids & set(json.loads(w["detail"]).get("correction_events") or [])]
-            with st.container(border=True):
-                st.markdown(ui.head(f"{aid} 정정 뒤 진행",
-                                    "정정 접수 → 소명 요청 → 대리점 회신 → AI 분류 → 영업지원팀 검토 순서로 이어집니다."),
-                            unsafe_allow_html=True)
-                st.markdown(f'{ui.chip("① 정정 접수", "grn")} {", ".join(sorted(fix_ids))}', unsafe_allow_html=True)
-                if not flow:
-                    st.info("이 정정으로는 소명 요청이 생기지 않았습니다. 관련자 그룹에서 빠지게 되는 변경일 때만 "
-                            "보류 + 소명 요청이 생깁니다(R9).")
-                ev_dir = config.APP_DIR / "data" / "mock" / "evidence"
-                for w in flow:
-                    wid_, d_ = w["work_id"], json.loads(w["detail"])
-                    is_open = w["status"] in (WorkStatus.열림, WorkStatus.기한경과)
-                    qs_ = d_.get("questions", [])
-                    answered = [q for q in qs_ if q["status"] == "답함"]
-                    st.divider()
-                    st.markdown(f'{ui.chip("② 소명 요청", "grn")} <b>{ui.esc(ui.name(w))}</b> '
-                                f'{ui.due_chip(w["due_date"], today, w["status"] in OPEN_WORK)} {ui.status_chip(w["status"])}'
-                                f'<div class="w-small">기한 {w["due_date"]} · {ui.esc(d_.get("reason", ""))}</div>',
-                                unsafe_allow_html=True)
-                    if ui.run_line(d_, today):
-                        st.caption(ui.run_line(d_, today))
-                    if answered or d_.get("replies"):
-                        files = [f for q in answered for f in q["files"]] or \
-                                [f for rp in d_.get("replies", []) for f in rp.get("attachments", [])]
-                        st.markdown(f'{ui.chip("③ 대리점 회신", "grn")} 질문 {len(qs_)}개 중 {len(answered)}개 답함 · 증빙 '
-                                    f'{ui.esc(", ".join(attachments.display(f) for f in files)) or "없음"}',
-                                    unsafe_allow_html=True)
-                    elif is_open:
-                        st.markdown(f'{ui.chip("③ 대리점 회신 대기", "yel")} '
-                                    f'<span class="w-sub">실제로는 대리점이 자료를 준비해 회신하기까지 며칠 걸립니다'
-                                    f'(기한 {w["due_date"]}). 시연에서는 업무일을 넘기지 않고 바로 회신을 넣습니다.</span>',
-                                    unsafe_allow_html=True)
-                        c1, c2 = st.columns([3, 2])
-                        pick_ev = c1.radio("회신에 붙일 증빙", ["증빙A.pdf", "증빙B.pdf", "증빙 없이"], horizontal=True,
-                                           key=f"ev-{wid_}", help="증빙A: 계좌가 정정 값과 같음 · 증빙B: 계좌 끝자리·개설일이 다름")
-                        if c2.button("회신 도착 (모의)", type="primary", key=f"arrive-{wid_}", width="stretch"):
-                            refs = [] if pick_ev == "증빙 없이" else [attachments.save_file(ev_dir / pick_ev)]
-                            if qs_:
-                                answers = {q["id"]: {"text": "거래 은행 변경. 동일 대표가 운영하는 별도 법인"
-                                                     if q["type"] == "정보변경" else "요청하신 자료를 다시 제출합니다",
-                                                     "files": refs}
-                                           for q in qs_ if q["trigger"]}
-                                payload = {"work_id": wid_, "answers": json.dumps(answers, ensure_ascii=False)}
-                            else:
-                                payload = {"work_id": wid_, "text": "거래 은행 변경. 동일 대표가 운영하는 별도 법인",
-                                           "attachments": ";".join(refs)}
-                            do_submit(EventType.소명회신, payload, f"work_item#{wid_}", f"{wid_} 소명 회신 (모의, 정정 화면)")
-                        st.caption("질문마다 답을 다르게 넣거나 다른 파일을 올리려면 '소명 회신 접수' 탭을 쓰세요.")
-                        continue
-                    r_ = ai_of(s, wid_) if (answered or d_.get("replies")) else None
-                    if w["decision"]:
-                        st.markdown(f'{ui.chip("④ 검토 끝", "grn")} 결정 <b>{ui.esc(w["decision"])}</b> · '
-                                    f'{ui.esc(w["decided_by"] or "")}' + (f' · 사유: {ui.esc(w["note"])}' if w["note"] else ""),
-                                    unsafe_allow_html=True)
-                    elif w["status"] in OPEN_WORK:
-                        c1, c2 = st.columns([3, 2])
-                        rec = (ui.chip(f"AI 추천 {r_['recommendation']}", ui.rec_color(r_["recommendation"]))
-                               if r_ else ui.chip("AI 분류 없음", "gry"))
-                        c1.markdown(f'{ui.chip("④ 영업지원팀 검토", "yel")} {rec}'
-                                    f'<div class="w-small">결정은 사람이 합니다 (검토 기한 2영업일)</div>',
-                                    unsafe_allow_html=True)
-                        if c2.button("② 결재·작업에서 검토 ▸", key=f"review-{wid_}", width="stretch"):
-                            go(PAGES[1], work=wid_, role=w["assignee"])
+
     with t2:
         with st.container(border=True):
             st.markdown(ui.head("대리점 소명 회신을 받았나요?",
@@ -815,7 +780,9 @@ elif page == PAGES[2]:
             if not iqs:
                 st.info("지금 열린 소명 요청이 없습니다. 소명 요청은 대리점 정보 변경(R9)이나 결재에서 건별 보류를 고를 때 생깁니다.")
             else:
-                iq = st.selectbox("어느 소명 요청의 회신인가요?", [w["work_id"] for w in iqs],
+                if st.session_state.get("reply_iq") not in [w["work_id"] for w in iqs]:
+                    st.session_state.pop("reply_iq", None)  # 닫힌 소명이 남아 있으면 첫 소명으로
+                iq = st.selectbox("어느 소명 요청의 회신인가요?", [w["work_id"] for w in iqs], key="reply_iq",
                                   format_func=lambda x: next(f"{ui.name(w)} · 기한 {w['due_date']}"
                                                              for w in iqs if w["work_id"] == x))
                 w_iq = s.work(iq)
