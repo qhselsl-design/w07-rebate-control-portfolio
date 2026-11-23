@@ -230,6 +230,28 @@ class TestFinal(unittest.TestCase):
         self.assertIn("이미 90일 초과 규칙", dropped[0]["why"])
 
 
+class TestRelationHoldQuestion(unittest.TestCase):
+    """AI가 관계 위험으로 짚은 건을 보류하면 '실적 근거'가 아니라 대표자 정보 확인을 묻는다(G46 ⑩). 내부 판단은 안 나감(C16)."""
+
+    def test_question_type(self):
+        from unittest import mock
+        from w07 import ai, report
+
+        def fake(hist):
+            f = [{"agency": "D-041", "kind": "관계 위험", "point": "p", "evidence": "e", "check": "c"}]
+            return {"status": "AI", "findings": f if any(r["대리점"] == "D-041" for r in hist["대리점 이력"]) else [],
+                    "dropped": [], "scope": "", "model": "m", "key": "k", "final": {}}
+        hold = decide(2, "AP-0001", "승인", "영업지원팀", items="RB-00198=보류;*=통과", note="대표자 확인")
+        with mock.patch.object(ai, "find_points", fake):
+            s = build(hold)
+        iq = next(w for w in s.open_works() if w["kind"] == "소명요청")
+        q = s.detail(iq["work_id"])["questions"]
+        self.assertEqual([x["type"] for x in q], ["관계확인"])
+        self.assertIn("대표자 정보 확인", q[0]["text"])
+        self.assertNotIn("D-034", q[0]["text"])
+        self.assertEqual(report.letter_hits(report.inquiry_letter(s, iq["work_id"])), [])
+
+
 class TestScreen(unittest.TestCase):
     def test_candidates_shown_without_ai(self):
         s = build()

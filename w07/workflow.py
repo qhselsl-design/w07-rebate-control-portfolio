@@ -578,8 +578,9 @@ class Processor:
             for rid, v in results.items():
                 if v == ItemResult.보류:
                     held[self.s.claim(rid)["agency_id"]].append(rid)
+            rel = self._ai_relation_agencies(wid)
             for aid, rids in sorted(held.items()):
-                self._open_inquiry(aid, "건별보류", rids, f"{wid} 건별 보류: {note}", parent=wid)
+                self._open_inquiry(aid, "관계확인" if aid in rel else "건별보류", rids, f"{wid} 건별 보류: {note}", parent=wid)
             by_cond = defaultdict(list)  # G46 건별 조건 (11/23): 승인하되 그 건만 조건 이행 확인 뒤 지급
             for l in lines:
                 for c_ in item_cond.get(l["rebate_id"], []):
@@ -686,8 +687,10 @@ class Processor:
             if v == ItemResult.보류:
                 self.s.exclude_line(wid, rid, f"상신 단계 보류: {note}")
                 held[self.s.claim(rid)["agency_id"]].append(rid)
+        rel = self._ai_relation_agencies(wid)
         for aid, rids in sorted(held.items()):
-            self._open_inquiry(aid, "건별보류", rids, f"{wid} 상신 단계 건별 보류: {note}", parent=wid)
+            self._open_inquiry(aid, "관계확인" if aid in rel else "건별보류", rids,
+                               f"{wid} 상신 단계 건별 보류: {note}", parent=wid)
         passed = sum(1 for v in results.values() if v == ItemResult.통과)
         self.s.audit(Actor.사람, by, "결정: 상신", "작업", wid, None, Decision.상신.value, "C12",
                      f"{passed}건 {to}에게 상신" + (f" · {note}" if note else ""))
@@ -751,6 +754,12 @@ class Processor:
             if rids:
                 evals = [dict(self.s.claim_eval(r)) | {"amount": self.s.claim(r)["amount"]} for r in rids]
                 self._ai(wid, "승인", self._approval_facts(w["title"], evals))
+
+    def _ai_relation_agencies(self, wid: str) -> set[str]:
+        """이 결재의 최신 AI 확인할 점에서 관계 위험으로 짚은 대리점 (보류 시 '관계확인' 질문으로, G46)."""
+        r = self.s.one("SELECT findings_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))
+        return {
+            f["agency"] for f in (json.loads(r["findings_json"]) if r else []) if f.get("kind") == "관계 위험"}
 
     def _parse_item_conditions(self, wid: str, text: str, results: dict, decision: Decision) -> dict[str, list[str]]:
         """G46 건별 조건 (11/23): 'RB-00198=대표자 동일인 확인;RB-00184=채권관리팀 회수 계획 확인'.
