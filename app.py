@@ -149,7 +149,7 @@ with st.sidebar:
     mine = [w for w in s.open_works() if w["assignee"] == role]
     st.caption(f"{role}의 할 일 **{len(mine)}건**")
     for w in mine[:6]:
-        if st.button(f"{w['work_id']} · {w['title'][:22]}", key=f"mine-{w['work_id']}", width="stretch"):
+        if st.button(ui.readable(w['title'])[:24], key=f"mine-{w['work_id']}", width="stretch"):
             go(PAGES[1], work=w["work_id"])
     st.divider()
     page = st.radio("메뉴", PAGES, key="page")
@@ -219,7 +219,7 @@ if page == PAGES[0]:
             ai_part = (" · AI 추천 " + ui.chip(f"{r['recommendation']} · 확신 {r['rec_conf']}", ui.rec_color(r["recommendation"])))
         with st.container(border=True):
             c1, c2 = st.columns([6, 1], vertical_alignment="center")
-            c1.markdown(f'{ui.due_chip(w["due_date"], today)} <span class="w-title">{ui.esc(ui.headline(w))}</span>'
+            c1.markdown(f'{ui.due_chip(w["due_date"], today)} <span class="w-title">{ui.esc(ui.headline(w))}</span> <span class="w-small">{wid_}</span>'
                         f'<div class="w-sub">할 일: {ui.esc(ui.todo(w))} · {ui.man(amt_)} ({n_}건){ai_part}</div>',
                         unsafe_allow_html=True)
             if c2.button("열기", key=f"open-{wid_}", width="stretch"):
@@ -254,7 +254,7 @@ if page == PAGES[0]:
         for w in opened:
             n_, amt_ = work_amount(s, w["work_id"])
             r = ai_of(s, w["work_id"])
-            rows.append({"작업": w["work_id"], "제목": w["title"], "담당": w["assignee"], "금액": ui.man(amt_), "_amt": amt_,
+            rows.append({"작업": w["work_id"], "제목": ui.readable(w["title"]), "담당": w["assignee"], "금액": ui.man(amt_), "_amt": amt_,
                          "기한": w["due_date"], "D-day": dday(w["due_date"], today), "상태": w["status"],
                          "추천": ((("규칙 " if r["source"] == "시스템 규칙" else "AI ") + r["recommendation"]) if r else ""),
                          "AI 신뢰도": ("-" if r["source"] == "시스템 규칙" else f"사실 {r['fact_conf']} · 권고 {r['rec_conf']}") if r else ""})
@@ -279,7 +279,7 @@ elif page == PAGES[1]:
     if top[0].button("← 할 일 목록"):
         go(PAGES[0])
     wid = top[1].selectbox("작업", ids, key="work", label_visibility="collapsed",
-                           format_func=lambda x: next(f"{w['work_id']} · {w['title']} [{w['status']}]" for w in works if w["work_id"] == x))
+                           format_func=lambda x: next(f"{ui.name(w)} [{w['status']}]" for w in works if w["work_id"] == x))
     w = s.work(wid)
     d = json.loads(w["detail"])
     kind = WorkKind(w["kind"])
@@ -718,7 +718,7 @@ elif page == PAGES[2]:
                 st.info("지금 열린 소명 요청이 없습니다. 소명 요청은 대리점 정보 변경(R9)이나 결재에서 건별 보류를 고를 때 생깁니다.")
             else:
                 iq = st.selectbox("어느 소명 요청의 회신인가요?", [w["work_id"] for w in iqs],
-                                  format_func=lambda x: next(f"{w['work_id']} · {w['title']} · 기한 {w['due_date']}"
+                                  format_func=lambda x: next(f"{ui.name(w)} · 기한 {w['due_date']}"
                                                              for w in iqs if w["work_id"] == x))
                 w_iq = s.work(iq)
                 d_iq = json.loads(w_iq["detail"])
@@ -768,7 +768,7 @@ elif page == PAGES[2]:
         closed = s.q("SELECT * FROM work_item WHERE kind='소명요청' AND status NOT IN ('열림','검토중','기한경과') ORDER BY work_id")
         with st.expander(f"끝난 소명 {len(closed)}건"):
             if closed:
-                st.dataframe(pd.DataFrame([{"작업": x["work_id"], "제목": x["title"], "결정": x["decision"] or x["status"],
+                st.dataframe(pd.DataFrame([{"작업": x["work_id"], "제목": ui.readable(x["title"]), "결정": x["decision"] or x["status"],
                                             "결정자": x["decided_by"] or "", "사유": x["note"] or ""} for x in closed]),
                              hide_index=True, width="stretch")
             else:
@@ -824,7 +824,7 @@ elif page == PAGES[3]:
         is_open_ = WorkStatus(x["status"]) in OPEN_WORK
         c1, c2 = st.columns([6, 1], vertical_alignment="center")
         c1.markdown(f'{ui.due_chip(x["due_date"], today, is_open_)} {ui.status_chip(x["status"]) if not is_open_ else ""}'
-                    f'<b>{x["work_id"]}</b> · {ui.esc(x["title"])}'
+                    f'<b>{ui.esc(ui.readable(x["title"]))}</b> <span class="w-small">{x["work_id"]}</span>'
                     + (f' <span class="w-small">건별 결과 {ui.esc(x["result"])}</span>' if x["result"] else ""),
                     unsafe_allow_html=True)
         if c2.button("열기", key=f"rw-{x['work_id']}", width="stretch"):

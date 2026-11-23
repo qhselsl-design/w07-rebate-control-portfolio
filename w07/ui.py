@@ -146,8 +146,35 @@ def replied(d: dict) -> bool:
     return bool(d.get("replies")) and not d.get("다시 요청")
 
 
+_WID = re.compile(r"\b(?:AP|IQ|CO|PR|CD|ES)-\d{4}\b")
+_GID = re.compile(r"\bG-0*(\d+)\b")
+_YM = re.compile(r"\b20\d\d-(\d\d)\b")
+_KIND_WORD = {"AP": "결재", "IQ": "소명", "CO": "채권 협의", "PR": "사후검토", "CD": "조건 확인", "ES": "에스컬레이션"}
+
+
+def readable(text: str) -> str:
+    """화면용 이름 (11/23): 저장된 제목·번호는 그대로 두고 보여 줄 때만 바꾼다.
+    G-01 → 관련자 그룹 1, 2026-06 → 6월, 제목 앞의 작업 번호 → 무엇의 작업인지."""
+    t = _GID.sub(lambda m: f"관련자 그룹 {int(m.group(1))} ·", text or "")
+    t = _YM.sub(lambda m: f"{int(m.group(1))}월", t)
+    t = re.sub(r"^((?:AP|IQ|CO|PR|CD|ES)-\d{4})\s*", lambda m: _KIND_WORD[m.group(1)[:2]] + " ", t)
+    t = _WID.sub(lambda m: _KIND_WORD[m.group(0)[:2]], t)
+    t = re.sub(r"(\d+월)~(\d+월)", lambda m: f"{m.group(1)[:-1]}~{m.group(2)}", t)
+    t = re.sub(r"(\S+) \1", r"\1", t).replace("· ·", "·").replace("· (", "(")
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
+def name(w) -> str:
+    """작업 이름 + 작게 붙일 번호 (목록·선택 상자용)."""
+    return f"{readable(w['title'])} · {w['work_id']}"
+
+
 def headline(w) -> str:
     """할 일 카드 제목: 무엇이 왔나."""
+    return readable(_headline(w))
+
+
+def _headline(w) -> str:
     d = detail(w)
     kind = WorkKind(w["kind"])
     if kind == WorkKind.소명요청 and replied(d):
