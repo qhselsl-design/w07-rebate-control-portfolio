@@ -543,8 +543,8 @@ elif page == PAGES[1]:
             claim_ids = [l["rebate_id"] for l in lines if l["result"] != "제외"]
             # 건 선택 칸은 대리점으로 보이게 (11/23): D-041 금강상사41 · 6월 · 902,052원
             # 장려금 번호(RB-)는 담당자에게 의미가 없어 뺐다(건별 목록 표·이력에는 남음). 월로 같은 대리점의 여러 달을 구분
-            rid_label = {l["rebate_id"]: f'{l["agency_id"]} {ag_names.get(l["agency_id"], "")} · '
-                                         f'{int(l["period_ym"][5:])}월 · {ui.won(l["amount"])}' for l in lines}
+            rid_label = {l["rebate_id"]: f'{ag_names.get(l["agency_id"], l["agency_id"])} · {int(l["period_ym"][5:])}월 · '
+                                         f'{ui.won(l["amount"])}  ({l["agency_id"]})' for l in lines}  # 번호는 뒤로(글자 칸이라 작게 못 함)
             item_cond = {}
             if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
                 with st.expander("건별로 다르게 처리 (보류·조건·반려) — 고르지 않은 건은 모두 통과"
@@ -696,7 +696,7 @@ elif page == PAGES[1]:
             listed_above = True  # 건별 목록이 연결 건 전체를 겸한다 (같은 건을 두 번 보여 주지 않게)
             has_result = any(l["result"] for l in lines)
             with st.expander(f"건별 목록 ({len(lines)}건)"):
-                st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": f'{l["agency_id"]} {ag_names.get(l["agency_id"], "")}'.strip(), "금액": ui.won(l["amount"]),
+                st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": f'{ag_names.get(l["agency_id"], "")} ({l["agency_id"]})'.strip(), "금액": ui.won(l["amount"]),
                                             "표시": ui.flags(evals[l["rebate_id"]]["flags"]), "현재 상태": l["cstatus"],
                                             **({"건별 결과": l["result"] or ""} if has_result else {})} for l in lines]),
                              hide_index=True, width="stretch", height=min(38 + 35 * len(lines), 260))

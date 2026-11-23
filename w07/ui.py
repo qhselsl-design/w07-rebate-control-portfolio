@@ -336,7 +336,9 @@ LIMIT_WORDS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별
 def who(aid: str, names: dict | None) -> str:
     """대리점 번호 + 상호 (11/23: 확인할 점에서 어떤 거래처인지 보이게). 상호는 화면에만, AI에는 보내지 않음(G35)."""
     nm = (names or {}).get(aid)
-    return f'<b>{esc(aid)}</b>' + (f' {esc(nm)}' if nm else "")
+    if not nm:
+        return f'<b>{esc(aid)}</b>'
+    return f'<b>{esc(nm)}</b> <span style="font-size:0.75em;color:#9a9a95">{esc(aid)}</span>'  # 번호는 작고 흐리게(11/23)
 
 
 def points_html(row, names: dict | None = None) -> str:
