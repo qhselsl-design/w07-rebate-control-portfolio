@@ -22,21 +22,32 @@ st.markdown(ui.CSS, unsafe_allow_html=True)
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "내부통제담당"]
 PAGES = ["① 오늘 할 일", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "⑤ 이력", "⑥ 원천 데이터"]
+# 1차 발표 시연(5분 중 약 2.5분) 3장면 + 질의응답용. (이름, 머리 안내문, 바로가기: (메뉴 번호, 역할, 작업)) — 11/23
 SCENES = [
-    ("—", ""),
-    ("표지", "W07 관련 거래처·판매장려금 지급통제 — 정상은 빠르게, 예외는 정확하게"),
-    ("S1-1 접수", "7/1 6월 장려금 40건 접수 → 규칙 판정으로 정상 19건 · 예외 18건 · G-01 영업임원 3건 · 채권 협의 21건으로 자동 분류"),
-    ("S1-2 정상 일괄", "표시가 하나도 없는 정상 19건은 영업지원팀이 한 번에 승인 → 바로 지급예정"),
-    ("S1-3 예외 결재", "G-01(대표자·주소·계좌 공유) 3건 합산 3,888,097원 > 200만원 → 영업지원팀이 검토·상신하고 영업임원이 승인 (원본 '영업지원팀 경유')"),
-    ("S1-4 권한 분리", "영업지원팀은 한도 초과 건을 승인할 수 없고 상신만 가능. 권한 없는 결정은 시스템이 거부하고 아무것도 기록하지 않음"),
-    ("S1-5 다른 부서", "90일 초과 연체 대리점 21건은 채권관리팀 일괄 협의 + 대리점별 상계 계산 (승인과 동시 진행)"),
-    ("S1-6 지급", "남은 작업 0 + 현재 판정에 대한 승인 → 지급예정 → 회계팀 은행회신으로 지급완료"),
-    ("S2-1 정정", "G-01 구성원 D-037이 정산계좌를 바꿈 → 일치 항목이 줄어도 R9가 변경 전 그룹을 유지하고 보류 + 소명 요청"),
-    ("S2-2 소명", "대리점 회신 접수 → AI가 '추가자료 요청'을 추천 → 담당자가 판단(변경 사유 확인 = 합산 유지)"),
-    ("S2-3 재판정", "판정을 다시 돌려 무엇이 바뀌었는지 이력으로 남김. 영업임원 결재는 그대로"),
-    ("S3 기한", "아무도 처리하지 않으면? 기한이 지나면 기한경과 + 상위자 에스컬레이션, 지급은 계속 막힘"),
-    ("마무리", "규칙은 시스템이, 1차 판단은 AI가, 최종 결정은 권한 있는 사람이 — 모든 과정은 이력으로"),
+    ("—", "", None),
+    ("표지", "W07 판매장려금 지급통제 — 정상은 빠르게, 예외는 정확하게. 규칙은 코드가 판정하고, AI는 확인할 점과 추천을 내고, "
+            "결정은 권한 있는 사람이 합니다", (1, "영업지원팀", None)),
+    ("①-1 G-01 상신", "대표자·주소·계좌를 공유한 3개 대리점을 한 그룹(G-01)으로 묶으면 6월 합산 3,888,097원 > 200만원 → 영업임원 결재. "
+                     "영업지원팀은 규칙 추천과 AI가 찾은 확인할 점을 보고 상신만 합니다", (2, "영업지원팀", "AP-0003")),
+    ("①-2 G-01 결정", "영업임원은 사실 확인을 체크한 뒤 승인·조건부 승인·보류·반려 중에서 결정합니다. 결정 근거는 모두 이력으로 남습니다",
+     (2, "영업임원", "AP-0003")),
+    ("②-1 정보 정정", "G-01의 D-037이 정산계좌를 바꿈 → 일치 항목이 줄어도 변경 전 그룹을 유지하고(R9) 그룹 합본 소명 요청 1건",
+     (3, "영업지원팀", None)),
+    ("②-2 증빙 대조", "회신 증빙의 계좌를 코드가 정정 값과 대조 → 처음 다르면 '추가자료 요청', 다시 다르면 '불인정' 추천 (G44)",
+     (2, "영업지원팀", "IQ-0001")),
+    ("②-3 결재 복귀", "불인정은 반려가 아닙니다 → 원래 결재로 돌아가 '회사 직접 확인' 조건부 승인 또는 반려만 가능 (G40)",
+     (2, "영업임원", "AP-0003")),
+    ("③-1 사후검토", "이미 지급된 1~5월 G-01 15건 22,238,349원 → AI 사후검토 보고서(승인 당시 관계는 '확인할 수 없음'). "
+                    "1~5월 전결 부서가 올리므로 이해충돌 표시", (2, "영업지원팀", "PR-0001")),
+    ("③-2 사후 결정", "관계 확인 회신 뒤 영업임원이 사후 승인 · 회수 협의 · 추가 확인 요청 중에서 결정", (2, "영업임원", "PR-0001")),
+    ("마무리", "정상 19건은 한 번에, 예외는 정확하게 — 모든 판정·추천·결정은 이력으로 남습니다", (5, "영업지원팀", None)),
+    ("(질문) 정상 일괄", "표시가 하나도 없는 정상 19건(16,353,042원)은 영업지원팀이 한 번에 승인 → 지급예정", (2, "영업지원팀", "AP-0001")),
+    ("(질문) 확인할 점", "규칙에는 안 걸리지만 AI가 지난 회차·마스터 변경에서 찾은 확인할 점 (D-018)", (2, "영업지원팀", "AP-0002")),
+    ("(질문) 결재 보류", "영업임원 보류 → 대리점별 확인 요청 → 회신이 끝나면 같은 결재자에게 복귀 (G41)", (2, "영업임원", "AP-0003")),
+    ("(질문) 지급 회차", "소명 기한 = 5영업일과 다음 지급 회차 마감 중 빠른 날 → 월말 요청은 기한이 당겨짐 (G43)", (2, "영업지원팀", "IQ-0001")),
 ]
+SCENE_TEXT = {n: t for n, t, _ in SCENES}
+SCENE_NAV = {n: v for n, _, v in SCENES}
 
 
 def won(n) -> str:
@@ -127,7 +138,7 @@ if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work
         st.session_state.role = qp["role"]
     if qp.get("work"):
         st.session_state.work = qp["work"]
-    if qp.get("scene") in dict(SCENES):
+    if qp.get("scene") in SCENE_TEXT:
         st.session_state.scene = qp["scene"]
     st.session_state._qp_done = True
 
@@ -152,14 +163,28 @@ with st.sidebar:
         to = st.date_input("새 업무일", value=add_bdays(today, 6), min_value=add_bdays(today, 1))
         if st.button("이 날짜로 진행", width="stretch"):
             do_submit(EventType.날짜진행, {"to": to.isoformat()}, "-", f"업무일을 {to}로 진행", received=to)
-    with st.expander("처음으로 (7/1)"):
-        st.caption("시연 입력을 보관 폴더로 옮기고(지우지 않음) 원본 적재 직후로 돌아갑니다.")
-        if st.button("초기화", width="stretch"):
-            moved = session.reset()
-            st.session_state.flash = ("ok", session.Effects("초기화"), "초기화" + (f" · 보관 {moved.name}" if moved else ""))
-            st.rerun()
     st.divider()
-    scene = st.selectbox("🎬 시연 장면 표시", [x[0] for x in SCENES], key="scene")
+    st.markdown("### 🎬 시연")
+    names = [x[0] for x in SCENES]
+    scene = st.selectbox("장면", names, key="scene")
+    nav = SCENE_NAV[scene]
+    c1, c2 = st.columns(2)
+    if nav and c1.button("이 장면 화면", width="stretch", help="장면에 맞는 메뉴·역할·작업을 엽니다"):
+        go(PAGES[nav[0] - 1], role=nav[1], **({"work": nav[2]} if nav[2] else {}))
+    i = names.index(scene)
+    if i + 1 < len(names) and c2.button("다음 장면 ▶", width="stretch"):
+        nxt_nav = SCENE_NAV[names[i + 1]]
+        extra = {"role": nxt_nav[1], **({"work": nxt_nav[2]} if nxt_nav[2] else {})} if nxt_nav else {}
+        go(PAGES[nxt_nav[0] - 1] if nxt_nav else page, scene=names[i + 1], **extra)
+    n_input = sum(1 for _ in open(config.SESSION_FILE, encoding="utf-8")) - 1 if config.SESSION_FILE.exists() else 0
+    st.caption(f"시연 입력 **{n_input}건** · 업무일 {today:%m/%d}" + (" · 원본 적재 직후 상태" if not n_input else ""))
+    if n_input:
+        sure = st.checkbox("처음 상태(7/1)로 되돌리기", key="reset-sure",
+                           help="시연 입력을 보관 폴더로 옮기고(지우지 않음) 원본 적재 직후로 돌아갑니다")
+        if sure and st.button("⟲ 처음으로", width="stretch", type="primary"):
+            moved = session.reset()
+            st.session_state.flash = ("ok", session.Effects("초기화"), "처음 상태로" + (f" · 보관 {moved.name}" if moved else ""))
+            go(PAGES[0], scene="표지", role="영업지원팀", **{"reset-sure": False})
 
 # ------------------------------------------------------------------ 머리
 head = st.columns([3, 2])
@@ -167,7 +192,7 @@ with head[0]:
     st.markdown("#### 🧾 W07 판매장려금 지급통제")
     st.caption("&nbsp;")
 with head[1]:
-    text = dict(SCENES)[scene]
+    text = SCENE_TEXT[scene]
     if text:
         st.info(f"**{scene}**  \n{text}")
 show_flash()
