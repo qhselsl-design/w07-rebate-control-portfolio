@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 
 
 # ---------------------------------------------------------------- 소명 요청서 (G39·C16, 대리점 발송용)
@@ -36,8 +37,11 @@ def inquiry_letter(s, wid: str) -> str:
         out.append(f"**{q['id']}. {q['text']}**")
         out.append(f"- 제출 가능한 자료: {', '.join(q['evidence'])}")
         out.append("")
-    out += [f"## 회신 기한: {w['due_date']}", "",
-            "질문마다 답변과 자료를 보내 주십시오. 기한 안에 회신이 없으면 해당 지급이 다음 지급 회차로 넘어갈 수 있습니다.", "",
+    out += [f"## 회신 기한: {w['due_date']}", ""]
+    if d.get("지급 회차"):  # G43: 기한까지 회신하면 들어갈 지급 회차
+        run = date.fromisoformat(d["지급 회차"])
+        out += [f"기한 안에 회신해 주시면 {run.year}년 {run.month}월 지급 회차({run.month}월 {run.day}일)에 맞춰 처리하겠습니다.", ""]
+    out += ["질문마다 답변과 자료를 보내 주십시오. 기한 안에 회신이 없으면 해당 지급이 다음 지급 회차로 넘어갈 수 있습니다.", "",
             "— 영업지원팀 (교육용 모의 문서)"]
     return "\n".join(out)
 

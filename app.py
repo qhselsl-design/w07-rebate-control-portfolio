@@ -421,6 +421,8 @@ elif page == PAGES[1]:
                 st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. 지금 사용자 {role}이(가) 결정하면 시스템이 권한 검사로 거부합니다. "
                            "왼쪽에서 사용자를 바꾸세요.")
             choices = [x.value for x in allowed_decisions(w)]
+            if kind == WorkKind.소명요청 and ui.run_line(d, today):
+                st.caption(ui.run_line(d, today))
             if kind == WorkKind.소명요청 and not ui.replied(d):
                 st.caption("회신이 오기 전에도 '추가자료 요청' 등 결정은 할 수 있지만, 보통은 회신을 받은 뒤 결정합니다.")
 
@@ -488,6 +490,13 @@ elif page == PAGES[1]:
             extend = None
             if kind == WorkKind.에스컬레이션 and d.get("type") != "관계해소":
                 extend = st.date_input("원래 작업 기한 연장일 (선택)", value=None, key=f"ext-{wid}")
+                pd_ = json.loads(s.work(w["parent_work_id"])["detail"]) if w["parent_work_id"] else {}
+                if pd_.get("회차 마감"):
+                    late = extend and extend > date.fromisoformat(pd_["회차 마감"])
+                    st.caption(("⚠️ 이 날짜는 " if late else "") +
+                               f"{date.fromisoformat(pd_['지급 회차']).month}월 지급 회차 마감 {pd_['회차 마감']}"
+                               + ("을 넘깁니다 — 연장하면 다음 회차로 넘어갑니다 (G43)" if late
+                                  else "까지 연장하면 이번 회차를 지킬 수 있습니다 (G43)"))
 
             why_blocked = []
             short_judgment = False
@@ -690,6 +699,8 @@ elif page == PAGES[2]:
                 d_iq = json.loads(w_iq["detail"])
                 st.markdown(f'{ui.due_chip(w_iq["due_date"], today)} {ui.status_chip(w_iq["status"])} '
                             f'<span class="w-sub">{ui.esc(d_iq.get("reason", ""))}</span>', unsafe_allow_html=True)
+                if ui.run_line(d_iq, today):
+                    st.caption(ui.run_line(d_iq, today))
                 with st.form(f"reply-{iq}", border=False):
                     inputs = {}
                     qs_ = d_iq.get("questions", [])

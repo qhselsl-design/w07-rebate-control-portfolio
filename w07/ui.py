@@ -85,6 +85,22 @@ def man(n) -> str:
     return f"{round(n / 10_000):,}만원" if n >= 10_000 else won(n)
 
 
+def _md(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d.month}/{d.day}"
+
+
+def run_line(d: dict, today: date) -> str:
+    """소명의 지급 회차 안내 (G43). 회차 정보가 없으면(사후검토 관계 확인 등) 빈 문자열."""
+    if not d.get("지급 회차"):
+        return ""
+    start, cutoff = date.fromisoformat(d["지급 회차"]), d["회차 마감"]
+    if today > date.fromisoformat(cutoff):
+        return (f"{start.month}월 지급 회차 마감({_md(cutoff)})이 지났습니다 — 회신·검토가 끝나면 다음 회차에 지급됩니다 (G43)")
+    return (f"기한까지 회신·검토가 끝나면 **{start.month}월 지급 회차({_md(d['지급 회차'])})**에 지급 · "
+            f"회차 마감 {_md(cutoff)}, 넘기면 다음 회차 (G43)")
+
+
 def due_chip(due: str | None, today: date, is_open: bool = True) -> str:
     if not due or not is_open:
         return chip("닫힘" if not is_open else "기한 없음", "gry")

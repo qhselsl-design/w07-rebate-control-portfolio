@@ -91,6 +91,61 @@ def add_bdays(d: date, n: int) -> date:
     return d
 
 
+def _is_bday(d: date) -> bool:
+    return d.weekday() < 5 and d not in config.HOLIDAYS
+
+
+def sub_bdays(d: date, n: int) -> date:
+    """영업일 빼기 (당일 미포함)."""
+    while n > 0:
+        d -= timedelta(days=1)
+        if _is_bday(d):
+            n -= 1
+    return d
+
+
+def bdays_between(a: date, b: date) -> int:
+    """a 다음 날부터 b까지의 영업일 수 (b가 a 이전이면 0)."""
+    n, d = 0, a
+    while d < b:
+        d += timedelta(days=1)
+        n += _is_bday(d)
+    return n
+
+
+def pay_run(year: int, month: int) -> tuple[date, date]:
+    """지급 회차 (시작일, 마감일). 시작 = 매월 PAY_DAY일(주말·공휴일이면 다음 영업일), 마감 = 시작 PAY_CUTOFF_DAYS영업일 전 (G43)."""
+    start = date(year, month, config.PAY_DAY)
+    while not _is_bday(start):
+        start += timedelta(days=1)
+    return start, sub_bdays(start, config.PAY_CUTOFF_DAYS)
+
+
+def target_run(asked: date, until: Optional[date] = None) -> tuple[date, date]:
+    """맞출 지급 회차 (시작일, 마감일).
+    until 없음: 요청일 기준 — 마감까지 MIN_REPLY_DAYS영업일 이상 남은 첫 회차 (G43, 11/23 최소 회신 기간).
+    until 있음: 그 날짜(기한·연장일)까지 회신하면 들어갈 수 있는 첫 회차."""
+    y, m = asked.year, asked.month
+    while True:
+        start, cutoff = pay_run(y, m)
+        ok = cutoff >= until if until else bdays_between(asked, cutoff) >= config.MIN_REPLY_DAYS
+        if ok:
+            return start, cutoff
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+
+
+def inquiry_due(asked: date) -> tuple[date, date, date]:
+    """소명 기한 = 5영업일과 맞출 회차 마감 중 빠른 날 (G11·G43). (기한, 회차 시작, 회차 마감)."""
+    start, cutoff = target_run(asked)
+    return min(add_bdays(asked, config.INQUIRY_DAYS), cutoff), start, cutoff
+
+
+def run_info(due: date) -> dict:
+    """소명 detail에 남기는 지급 회차: 이 기한까지 회신하면 들어갈 회차와 그 마감."""
+    start, cutoff = target_run(due, until=due)
+    return {"지급 회차": start.isoformat(), "회차 마감": cutoff.isoformat()}
+
+
 def code_version() -> str:
     try:
         out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=config.APP_DIR, capture_output=True,
@@ -318,7 +373,9 @@ class Processor:
                                       reason=d.get("reason", "") + f" / {aid} 추가 정정 {new.event_id}",
                                       **{"다시 요청": True, "회차 새로": True})
             self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "R9", "새 정정 → 변경 사유 다시 요청")
-            self.s.set_due(wid, add_bdays(self.today, config.INQUIRY_DAYS), "새 정정 → 새 회신 기한")
+            due = inquiry_due(self.today)[0]
+            self.s.set_due(wid, due, "새 정정 → 새 회신 기한 (G43 지급 회차 기준)")
+            self.s.update_work_detail(wid, **run_info(due))
             self.s.audit(Actor.시스템, "시스템", "소명에 새 정정 연결", "작업", wid, None, new.event_id, "R9·G39",
                          f"{aid} 추가 정정 → 변경 사유 다시 요청")
             if d.get("replies"):  # 앞 값으로 만든 '인정' 추천이 남지 않게
@@ -587,8 +644,17 @@ class Processor:
                 self.s.audit(Actor.시스템, "시스템", "기한 연장 생략", "작업", parent, None, None, "J6",
                              f"{wid} 연장 요청 — 원래 작업 {parent}가 이미 닫혀 연장하지 않음")
             else:
-                self.s.set_due(parent, date.fromisoformat(p["extend_to"]), f"{wid} 결정: 기한 연장")
+                to = date.fromisoformat(p["extend_to"])
+                self.s.set_due(parent, to, f"{wid} 결정: 기한 연장")
                 self.s.set_work_status(parent, WorkStatus.열림, Actor.사람, by, "J6", "기한 연장으로 재개")
+                pd = self.s.detail(parent)
+                if self.s.work(parent)["kind"] == WorkKind.소명요청 and pd.get("지급 회차"):
+                    info = run_info(to)
+                    if info["지급 회차"] != pd["지급 회차"]:  # G43: 놓친 건은 다음 회차로 이월
+                        self.s.update_work_detail(parent, **info)
+                        self.s.audit(Actor.시스템, "시스템", "지급 회차 이월", "작업", parent, pd["지급 회차"],
+                                     info["지급 회차"], "G43",
+                                     f"연장 기한 {to}가 회차 마감 {pd['회차 마감']}을 넘김 → {info['지급 회차']} 회차로")
 
     def _submit(self, w, by: str, note: Optional[str], results: dict[str, ItemResult]) -> None:
         """C12 상신: 영업지원팀이 검토한 뒤 같은 결재 작업을 영업임원에게 넘긴다.
@@ -918,8 +984,13 @@ class Processor:
         title = f"{detail['group']} 그룹 합본 소명 요청 — {agency} {typ}" if detail.get("group") else f"{agency} {typ} 소명 요청"
         if pr:
             title = f"{detail.get('group') or agency} 1~5월 관계 확인 요청 ({pr} 사후검토)"
+        if pr:  # 사후검토 관계 확인은 이미 지급된 1~5월 건이라 지급 회차와 무관 (G43)
+            due = add_bdays(self.today, config.INQUIRY_DAYS)
+        else:
+            due = inquiry_due(self.today)[0]
+            detail.update(run_info(due))
         return self.s.create_work(WorkKind.소명요청, title, config.TEAM_SALES_SUPPORT, lines,
-                                  due_date=add_bdays(self.today, config.INQUIRY_DAYS), parent_work_id=parent,
+                                  due_date=due, parent_work_id=parent,
                                   detail=detail, rule="R9·G39" if typ == "정보변경" else "R5·G39")
 
     def _open_ar(self, rebate_ids: list[str]) -> str:
@@ -1340,11 +1411,12 @@ class Processor:
         over = [r for r in recs if r.aging_days > config.OVERDUE_DAYS]
         ar_detail = {"open_count": len(recs), "open_amount": sum(r.outstanding for r in recs),
                      "over_count": len(over), "over_amount": sum(r.outstanding for r in over)} if engine.FLAG_AR in flags else None
-        inq_due, cond_due = add_bdays(self.today, config.INQUIRY_DAYS), add_bdays(self.today, config.CONDITION_DAYS)
+        (inq_due, inq_run, _), cond_due = inquiry_due(self.today), add_bdays(self.today, config.CONDITION_DAYS)
         options = [
             {"choice": "승인", "result": "통과 건은 남은 작업" + ("(채권 협의)" if ar_detail else "") + "이 끝나면 지급예정"},
             {"choice": "조건부 승인", "result": f"조건 이행 확인 작업(기한 {cond_due}) 뒤 지급. 이번 지급 회차를 놓칠 수 있음"},
-            {"choice": "건별 보류", "result": f"보류 건은 소명 요청(기한 {inq_due}), 회신·검토 전 지급 안 됨. 회차를 놓치면 다음 회차로"},
+            {"choice": "건별 보류", "result": f"보류 건은 소명 요청(기한 {inq_due}, {inq_run} 지급 회차 기준), "
+                                          f"회신·검토 전 지급 안 됨. 회차를 놓치면 다음 회차로"},
             {"choice": "반려", "result": "지급하지 않음. 사유 필수, 대리점 통지"},
         ] if exec_groups else []
         checks = []
