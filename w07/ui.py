@@ -373,7 +373,7 @@ def points_html(row, names: dict | None = None) -> str:
             f'<div class="e">근거: {emph(f["evidence"])}</div>'
             + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(f.get("same_person_why", ""))}</div>'
                if f.get("same_person") else "")
-            + f'<div class="e">확인: {esc(f.get("check", ""))}</div>'
+            + f'<div class="e">확인 필요: {esc(f.get("check", ""))}</div>'
             + (f'<div class="e">{chip("처리 상한: " + LIMIT_WORDS.get(f["limit"], ""), "gry" if f["limit"] == 1 else "yel" if f["limit"] == 2 else "red")}'
                f'<span class="w-small">{esc(f.get("limit_why", ""))}</span></div>' if f.get("limit") else "")
             + '</div></div>' for f in items)
