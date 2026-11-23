@@ -333,7 +333,13 @@ def emph(text: str) -> str:
 LIMIT_WORDS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별 보류까지"}  # verify.LIMITS와 같게 (G46 처리 상한)
 
 
-def points_html(row) -> str:
+def who(aid: str, names: dict | None) -> str:
+    """대리점 번호 + 상호 (11/23: 확인할 점에서 어떤 거래처인지 보이게). 상호는 화면에만, AI에는 보내지 않음(G35)."""
+    nm = (names or {}).get(aid)
+    return f'<b>{esc(aid)}</b>' + (f' {esc(nm)}' if nm else "")
+
+
+def points_html(row, names: dict | None = None) -> str:
     """승인 건: AI가 찾은 확인할 점 상자. 참고 정보이며 결정을 막지 않는다. 없을 때도 AI가 본 범위를 밝힌다."""
     head = '<div class="w-pt"><b>AI가 찾은 확인할 점</b> <span class="w-small">참고용 · 결정은 담당자</span>'
     if row is None:
@@ -342,7 +348,7 @@ def points_html(row) -> str:
     cands = json.loads(row["facts_json"]).get("규칙 근처 후보", []) if row["facts_json"] else []
     cand_html = ("" if not cands else
                  '<div class="w-small" style="margin-top:4px"><b>규칙 근처 후보 (코드 계산, AI 판단 전)</b></div><ul>'
-                 + "".join(f'<li>{esc(c["유형"])} <b>{esc(c["대리점"])}</b> — {esc(c["근거"])}</li>' for c in cands) + "</ul>")
+                 + "".join(f'<li>{esc(c["유형"])} {who(c["대리점"], names)} — {esc(c["근거"])}</li>' for c in cands) + "</ul>")
     if row["status"] == "미연결":
         return head + '<div>AI 미연결 — Gemini 연결이 없어 확인할 점을 판단하지 않았습니다.</div>' + cand_html + scope + "</div>"
     if row["status"] == "실패":
@@ -360,7 +366,7 @@ def points_html(row) -> str:
                 + '<span class="w-small">참고용 · 결정은 담당자</span></div>')
         body = "".join(
             f'<div class="row"><div class="ic">{KIND_ICON.get(f.get("kind"), KIND_ICON["기타"])}</div><div>'
-            f'<div class="k">{esc(f.get("kind", "기타"))}<b>{esc(f["agency"])}</b></div>'
+            f'<div class="k">{esc(f.get("kind", "기타"))}{who(f["agency"], names)}</div>'
             f'<div class="p">{emph(f["point"])}</div>'  # 11/23: 확인 방법도 보여 준다(소명·채권관리팀 확인으로 이어지게)
             f'<div class="e">근거: {emph(f["evidence"])}</div>'
             + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(f.get("same_person_why", ""))}</div>'
@@ -432,11 +438,11 @@ STAGE_WORDS = {1: "확인 표시", 2: "건별 조건", 3: "건별 보류"}
 STAGE_COLOR = {1: "gry", 2: "yel", 3: "red"}
 
 
-def final_html(fn: dict, model: str = "") -> str:
+def final_html(fn: dict, model: str = "", names: dict | None = None) -> str:
     """AI가 규칙 결과·위험을 읽고 낸 최종 추천. 코드가 바닥선·처리 상한으로 맞춘 뒤의 값이며, 결정은 사람이 한다."""
     rows = "".join(
         f'<li>{chip(STAGE_WORDS[i["stage"]] + (": " + i["condition"] if i.get("condition") else ""), STAGE_COLOR[i["stage"]])}'
-        f'<b>{esc(i["agency"])}</b> <span class="w-small">{esc(i.get("rebate_id") or "")} · {esc(i.get("kind") or "")}</span></li>'
+        f'{who(i["agency"], names)} <span class="w-small">{esc(i.get("rebate_id") or "")} · {esc(i.get("kind") or "")}</span></li>'
         for i in fn.get("items", []))
     adj = ("<div class='w-small'>코드가 맞춘 것: " + esc(" / ".join(fn["adjust"])) + "</div>") if fn.get("adjust") else ""
     return (f'<div class="w-ai" style="border-left:4px solid #2f6fdf"><b>AI 최종 추천: {esc(fn["decision"])}</b> '

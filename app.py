@@ -335,6 +335,11 @@ elif page == PAGES[1]:
     # 11/23 G46: AI 최종 추천 (규칙 결과를 읽고 결정·건별 단계 추천, 코드가 바닥선·처리 상한으로 맞춤)
     pt_row = s.one("SELECT * FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))         if kind == WorkKind.승인 else None
     final = (json.loads(pt_row["final_json"] or "{}") if pt_row and pt_row["status"] in ("AI", "저장한 답") else {})
+    # 대리점 상호 (화면 표시용, 정정 반영한 현재 값). AI에는 보내지 않는다(G35)
+    ag_names = {}
+    for a_ in sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a: a.valid_from):
+        if a_.valid_from <= today:
+            ag_names[a_.agency_id] = a_.name
     if final.get("decision"):
         rec_name = "AI 최종 추천"
     with st.container(border=True):
@@ -349,7 +354,7 @@ elif page == PAGES[1]:
             bullets += [(f"필요 자료: {x}" if kind == WorkKind.승인 else f"확인할 점: {x}")  # 승인 건은 AI 상자 이름과 겹치지 않게
                         for x in j.get("missing_info", [])]
         if final.get("decision"):
-            st.markdown(ui.final_html(final, pt_row["model"]), unsafe_allow_html=True)
+            st.markdown(ui.final_html(final, pt_row["model"], ag_names), unsafe_allow_html=True)
         if j and kind == WorkKind.승인:
             # 담당자에게는 '어떤 상황이라 이 추천인지'만. 규칙 문장 전체는 아래 접기에
             rec = j["recommendation"]
@@ -372,7 +377,7 @@ elif page == PAGES[1]:
                 if j.get("limits"):
                     st.markdown("**자료 한계**\n" + "\n".join(f"- {t}" for t in j["limits"]))
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 기록 {r['ai_id']}")
-            st.markdown(ui.points_html(pt_row), unsafe_allow_html=True)
+            st.markdown(ui.points_html(pt_row, ag_names), unsafe_allow_html=True)
             # ⑪ 관계 위험의 상대 대리점이 다른 결재에 있으면 그 결재와 상태를 안내 (처리가 엇갈리지 않게)
             pt_items = json.loads(pt_row["findings_json"]) if pt_row and pt_row["status"] in ("AI", "저장한 답") else []
             pt_hist = json.loads(pt_row["facts_json"]) if pt_row else {}
@@ -394,7 +399,7 @@ elif page == PAGES[1]:
                                  "AND w.kind='소명요청'", (oc["rebate_id"],))
                     state = "보류됨(소명 중)" if held else (o["decision"] or "결재 전")
                     c1, c2 = st.columns([5, 1], vertical_alignment="center")
-                    c1.markdown(f'🔗 <b>{ui.esc(f_["agency"])}</b>의 관계 후보 <b>{ui.esc(other)}</b>({ui.esc(oc["rebate_id"])})는 '
+                    c1.markdown(f'🔗 {ui.who(f_["agency"], ag_names)}의 관계 후보 {ui.who(other, ag_names)}({ui.esc(oc["rebate_id"])})는 '
                                 f'<b>{ui.esc(o["work_id"])}</b> {ui.esc(ui.readable(o["title"]))}에 있습니다 · 지금 상태: '
                                 f'<b>{ui.esc(state)}</b> · 장려금 {ui.esc(oc["status"])}'
                                 '<div class="w-small">같은 기준으로 처리할지 함께 확인하세요 (두 결재는 따로 결정됩니다)</div>',
@@ -687,7 +692,7 @@ elif page == PAGES[1]:
             listed_above = True  # 건별 목록이 연결 건 전체를 겸한다 (같은 건을 두 번 보여 주지 않게)
             has_result = any(l["result"] for l in lines)
             with st.expander(f"건별 목록 ({len(lines)}건)"):
-                st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": l["agency_id"], "금액": ui.won(l["amount"]),
+                st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": f'{l["agency_id"]} {ag_names.get(l["agency_id"], "")}'.strip(), "금액": ui.won(l["amount"]),
                                             "표시": ui.flags(evals[l["rebate_id"]]["flags"]), "현재 상태": l["cstatus"],
                                             **({"건별 결과": l["result"] or ""} if has_result else {})} for l in lines]),
                              hide_index=True, width="stretch", height=min(38 + 35 * len(lines), 260))
