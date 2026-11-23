@@ -9,8 +9,10 @@
 import json
 import unittest
 
-from tests.test_workflow import build
-from w07 import ui, verify
+from tests.test_workflow import build, decide, status
+from w07 import config, ui, verify
+from w07.enums import ClaimStatus
+from w07.workflow import WorkflowError
 
 
 def hist_of(s, wid):
@@ -142,6 +144,48 @@ class TestTimingNearAndLimit(unittest.TestCase):
         keep, _ = verify.check_points(self.h, [self.t("D-033")])  # 근접 + 13.6배 + 3월 반려
         self.assertEqual(keep[0]["limit"], 3)
         self.assertIn("지난 회차 반려", keep[0]["limit_why"])
+
+
+class TestItemConditions(unittest.TestCase):
+    """G46 건별 조건 (11/23): 승인하되 AI가 짚은 건만 조건을 붙여, 조건 이행 확인 뒤 지급한다.
+    채권관리팀 회수 계획 확인은 채권관리팀이, 대표자 동일인 확인은 영업지원팀이 이행을 확인한다."""
+    D041, D048 = "RB-00198", None
+
+    @classmethod
+    def setUpClass(cls):
+        s = build()
+        cls.D048 = s.one("SELECT rebate_id FROM claim WHERE agency_id='D-048' AND period_ym='2026-06'")["rebate_id"]
+        cls.ok = decide(2, "AP-0001", "승인", "영업지원팀", note="AI 확인할 점 반영")
+        cls.ok.payload["item_conditions"] = f"{cls.D041}=대표자 동일인 확인;{cls.D048}={config.AR_PLAN_CHECK}"
+        cls.s = build(cls.ok)
+
+    def test_others_paid_flagged_wait(self):
+        self.assertEqual(status(self.s, "RB-00018"), ClaimStatus.지급예정)
+        for rid in (self.D041, self.D048):
+            self.assertEqual(status(self.s, rid), ClaimStatus.조건이행대기)
+
+    def test_condition_owner(self):
+        cds = {w["condition"]: w for w in self.s.open_works() if w["kind"] == "조건이행"}
+        self.assertEqual(cds[config.AR_PLAN_CHECK]["assignee"], "채권관리팀")
+        self.assertEqual(cds["대표자 동일인 확인"]["assignee"], "영업지원팀")
+
+    def test_fulfilled_then_paid(self):
+        cd = next(w for w in self.s.open_works() if w["condition"] == config.AR_PLAN_CHECK)
+        s = build(self.ok, decide(3, cd["work_id"], "이행", "채권관리팀", note="8/4 전 입금 약정 확인"))
+        self.assertEqual(status(s, self.D048), ClaimStatus.지급예정)
+        self.assertEqual(status(s, self.D041), ClaimStatus.조건이행대기)
+
+    def test_bad_inputs_rejected(self):
+        for text in (f"{self.D041}=적당히 확인", "RB-99999=대표자 동일인 확인"):
+            with self.subTest(text=text):
+                bad = decide(2, "AP-0001", "승인", "영업지원팀", note="x")
+                bad.payload["item_conditions"] = text
+                with self.assertRaises(WorkflowError):
+                    build(bad)
+        held = decide(2, "AP-0001", "승인", "영업지원팀", items=f"{self.D041}=보류;*=통과", note="보류")
+        held.payload["item_conditions"] = f"{self.D041}=대표자 동일인 확인"  # 보류 건엔 조건 못 붙임
+        with self.assertRaises(WorkflowError):
+            build(held)
 
 
 class TestScreen(unittest.TestCase):

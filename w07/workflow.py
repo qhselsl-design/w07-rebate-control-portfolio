@@ -552,6 +552,7 @@ class Processor:
         if kind == WorkKind.사후검토 and self.s.detail(wid).get("type") == "권한미달":
             self._post_decide(w, p, decision, by, note)
             return
+        item_cond = self._parse_item_conditions(wid, p.get("item_conditions", ""), results, decision)             if kind == WorkKind.승인 else {}
         if kind == WorkKind.승인:
             self._check_c19(w, p, decision, note, condition)
         if kind == WorkKind.승인:
@@ -579,6 +580,16 @@ class Processor:
                     held[self.s.claim(rid)["agency_id"]].append(rid)
             for aid, rids in sorted(held.items()):
                 self._open_inquiry(aid, "건별보류", rids, f"{wid} 건별 보류: {note}", parent=wid)
+            by_cond = defaultdict(list)  # G46 건별 조건 (11/23): 승인하되 그 건만 조건 이행 확인 뒤 지급
+            for l in lines:
+                for c_ in item_cond.get(l["rebate_id"], []):
+                    by_cond[c_].append((l["rebate_id"], l["run_id"]))
+            for c_, ls in sorted(by_cond.items()):
+                team = config.TEAM_AR if c_ == config.AR_PLAN_CHECK else config.TEAM_SALES_SUPPORT
+                self.s.create_work(WorkKind.조건이행, f"{wid} 건별 조건 확인: {c_}", team, ls,
+                                   due_date=add_bdays(self.today, config.CONDITION_DAYS), parent_work_id=wid,
+                                   condition=c_, detail={"reason": f"{wid} 건별 조건 ({', '.join(r for r, _ in ls)})",
+                                                         "건별 조건": True}, rule="R10·G46")
             if decision == Decision.조건부승인:
                 passed = [(l["rebate_id"], l["run_id"]) for l in lines if results.get(l["rebate_id"]) == ItemResult.통과]
                 self.s.create_work(WorkKind.조건이행, f"{wid} 조건 이행 확인: {condition}", config.TEAM_SALES_SUPPORT,
@@ -740,6 +751,22 @@ class Processor:
             if rids:
                 evals = [dict(self.s.claim_eval(r)) | {"amount": self.s.claim(r)["amount"]} for r in rids]
                 self._ai(wid, "승인", self._approval_facts(w["title"], evals))
+
+    def _parse_item_conditions(self, wid: str, text: str, results: dict, decision: Decision) -> dict[str, list[str]]:
+        """G46 건별 조건 (11/23): 'RB-00198=대표자 동일인 확인;RB-00184=채권관리팀 회수 계획 확인'.
+        승인·조건부 승인에서 통과 건에만 붙일 수 있고, 조건은 G34 목록 검사를 받는다."""
+        out: dict[str, list[str]] = defaultdict(list)
+        for tok in [t_.strip() for t_ in (text or "").split(";") if t_.strip()]:
+            rid, _, cond = tok.partition("=")
+            rid, cond = rid.strip(), cond.strip()
+            if decision not in (Decision.승인, Decision.조건부승인):
+                raise WorkflowError(f"{wid}: 건별 조건은 승인·조건부 승인에서만 붙일 수 있습니다 (G46)")
+            if results.get(rid) != ItemResult.통과:
+                raise WorkflowError(f"{wid}: 건별 조건은 통과 건에만 붙일 수 있습니다 ({rid}) (G46)")
+            self._check_conditions(wid, cond)
+            if cond not in out[rid]:
+                out[rid].append(cond)
+        return dict(out)
 
     def _parse_items(self, wid: str, items: str, rebate_ids: list[str], decision: Decision) -> dict[str, ItemResult]:
         if "|" in items:
@@ -1697,12 +1724,13 @@ class Processor:
                         (rid, str(WorkKind.승인), str(WorkStatus.완료), str(ItemResult.통과), c["judged_run_id"], need,
                          Decision.승인.value, Decision.조건부승인.value))
         for w in rows:
-            if w["decision"] == Decision.승인.value:
-                return True
             cds = self.s.q("SELECT w.* FROM work_item w JOIN work_claim l ON l.work_id=w.work_id "
                            "WHERE w.parent_work_id=? AND w.kind=? AND l.rebate_id=? AND w.status != ?",
                            (w["work_id"], str(WorkKind.조건이행), rid, str(WorkStatus.취소)))
-            if cds and all(cd["status"] == WorkStatus.완료 and cd["decision"] == Decision.이행.value for cd in cds):
+            done = all(cd["status"] == WorkStatus.완료 and cd["decision"] == Decision.이행.value for cd in cds)
+            if w["decision"] == Decision.승인.value and done:  # 건별 조건(G46)이 붙었으면 이행돼야 유효
+                return True
+            if cds and done:
                 return True
         return False
 
