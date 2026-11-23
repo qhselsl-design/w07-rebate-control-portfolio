@@ -541,6 +541,9 @@ elif page == PAGES[1]:
                            and ui.key(decision) != ui.key(ai_rec))
             hold, reject = [], []
             claim_ids = [l["rebate_id"] for l in lines if l["result"] != "제외"]
+            # 건 선택 칸에 대리점 이름이 보이게 (11/23): RB-00198 · D-041 금강상사41 · 902,052원
+            rid_label = {l["rebate_id"]: f'{l["rebate_id"]} · {l["agency_id"]} {ag_names.get(l["agency_id"], "")} · {ui.won(l["amount"])}'
+                         for l in lines}
             item_cond = {}
             if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
                 with st.expander("건별로 다르게 처리 (보류·조건·반려) — 고르지 않은 건은 모두 통과"
@@ -548,15 +551,15 @@ elif page == PAGES[1]:
                     no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
                     opts = [c for c in claim_ids if c not in no_hold]
                     hold = st.multiselect("보류할 건 (소명 요청이 생김)", opts, default=[c for c in want3 if c in opts],
-                                          key=f"hold-{wid}")
+                                          format_func=lambda x: rid_label.get(x, x), key=f"hold-{wid}")
                     if kind == WorkKind.승인 and stage != "상신" and decision != "상신":
                         for rid_, cond_ in want2.items():
                             if rid_ in claim_ids and rid_ not in hold and st.checkbox(
-                                    f"{rid_} 건별 조건: {cond_} (승인하되 이 조건 확인 뒤 지급)", value=True,
+                                    f"{rid_label.get(rid_, rid_)} — 건별 조건: {cond_} (승인하되 이 조건 확인 뒤 지급)", value=True,
                                     key=f"icond-{wid}-{rid_}"):
                                 item_cond[rid_] = cond_
                     if kind == WorkKind.승인:
-                        reject = st.multiselect("반려할 건", claim_ids, key=f"rej-{wid}")
+                        reject = st.multiselect("반려할 건", claim_ids, format_func=lambda x: rid_label.get(x, x), key=f"rej-{wid}")
             ack = True
             if want1 and decision and decision not in ("반려", "보류"):
                 ack = st.checkbox(f"AI 확인 표시 {len(want1)}건을 확인했습니다 ("
