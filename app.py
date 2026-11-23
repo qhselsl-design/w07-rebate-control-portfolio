@@ -377,7 +377,7 @@ elif page == PAGES[1]:
                 if j.get("limits"):
                     st.markdown("**자료 한계**\n" + "\n".join(f"- {t}" for t in j["limits"]))
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 기록 {r['ai_id']}")
-            st.markdown(ui.points_html(pt_row, ag_names), unsafe_allow_html=True)
+            st.markdown(ui.points_html(pt_row, ag_names, final), unsafe_allow_html=True)
             # ⑪ 관계 위험의 상대 대리점이 다른 결재에 있으면 그 결재와 상태를 안내 (처리가 엇갈리지 않게)
             pt_items = json.loads(pt_row["findings_json"]) if pt_row and pt_row["status"] in ("AI", "저장한 답") else []
             pt_hist = json.loads(pt_row["facts_json"]) if pt_row else {}
