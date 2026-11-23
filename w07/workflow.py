@@ -268,7 +268,7 @@ class Processor:
         base = [a for a in list(self.ds.agencies) + self.corrections if a.agency_id == aid]
         if not base:
             raise WorkflowError(f"{ev.event_id}: 대리점 {aid}이(가) 없습니다")
-        cur = max(base, key=lambda a: a.valid_from)
+        cur = sorted(base, key=lambda a: a.valid_from)[-1]  # 적용일이 같으면 나중 정정 (engine.master_as_of와 같게). max는 먼저 것을 골라 앞 정정이 지워졌다
         changes = {}
         for col, attr in AGENCY_FIELDS.items():
             v = p.get(col, "")
