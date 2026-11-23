@@ -398,13 +398,14 @@ elif page == PAGES[1]:
                     held = s.one("SELECT 1 FROM work_claim l JOIN work_item w ON w.work_id=l.work_id WHERE l.rebate_id=? "
                                  "AND w.kind='소명요청'", (oc["rebate_id"],))
                     state = "보류됨(소명 중)" if held else (o["decision"] or "결재 전")
-                    same_ = "·".join(pair.get("같은 항목", [])) or "식별정보 1개"
+                    same_ = "·".join({"대표자": "대표자 이름"}.get(x, x) for x in pair.get("같은 항목", [])) or "식별정보 1개"
+                    same_ += "이" if (ord(same_[-1]) - 0xAC00) % 28 else "가"  # 받침 있으면 '이' (대표자 이름이 / 주소가)
                     st_word = {"채권협의대기": "채권 협의 대기", "승인대기": "결재 대기", "소명대기": "소명 대기",
                                "지급예정": "지급 예정", "조건이행대기": "조건 확인 대기"}.get(oc["status"], oc["status"])
                     other_nm = ag_names.get(other, other)
                     st.markdown(
                         '<div class="w-ai" style="border-left:4px solid #8a6fdf;padding:8px 12px;margin-bottom:6px">'
-                        f'<div><b>🔗 {ui.esc(same_)}가 같은 대리점 · 다른 결재</b></div>'
+                        f'<div><b>🔗 {ui.esc(same_)} 같은 대리점 · 다른 결재</b></div>'
                         f'<div style="margin:4px 0">{ui.who(f_["agency"], ag_names)} <span class="w-small">(이 결재)</span>'
                         f' &nbsp;↔&nbsp; {ui.who(other, ag_names)}</div>'
                         f'<div class="w-small">{ui.esc(other_nm)}은(는) <b>{ui.esc(ui.readable(o["title"]))}</b>에 있습니다'
