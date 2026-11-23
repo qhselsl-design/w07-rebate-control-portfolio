@@ -330,18 +330,36 @@ def emph(text: str) -> str:
     return _EMPH.sub(lambda m: f"<b>{m.group(0)}</b>", esc(text))
 
 
-def points_html(row) -> str:
+LIMIT_WORDS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별 보류까지"}  # verify.LIMITS와 같게 (G46 처리 상한)
+
+
+def who(aid: str, names: dict | None) -> str:
+    """대리점 번호 + 상호 (11/23: 확인할 점에서 어떤 거래처인지 보이게). 상호는 화면에만, AI에는 보내지 않음(G35)."""
+    nm = (names or {}).get(aid)
+    if not nm:
+        return f'<b>{esc(aid)}</b>'
+    return f'<b>{esc(nm)}</b> <span style="font-size:0.75em;color:#9a9a95">{esc(aid)}</span>'  # 번호는 작고 흐리게(11/23)
+
+
+def points_html(row, names: dict | None = None, final: dict | None = None) -> str:
     """승인 건: AI가 찾은 확인할 점 상자. 참고 정보이며 결정을 막지 않는다. 없을 때도 AI가 본 범위를 밝힌다."""
     head = '<div class="w-pt"><b>AI가 찾은 확인할 점</b> <span class="w-small">참고용 · 결정은 담당자</span>'
     if row is None:
         return head + '<div class="w-small">아직 만들지 않았습니다.</div></div>'
     scope = f'<div class="w-small">AI가 본 범위: {esc(row["scope"])}</div>'
+    cands = json.loads(row["facts_json"]).get("규칙 근처 후보", []) if row["facts_json"] else []
+    cand_html = ("" if not cands else
+                 '<div class="w-small" style="margin-top:4px"><b>규칙 근처 후보 (코드 계산, AI 판단 전)</b></div><ul>'
+                 + "".join(f'<li>{esc(c["유형"])} {who(c["대리점"], names)} — {esc(c["근거"])}</li>' for c in cands) + "</ul>")
     if row["status"] == "미연결":
-        return head + '<div>AI 미연결 — Gemini 연결이 없어 확인할 점을 찾지 않았습니다.</div>' + scope + "</div>"
+        return head + '<div>AI 미연결 — Gemini 연결이 없어 확인할 점을 판단하지 않았습니다.</div>' + cand_html + scope + "</div>"
     if row["status"] == "실패":
-        return head + '<div>AI 호출 실패 — 이번에는 확인할 점을 찾지 못했습니다. 결재는 그대로 진행할 수 있습니다.</div>' + scope + "</div>"
+        return (head + '<div>AI 호출 실패 — 이번에는 확인할 점을 판단하지 못했습니다. 결재는 그대로 진행할 수 있습니다.</div>'
+                + cand_html + scope + "</div>")
     items = json.loads(row["findings_json"])
     dropped = json.loads(row["dropped_json"])
+    # 11/23: 처리 상한 대신 AI 추천 처리(확인 표시 회색 / 건별 조건 노랑 / 건별 보류 빨강)를 항목마다 보여 준다
+    rec = {i["agency"]: i for i in (final or {}).get("items", [])}
     if items:
         counts: dict[str, int] = {}
         for f in items:
@@ -352,14 +370,22 @@ def points_html(row) -> str:
                 + '<span class="w-small">참고용 · 결정은 담당자</span></div>')
         body = "".join(
             f'<div class="row"><div class="ic">{KIND_ICON.get(f.get("kind"), KIND_ICON["기타"])}</div><div>'
-            f'<div class="k">{esc(f.get("kind", "기타"))}<b>{esc(f["agency"])}</b></div>'
-            f'<div class="p">{emph(f["point"])}</div>'  # 확인 방법은 이 문장과 겹쳐 화면에서는 뺀다(보고서·원본에는 남음)
-            f'<div class="e">근거: {emph(f["evidence"])}</div></div></div>' for f in items)
+            f'<div class="k">{esc(f.get("kind", "기타"))}{who(f["agency"], names)}</div>'
+            f'<div class="p">{emph(f["point"])}</div>'  # 11/23: 확인 방법도 보여 준다(소명·채권관리팀 확인으로 이어지게)
+            f'<div class="e">근거: {emph(f["evidence"])}</div>'
+            + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(f.get("same_person_why", ""))}</div>'
+               if f.get("same_person") else "")
+            + f'<div class="e">확인 필요: {esc(f.get("check", ""))}</div>'
+            + (f'<div class="e">{chip("AI 추천: " + STAGE_WORDS[rec[f["agency"]]["stage"]] + (" — " + rec[f["agency"]]["condition"] if rec[f["agency"]].get("condition") else ""), STAGE_COLOR[rec[f["agency"]]["stage"]])}</div>'
+               if f["agency"] in rec else "")
+            + '</div></div>' for f in items)
     else:  # 찾은 점이 없어도 머리 모양은 같게
         head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b><span class="n">0건</span>'
                 '<span class="w-small">참고용 · 결정은 담당자</span></div>')
         body = "<div>아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
-    note = (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'
+    used = {(f.get("agency"), f.get("kind")) for f in items}
+    left = [c for c in cands if (c["대리점"], c["유형"]) not in used]
+    note = (f' · 코드 후보 {len(cands)}건 중 AI가 쓰지 않은 {len(left)}건' if cands else "") +            (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'
     return head + body + scope.replace("</div>", note + "</div>") + "</div>"
 
 
@@ -409,3 +435,21 @@ def risk_lines(facts: dict, risk: list[str]) -> list[str]:
         key = _RISK_KEY.get(r)
         out.append(next((x for x in lines if key and key in x), r))
     return out
+
+
+# ---------------------------------------------------------------- AI 최종 추천 상자 (11/23, G46)
+STAGE_WORDS = {1: "확인 표시", 2: "건별 조건", 3: "건별 보류"}
+STAGE_COLOR = {1: "gry", 2: "yel", 3: "red"}
+
+
+def final_html(fn: dict, model: str = "", names: dict | None = None) -> str:
+    """AI가 규칙 결과·위험을 읽고 낸 최종 추천. 코드가 바닥선·처리 상한으로 맞춘 뒤의 값이며, 결정은 사람이 한다."""
+    rows = "".join(
+        f'<li>{chip(STAGE_WORDS[i["stage"]] + (": " + i["condition"] if i.get("condition") else ""), STAGE_COLOR[i["stage"]])}'
+        f'{who(i["agency"], names)} <span class="w-small">· {esc(i.get("kind") or "")}</span></li>'
+        for i in fn.get("items", []))
+    adj = ("<div class='w-small'>코드가 맞춘 것: " + esc(" / ".join(fn["adjust"])) + "</div>") if fn.get("adjust") else ""
+    return (f'<div class="w-ai" style="border-left:4px solid #2f6fdf"><b>AI 최종 추천: {esc(fn["decision"])}</b> '
+            f'<span class="w-small">규칙 추천 {esc(fn.get("rule", ""))}이 바닥선 · {esc(model)} · 결정은 담당자</span>'
+            + (f'<div style="margin-top:4px">{esc(fn.get("why", ""))}</div>' if fn.get("why") else "")
+            + (f'<ul>{rows}</ul>' if rows else '<div class="w-small">건별로 다르게 처리할 건 없음</div>') + adj + "</div>")

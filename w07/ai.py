@@ -512,28 +512,67 @@ def run(kind: str, facts: dict) -> dict:
 # 담당자가 확인할 점을 스스로 고른다. 지시문에 '볼 만한 패턴' 예시는 넣지 않는다(예시가 AI의 시야를 정하므로, 11/22 결정).
 # 결정을 막지 않는 참고 정보이고, 숫자·번호는 코드가 이력표와 다시 대조한다.
 
-POINTS_MAX = 3
-POINTS_PROMPT_VERSION = "p5-20261122"  # p3: 해석 금지 + 1회 다시 씀, p5: 등급·순위 없이 근거 종류만
-POINT_KINDS = ["마스터 변경", "지난 회차 처리 결과", "금액·매출 흐름", "기타"]
+POINTS_MAX = 5
+POINTS_PROMPT_VERSION = "p7-20261123"  # p7: 최종 추천(final) 추가  # p3: 해석 금지 + 1회 다시 씀, p5: 등급·순위 없이 근거 종류만, p6: 규칙 근처 후보(G46) + 동일인 판단
+POINT_KINDS = ["시점 위험", "규모 위험", "관계 위험", "마스터 변경", "지난 회차 처리 결과", "금액·매출 흐름", "기타"]
+SAME_PERSON = ["동명이인 예상", "동일인 가능성", "판단 보류"]  # 관계 위험에만 (11/23)
 
 POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 검토자입니다. 담당자가 바로 읽을 한국어로 씁니다.
-회사 규칙(금액 기준, 관련자 그룹 합산, 연체 채권, 정보 변경 보류 등)은 이미 코드가 판정했습니다.
-당신의 일은 규칙이 보지 않는 것, 즉 같은 대리점의 지난 회차 흐름과 마스터 변경 시점을 보고 담당자가 확인해 볼 만한 점을 찾는 것입니다.
+회사 규칙(금액 기준, 관련자 그룹 합산, 90일 초과 연체 채권, 정보 변경 보류 등)은 이미 코드가 판정했습니다.
+당신의 일은 규칙에는 걸리지 않았지만 담당자가 확인해 볼 만한 점을 찾는 것입니다.
+
+[재료]
+- 대리점 이력: 같은 대리점의 지난 회차, 마스터 변경 시점, 채권(미회수·연체일·지급일 기준 연체일·회수율), 관계 후보.
+- 규칙 근처 후보: 코드가 숫자 기준으로 고른 후보입니다(시점 위험 / 규모 위험 / 관계 위험).
+  시점 위험은 수준이 둘입니다: '초과'(지급일엔 90일 초과), '근접'(지급일 기준 90일 이하지만 가까움). 근접이면 point에 근접이라고 밝힙니다.
+  위험마다 처리 상한(확인 표시 / 조건부 승인 / 건별 보류)은 코드가 따로 붙이므로 당신은 정하지 않습니다.
+  후보는 참고일 뿐입니다. 후보를 하나씩 이력표로 확인해, 담당자가 지급 전에 확인할 만한 것을 고릅니다.
+  고르는 순서: ① 한 대리점에 신호가 여러 개 겹치는 곳(예: 채권 + 지난 회차 반려 + 관계 후보)
+  ② 지급일에 연체 기준을 넘는 채권(시점 위험) 중 금액이 큰 곳 ③ 장려금 대비 미회수가 특히 큰 곳.
+  같은 종류가 많으면 가장 큰 것들만 쓰고, 나머지 개수는 point에 '같은 종류 후보 n곳 더'처럼 밝히지 않습니다(숫자를 만들지 않음).
+  후보에 없는 위험도 이력표에서 보이면 찾아서 씁니다(맞는 종류가 없으면 '기타').
+  여러 신호가 한 대리점에 겹치면 한 항목으로 묶어 씁니다.
+
+[관계 위험의 동일인 판단]
+- 관계 후보는 식별정보 1개만 같아 규칙상 관련자 그룹이 아닌 쌍입니다. 그룹으로 바꾸지 않습니다.
+- same_person에 '동명이인 예상' / '동일인 가능성' / '판단 보류' 중 하나를 고르고, same_person_why에 이력표의 근거를 씁니다.
+  예: 다른 항목(주소·계좌), 주소 시·도가 같은지, 사업자번호, 등록일 차이, 상대 계좌로 입금한 기록, 합산 200만원 초과 월.
+- 이름이 같다는 사실만으로 동일인이라고 하지 않습니다. 근거가 엇갈리면 '판단 보류'입니다.
+
+[쓰는 법]
 - 이력표에 있는 숫자·날짜·대리점 번호만 씁니다. 계산해서 새 숫자를 만들지 않습니다.
 - 이력표에 적힌 사실만 씁니다. 표에 없는 상태나 관계를 덧붙이지 않습니다.
-  예: 반려 기록만 있으면 '반려됐다'까지만 씁니다. '아직 남아 있다', '미해결', '이번 건과 연계', '의도적' 같은 말은 표에 근거가 없으므로 쓰지 않습니다.
-- 표에 없는 정보(반려 사유, 변경 사유 등)가 확인에 필요하면 '원본에 없음'이라고 밝힙니다.
+  예: 반려 기록만 있으면 '반려됐다'까지만 씁니다. '아직 남아 있다', '미해결', '이번 건과 연계', '의도적', '회피' 같은 말은 쓰지 않습니다.
+- 표에 없는 정보(반려 사유, 변경 사유, 동일인 여부의 확정 등)가 확인에 필요하면 '원본에 없음'이라고 밝힙니다.
 - '부정', '횡령', '사기', '과다 지급', '불법' 같은 단정 표현을 쓰지 않습니다. 정황으로만 씁니다.
-- 최대 3개. 의미 있는 점이 없으면 빈 목록을 냅니다. 억지로 채우지 않습니다.
-- 각 항목: agency(대리점 번호), kind(근거 종류: 마스터 변경 / 지난 회차 처리 결과 / 금액·매출 흐름 / 기타),
-  point(무엇이 눈에 띄는지 사실 한 문장), evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄).
+- 최대 5개. 의미 있는 점이 없으면 빈 목록을 냅니다. 억지로 채우지 않습니다.
+- 각 항목: agency(이번 결재 대리점 번호), kind(근거 종류), point(무엇이 눈에 띄는지 사실 한 문장),
+  evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄, 예: 채권관리팀 회수 계획 확인, 대표자 동일인 확인 소명).
+  관계 위험이면 same_person, same_person_why도 씁니다.
 - 위험 등급이나 순위는 매기지 않습니다.
-- '검사 지적'이 함께 오면 그 지적을 모두 고쳐 다시 씁니다."""
+- '검사 지적'이 함께 오면 그 지적을 모두 고쳐 다시 씁니다.
+
+[최종 추천 (final)]
+- '규칙 결과'(코드가 낸 규칙 추천과 요약)와 위에서 찾은 확인할 점을 함께 읽고, 이 결재의 최종 추천을 냅니다.
+- decision: 결재 전체 결정(승인 / 조건부승인 / 보류 / 반려). 규칙 추천보다 가볍게 낼 수 없습니다.
+  한두 곳 때문에 결재 전체를 무겁게 하지 말고, 그런 곳은 items의 건별 처리로 다룹니다.
+- items: 확인할 점으로 쓴 대리점마다 stage(1 확인 표시 / 2 건별 조건 / 3 건별 보류)와 condition(2일 때 조건 목록에서 하나)을 냅니다.
+  근거가 엇갈리거나 신호가 하나면 1, 규칙 위반과 같은 무게면 2, 서로 다른 강한 근거가 겹쳐 지급 전에 꼭 확인해야 하면 3.
+  처리 상한은 코드가 따로 계산해 넘치면 낮춥니다.
+- why: 담당자에게 보여 줄 최종 추천 이유 2~3문장. 영업지원팀 상신 의견의 초안으로도 씁니다. 이력표의 사실만 씁니다."""
 
 POINTS_SCHEMA = {"type": "object", "properties": {"findings": {"type": "array", "items": {"type": "object", "properties": {
     "agency": {"type": "string"}, "kind": {"type": "string", "enum": POINT_KINDS}, "point": {"type": "string"},
-    "evidence": {"type": "string"}, "check": {"type": "string"}},
-    "required": ["agency", "kind", "point", "evidence", "check"]}}}, "required": ["findings"]}
+    "evidence": {"type": "string"}, "check": {"type": "string"},
+    "same_person": {"type": "string", "enum": SAME_PERSON}, "same_person_why": {"type": "string"}},
+    "required": ["agency", "kind", "point", "evidence", "check"]}},
+    "final": {"type": "object", "properties": {
+        "decision": {"type": "string", "enum": ["승인", "조건부승인", "보류", "반려"]}, "why": {"type": "string"},
+        "items": {"type": "array", "items": {"type": "object", "properties": {
+            "agency": {"type": "string"}, "stage": {"type": "integer", "enum": [1, 2, 3]},
+            "condition": {"type": "string", "enum": list(config.CONDITION_OPTIONS) + [""]}},
+            "required": ["agency", "stage"]}}},
+        "required": ["decision", "why", "items"]}}, "required": ["findings", "final"]}
 
 
 def points_scope(hist: dict) -> str:
@@ -542,7 +581,9 @@ def points_scope(hist: dict) -> str:
     months = sorted({r["월"] for a in rows for r in a["회차"]})
     changes = sum(len(a["마스터 변경"]) for a in rows)
     span = f"{months[0][5:].lstrip('0')}~{months[-1][5:].lstrip('0')}월" if months else "-"
-    return f"대리점 {len(rows)}곳 · {span} 장려금·매출·장려율·결재자 · 마스터 변경 {changes}건"
+    near = len(hist.get("규칙 근처 후보", []))
+    return (f"대리점 {len(rows)}곳 · {span} 장려금·매출·장려율·결재자 · 마스터 변경 {changes}건 · 채권"
+            + (f" · 규칙 근처 후보 {near}건" if near else ""))
 
 
 def find_points(hist: dict) -> dict:
@@ -551,7 +592,7 @@ def find_points(hist: dict) -> dict:
     scope = points_scope(hist)
     model = f"Gemini {config.GEMINI_MODEL}"
     key = verify.cache_key("확인할 점", dict(hist, _prompt=POINTS_PROMPT_VERSION), model)
-    base = {"findings": [], "dropped": [], "scope": scope, "model": model, "key": key}
+    base = {"findings": [], "dropped": [], "scope": scope, "model": model, "key": key, "final": {}}
     if config.AI_MODE != "gemini":
         return dict(base, status="미연결", model="-")
     path = config.AI_CACHE_DIR / f"{key}.json"
@@ -582,7 +623,9 @@ def find_points(hist: dict) -> dict:
                                     "rewritten": rewritten}, ensure_ascii=False, indent=1), encoding="utf-8")
     items = got.get("findings", []) if isinstance(got, dict) else []
     keep, dropped = verify.check_points(hist, items[:POINTS_MAX * 2])
-    return dict(base, status=status, findings=keep[:POINTS_MAX], dropped=dropped, rewritten=rewritten)
+    keep = keep[:POINTS_MAX]
+    final = verify.check_final(hist, (got.get("final") if isinstance(got, dict) else None) or {}, keep)
+    return dict(base, status=status, findings=keep, dropped=dropped, rewritten=rewritten, final=final)
 
 
 # ------------------------------------------------------------ 회신 자료 → 질문 배정 (11/23, 메뉴3 간소화)

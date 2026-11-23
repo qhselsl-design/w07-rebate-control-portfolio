@@ -385,6 +385,16 @@ elif page == PAGES[1]:
     stage = d.get("단계")  # 상신(영업지원팀) / 승인(상신 뒤 영업임원) / None(전결)
     risk = d.get("위험 조건", [])
     rec_name = "규칙 추천" if kind == WorkKind.승인 else "AI 추천"
+    # 11/23 G46: AI 최종 추천 (규칙 결과를 읽고 결정·건별 단계 추천, 코드가 바닥선·처리 상한으로 맞춤)
+    pt_row = s.one("SELECT * FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))         if kind == WorkKind.승인 else None
+    final = (json.loads(pt_row["final_json"] or "{}") if pt_row and pt_row["status"] in ("AI", "저장한 답") else {})
+    # 대리점 상호 (화면 표시용, 정정 반영한 현재 값). AI에는 보내지 않는다(G35)
+    ag_names = {}
+    for a_ in sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a: a.valid_from):
+        if a_.valid_from <= today:
+            ag_names[a_.agency_id] = a_.name
+    if final.get("decision"):
+        rec_name = "AI 최종 추천"
     with st.container(border=True):
         # 결정하면 어떻게 되는지는 열린 작업이면 선택지 바로 아래에서 보여 준다
         st.markdown(f'<div class="w-q">{ui.esc(q)}</div>' + ("" if is_open else f'<div class="w-sub">{ui.esc(consequence)}</div>'),
@@ -396,13 +406,15 @@ elif page == PAGES[1]:
                 bullets = [x.strip() for x in j["summary"].rstrip(".").split(";") if x.strip()]
             bullets += [(f"필요 자료: {x}" if kind == WorkKind.승인 else f"확인할 점: {x}")  # 승인 건은 AI 상자 이름과 겹치지 않게
                         for x in j.get("missing_info", [])]
+        if final.get("decision"):
+            st.markdown(ui.final_html(final, pt_row["model"], ag_names), unsafe_allow_html=True)
         if j and kind == WorkKind.승인:
             # 담당자에게는 '어떤 상황이라 이 추천인지'만. 규칙 문장 전체는 아래 접기에
             rec = j["recommendation"]
             marked = set(ui.risk_lines(facts, risk)) if risk else set()  # 상신 단계에서 직접 판단 사유가 되는 줄
             st.markdown(
                 f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>시스템 규칙 추천: {ui.esc(rec)}</b>'
-                f'<ul>{"".join(f"<li>{ui.esc(x)}" + (" <span class=w-small>· 직접 판단 사유</span>" if stage == "상신" and x in marked else "") + "</li>" for x in ui.rule_situation(facts))}</ul>'
+                f'<ul>{"".join(f"<li>{ui.esc(x)}" + (" <span class=w-small>· 영업임원 확인 사유</span>" if stage == "상신" and x in marked else "") + "</li>" for x in ui.rule_situation(facts))}</ul>'
                 f'<div class="w-small" style="margin-top:4px">{ui.esc(ui.rule_why(facts, rec))}</div></div>',
                 unsafe_allow_html=True)
             # '선택지별 결과'는 화면에서 뺐다(추천 이유 한 줄과 결재 흐름으로 충분)
@@ -418,8 +430,46 @@ elif page == PAGES[1]:
                 if j.get("limits"):
                     st.markdown("**자료 한계**\n" + "\n".join(f"- {t}" for t in j["limits"]))
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 기록 {r['ai_id']}")
-            st.markdown(ui.points_html(s.one("SELECT * FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))),
+            st.markdown(ui.points_html(pt_row, ag_names, final), unsafe_allow_html=True)
+            # ⑪ 관계 위험의 상대 대리점이 다른 결재에 있으면 그 결재와 상태를 안내 (처리가 엇갈리지 않게)
+            pt_items = json.loads(pt_row["findings_json"]) if pt_row and pt_row["status"] in ("AI", "저장한 답") else []
+            pt_hist = json.loads(pt_row["facts_json"]) if pt_row else {}
+            for f_ in [x for x in pt_items if x.get("kind") == "관계 위험"]:
+                row_ = next((x for x in pt_hist.get("대리점 이력", []) if x["대리점"] == f_["agency"]), {})
+                for pair in row_.get("관계 후보", []):
+                    other = pair["상대 대리점"]
+                    oc = s.one("SELECT rebate_id, status FROM claim WHERE agency_id=? AND period_ym=?",
+                               (other, lines[0]["period_ym"] if lines else "2026-06"))
+                    if not oc:
+                        continue
+                    ow = [x for x in s.q("SELECT w.work_id, w.title, w.status, w.decision FROM work_claim l JOIN work_item w "
+                                         "ON w.work_id=l.work_id WHERE l.rebate_id=? AND w.kind='승인' ORDER BY w.work_id DESC",
+                                         (oc["rebate_id"],)) if x["work_id"] != wid]
+                    if not ow:
+                        continue
+                    o = ow[0]
+                    held = s.one("SELECT 1 FROM work_claim l JOIN work_item w ON w.work_id=l.work_id WHERE l.rebate_id=? "
+                                 "AND w.kind='소명요청'", (oc["rebate_id"],))
+                    state = "보류됨(소명 중)" if held else (o["decision"] or "결재 전")
+                    same_ = "·".join({"대표자": "대표자 이름"}.get(x, x) for x in pair.get("같은 항목", [])) or "식별정보 1개"
+                    same_ += "이" if (ord(same_[-1]) - 0xAC00) % 28 else "가"  # 받침 있으면 '이' (대표자 이름이 / 주소가)
+                    st_word = {"채권협의대기": "채권 협의 대기", "승인대기": "결재 대기", "소명대기": "소명 대기",
+                               "지급예정": "지급 예정", "조건이행대기": "조건 확인 대기"}.get(oc["status"], oc["status"])
+                    other_nm = ag_names.get(other, other)
+                    st.markdown(
+                        '<div class="w-ai" style="border-left:4px solid #8a6fdf;padding:8px 12px;margin-bottom:6px">'
+                        f'<div><b>🔗 {ui.esc(same_)} 같은 대리점 · 다른 결재</b></div>'
+                        f'<div style="margin:4px 0">{ui.who(f_["agency"], ag_names)} <span class="w-small">(이 결재)</span>'
+                        f' &nbsp;↔&nbsp; {ui.who(other, ag_names)}</div>'
+                        f'<div class="w-small">{ui.esc(other_nm)}은(는) <b>{ui.esc(ui.readable(o["title"]))}</b>에 있습니다'
+                        f' <span style="color:#9a9a95">{ui.esc(o["work_id"])}</span></div>'
+                        f'<div style="margin-top:4px">결재 {ui.chip(state, "yel" if state == "결재 전" else "gry")}'
+                        f'장려금 {ui.chip(st_word, "gry")}</div>'
+                        '<div class="w-small" style="margin-top:4px">두 곳을 같은 기준으로 처리할지 함께 보세요. '
+                        '결정은 결재마다 따로 합니다.</div></div>',
                         unsafe_allow_html=True)
+                    if st.button(f"{other_nm} 결재 열기 →", key=f"pair-{wid}-{other}"):
+                        go(PAGES[1], work=o["work_id"])
         elif j and j.get("report"):  # C4 사후검토: AI 사후검토 보고서 (원본, 수정 불가)
             rep = j["report"]
             st.markdown(
@@ -489,9 +539,11 @@ elif page == PAGES[1]:
             op_chip = (ui.chip("브리핑에 " + sub["의견"], "grn" if sub["의견"] == "동의" else "yel")
                        if sub.get("의견") in config.OPINIONS else "")  # 11/22 전에 상신한 건만 동의/수정/반대 기록이 있다
             empty = ("(규칙 도입 전 상신이라 의견·판단 기록이 없습니다)" if (sub.get("의견") or "").startswith("기록 없음")
-                     else "(판단 생략 — 기본 건)")
+                     else "(의견 없음)")
             if sub.get("이해충돌"):  # G36 보완책 ④
                 op_chip += ui.chip(config.POST_CONFLICT, "red")
+            if sub.get("AI 초안"):  # 11/23 ⑬: 영업지원팀이 AI 초안을 그대로 썼는지 (같은 AI를 두 단계가 그냥 따르지 않게)
+                op_chip += ui.chip("AI 초안 " + sub["AI 초안"], "yel" if sub["AI 초안"] == "그대로" else "gry")
             st.markdown(f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>영업지원팀 상신 의견</b> {op_chip}'
                         f'<span class="w-small"> {ui.esc(d.get("상신일", ""))}</span>'
                         f'<div>{ui.esc(sub["판단"]) or empty}</div></div>',
@@ -519,11 +571,10 @@ elif page == PAGES[1]:
                 st.caption("회신이 오기 전에도 '추가자료 요청' 등 결정은 할 수 있지만, 보통은 회신을 받은 뒤 결정합니다.")
 
             opinion = ""  # 동의/수정/반대 의견은 11/22에 없앰. 칸은 비워 보낸다(이전 사건과 구분용)
-            if stage == "상신":
-                if risk:
-                    quoted = ", ".join(f"‘{ui.esc(x)}’" for x in ui.risk_lines(facts, risk))
-                    st.markdown(f"**직접 판단 필수 ({config.RISK_NOTE_MIN}자 이상)** — 규칙 추천의 {quoted} 때문입니다. "
-                                "<span class='w-small'>G32</span>", unsafe_allow_html=True)
+            if stage == "상신" and risk:  # 11/23: 직접 판단 필수(G32) 폐지 — 위험 조건은 안내만, 영업임원 화면에 그대로 전달
+                quoted = ", ".join(f"‘{ui.esc(x)}’" for x in ui.risk_lines(facts, risk))
+                st.markdown(f"**영업임원이 특히 볼 점** — 규칙 추천의 {quoted}. "
+                            "<span class='w-small'>의견은 선택입니다</span>", unsafe_allow_html=True)
             checked = []
             if stage in ("승인", "결정") and d.get("사실 확인"):
                 st.markdown("**결정 전 핵심 사실 확인** <span class='w-small'>(모두 체크해야 제출됩니다)</span>",
@@ -532,7 +583,14 @@ elif page == PAGES[1]:
                     if st.checkbox(f["text"], key=f"chk-{wid}-{f['id']}"):
                         checked.append(f["id"])
 
-            decision = st.radio("결정", choices, index=None, horizontal=True, key=f"dec-{wid}")
+            # 11/23 G46: AI 최종 추천으로 결정·건별 처리를 미리 채운다 (사람이 바꿀 수 있고, 바꾸면 사유)
+            f_items = final.get("items", []) if final else []
+            want3 = [i["rebate_id"] for i in f_items if i["stage"] == 3 and i.get("rebate_id")]
+            want2 = {i["rebate_id"]: i["condition"] for i in f_items if i["stage"] == 2 and i.get("rebate_id")}
+            want1 = [i for i in f_items if i["stage"] == 1]
+            f_dec = ("상신" if stage == "상신" else final.get("decision")) if final.get("decision") else None
+            f_idx = next((k for k, c in enumerate(choices) if f_dec and ui.key(c) == ui.key(f_dec)), None)
+            decision = st.radio("결정", choices, index=f_idx, horizontal=True, key=f"dec-{wid}")
             st.caption(consequence)
             if kind == WorkKind.승인 and "보류" in choices:  # C18 구분 기준
                 st.caption("보류와 조건부 승인 구분: 확인 결과를 보고 다시 판단해야 하면 **보류**, 있다/없다만 확인하면 **조건부 승인**")
@@ -542,17 +600,38 @@ elif page == PAGES[1]:
                                      placeholder="예: D-024 입금이 다른 대리점 계좌에서 나간 사유와 대납 합의 여부")
                 st.caption("대리점에는 내부 판단을 빼고 중립 문장('지급 확인을 위한 자료 요청')으로 묻습니다(C16). "
                            "확인할 내용은 작업 상세와 담당자 화면에만 남습니다.")
-            ai_rec = j["recommendation"] if j else None
+            ai_rec = f_dec or (j["recommendation"] if j else None)
             differs = bool(decision and ai_rec and ui.key(ai_rec) in {ui.key(c) for c in choices}
                            and ui.key(decision) != ui.key(ai_rec))
             hold, reject = [], []
             claim_ids = [l["rebate_id"] for l in lines if l["result"] != "제외"]
+            # 건 선택 칸은 대리점으로 보이게 (11/23): D-041 금강상사41 · 6월 · 902,052원
+            # 장려금 번호(RB-)는 담당자에게 의미가 없어 뺐다(건별 목록 표·이력에는 남음). 월로 같은 대리점의 여러 달을 구분
+            rid_label = {l["rebate_id"]: f'{ag_names.get(l["agency_id"], l["agency_id"])} · {int(l["period_ym"][5:])}월 · '
+                                         f'{ui.won(l["amount"])}  ({l["agency_id"]})' for l in lines}  # 번호는 뒤로(글자 칸이라 작게 못 함)
+            item_cond = {}
             if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
-                with st.expander("건별로 다르게 처리 (보류·반려) — 고르지 않은 건은 모두 통과"):
+                with st.expander("건별로 다르게 처리 (보류·조건·반려) — 고르지 않은 건은 모두 통과"
+                                 + (" · AI 추천으로 미리 채움" if (want3 or want2) else ""), expanded=bool(want3 or want2)):
                     no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
-                    hold = st.multiselect("보류할 건 (소명 요청이 생김)", [c for c in claim_ids if c not in no_hold], key=f"hold-{wid}")
+                    opts = [c for c in claim_ids if c not in no_hold]
+                    hold = st.multiselect("보류할 건 (소명 요청이 생김)", opts, default=[c for c in want3 if c in opts],
+                                          format_func=lambda x: rid_label.get(x, x), key=f"hold-{wid}")
+                    if kind == WorkKind.승인 and stage != "상신" and decision != "상신":
+                        for rid_, cond_ in want2.items():
+                            if rid_ in claim_ids and rid_ not in hold and st.checkbox(
+                                    f"{rid_label.get(rid_, rid_)} — 건별 조건: {cond_} (승인하되 이 조건 확인 뒤 지급)", value=True,
+                                    key=f"icond-{wid}-{rid_}"):
+                                item_cond[rid_] = cond_
                     if kind == WorkKind.승인:
-                        reject = st.multiselect("반려할 건", claim_ids, key=f"rej-{wid}")
+                        reject = st.multiselect("반려할 건", claim_ids, format_func=lambda x: rid_label.get(x, x), key=f"rej-{wid}")
+            ack = True
+            if want1 and decision and decision not in ("반려", "보류"):
+                ack = st.checkbox(f"AI 확인 표시 {len(want1)}건을 확인했습니다 ("
+                                  + ", ".join(f"{i['agency']} {i.get('kind') or ''}" for i in want1) + ")", key=f"ack-{wid}")
+            items_differ = bool(final.get("decision")) and decision not in (None, "반려", "보류") and (
+                set(hold) != set(want3) or (stage != "상신" and set(item_cond) != set(want2)))
+            differs = differs or items_differ
             condition = ""
             if decision and ui.key(decision) == "조건부승인":
                 default = [c for c in (j or {}).get("conditions", []) if c in config.CONDITION_OPTIONS]
@@ -565,15 +644,16 @@ elif page == PAGES[1]:
                 parts = list(picked) + ([f"기타: {etc} / 충족 기준: {etc_ok}"] if etc.strip() else [])
                 condition = "; ".join(parts)
 
+            draft = ""
             need_note = differs or bool(hold or reject) or ui.key(decision or "") in {
                 "반려", "보류", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
                 "회수협의", "추가확인요청", "회수결과기록"}
             if stage == "상신" and decision == "상신":
-                if risk:
-                    label = f"직접 판단 (필수, {config.RISK_NOTE_MIN}자 이상)"
-                else:
-                    label = "덧붙일 의견 (선택 — 기본 건은 생략 가능)"
-                note = st.text_area(label, key=f"note-{wid}", height=90,
+                label = "덧붙일 의견 (선택)"
+                draft = final.get("why", "") if final else ""  # ⑬ AI 초안 (고치거나 지워도 됨, 영업임원 화면에 그대로/수정 표시)
+                if draft:
+                    label = "덧붙일 의견 (선택 — AI 초안을 채워 두었습니다)"
+                note = st.text_area(label, value=draft, key=f"note-{wid}", height=90,
                                     placeholder="여기 적은 판단은 영업임원 화면에 '영업지원팀 상신 의견'으로 따로 보입니다.")
                 st.caption(f"{len(note.strip())}자")
             else:
@@ -591,14 +671,12 @@ elif page == PAGES[1]:
                                   else "까지 연장하면 이번 회차를 지킬 수 있습니다 (G43)"))
 
             why_blocked = []
-            short_judgment = False
             if not decision:
                 why_blocked.append("결정을 고르세요")
             if differs and not note.strip():
                 why_blocked.append(f"{rec_name}과 다르게 고르면 사유가 필요합니다")
-            if stage == "상신" and decision == "상신":
-                if risk and len(note.strip()) < config.RISK_NOTE_MIN:
-                    short_judgment = True  # 안내는 입력칸 위·이름에 이미 있어 아래에 다시 쓰지 않는다
+            if not ack:
+                why_blocked.append("AI 확인 표시 건을 확인하세요")
             if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
                 why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
             if decision and ui.key(decision) == "조건부승인" and not condition:
@@ -607,14 +685,16 @@ elif page == PAGES[1]:
                 why_blocked.append("확인할 내용을 적으세요")
             if why_blocked and decision:
                 st.caption(" · ".join(why_blocked))
-            if st.button("결정 제출", type="primary", disabled=bool(why_blocked) or short_judgment, key=f"go-{wid}"):
+            if st.button("결정 제출", type="primary", disabled=bool(why_blocked), key=f"go-{wid}"):
                 items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
                 if items and decision != "반려":
                     items += ";*=통과"
                 do_submit(EventType.작업결정,
                           {"work_id": wid, "decision": decision, "decided_by": role, "items": items,
                            "condition": condition, "note": note, "extend_to": extend.isoformat() if extend else "",
-                           "opinion": opinion or "", "checked": ";".join(checked), "form": "c19", "check": check},
+                           "opinion": opinion or "", "checked": ";".join(checked), "form": "c19", "check": check,
+                           "item_conditions": ";".join(f"{k}={v}" for k, v in item_cond.items()),
+                           "draft": draft if stage == "상신" and decision == "상신" else ""},
                           f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
         elif w["decision"]:
             st.success(f"결정: **{w['decision']}** · {w['decided_by']} · {w['decided_at']}"
@@ -680,7 +760,7 @@ elif page == PAGES[1]:
             listed_above = True  # 건별 목록이 연결 건 전체를 겸한다 (같은 건을 두 번 보여 주지 않게)
             has_result = any(l["result"] for l in lines)
             with st.expander(f"건별 목록 ({len(lines)}건)"):
-                st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": l["agency_id"], "금액": ui.won(l["amount"]),
+                st.dataframe(pd.DataFrame([{"장려금": l["rebate_id"], "대리점": f'{ag_names.get(l["agency_id"], "")} ({l["agency_id"]})'.strip(), "금액": ui.won(l["amount"]),
                                             "표시": ui.flags(evals[l["rebate_id"]]["flags"]), "현재 상태": l["cstatus"],
                                             **({"건별 결과": l["result"] or ""} if has_result else {})} for l in lines]),
                              hide_index=True, width="stretch", height=min(38 + 35 * len(lines), 260))

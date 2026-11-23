@@ -552,11 +552,15 @@ class Processor:
         if kind == WorkKind.사후검토 and self.s.detail(wid).get("type") == "권한미달":
             self._post_decide(w, p, decision, by, note)
             return
+        item_cond = self._parse_item_conditions(wid, p.get("item_conditions", ""), results, decision)             if kind == WorkKind.승인 else {}
         if kind == WorkKind.승인:
             self._check_c19(w, p, decision, note, condition)
         if kind == WorkKind.승인:
             self._recheck_before_approval(w, [r for r, v in results.items() if v == ItemResult.통과], decision, condition)
 
+        self.pending_draft = (p.get("draft") or "").strip()  # 11/23 ⑬: 화면이 채워 준 AI 상신 의견 초안
+        if kind == WorkKind.승인 and decision != Decision.상신:
+            self._audit_ai_final(wid, by, decision, results, item_cond)
         if decision == Decision.상신:
             self._submit(w, by, note, results)
             return
@@ -577,8 +581,19 @@ class Processor:
             for rid, v in results.items():
                 if v == ItemResult.보류:
                     held[self.s.claim(rid)["agency_id"]].append(rid)
+            rel = self._ai_relation_agencies(wid)
             for aid, rids in sorted(held.items()):
-                self._open_inquiry(aid, "건별보류", rids, f"{wid} 건별 보류: {note}", parent=wid)
+                self._open_inquiry(aid, "관계확인" if aid in rel else "건별보류", rids, f"{wid} 건별 보류: {note}", parent=wid)
+            by_cond = defaultdict(list)  # G46 건별 조건 (11/23): 승인하되 그 건만 조건 이행 확인 뒤 지급
+            for l in lines:
+                for c_ in item_cond.get(l["rebate_id"], []):
+                    by_cond[c_].append((l["rebate_id"], l["run_id"]))
+            for c_, ls in sorted(by_cond.items()):
+                team = config.TEAM_AR if c_ == config.AR_PLAN_CHECK else config.TEAM_SALES_SUPPORT
+                self.s.create_work(WorkKind.조건이행, f"{wid} 건별 조건 확인: {c_}", team, ls,
+                                   due_date=add_bdays(self.today, config.CONDITION_DAYS), parent_work_id=wid,
+                                   condition=c_, detail={"reason": f"{wid} 건별 조건 ({', '.join(r for r, _ in ls)})",
+                                                         "건별 조건": True}, rule="R10·G46")
             if decision == Decision.조건부승인:
                 passed = [(l["rebate_id"], l["run_id"]) for l in lines if results.get(l["rebate_id"]) == ItemResult.통과]
                 self.s.create_work(WorkKind.조건이행, f"{wid} 조건 이행 확인: {condition}", config.TEAM_SALES_SUPPORT,
@@ -675,17 +690,23 @@ class Processor:
             if v == ItemResult.보류:
                 self.s.exclude_line(wid, rid, f"상신 단계 보류: {note}")
                 held[self.s.claim(rid)["agency_id"]].append(rid)
+        rel = self._ai_relation_agencies(wid)
         for aid, rids in sorted(held.items()):
-            self._open_inquiry(aid, "건별보류", rids, f"{wid} 상신 단계 건별 보류: {note}", parent=wid)
+            self._open_inquiry(aid, "관계확인" if aid in rel else "건별보류", rids,
+                               f"{wid} 상신 단계 건별 보류: {note}", parent=wid)
         passed = sum(1 for v in results.values() if v == ItemResult.통과)
         self.s.audit(Actor.사람, by, "결정: 상신", "작업", wid, None, Decision.상신.value, "C12",
                      f"{passed}건 {to}에게 상신" + (f" · {note}" if note else ""))
         self.s.reassign(wid, to, Actor.사람, by, "C12", "영업지원팀 검토 후 상신")
         d = self.s.detail(wid)
         ai_row = self.s.one("SELECT ai_id FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (wid,))
+        draft = getattr(self, "pending_draft", "")
+        mark = None if not draft else ("그대로" if (note or "").strip() == draft else "수정함" if note else "지움")
         self.s.update_work_detail(wid, 단계="승인", 상신자=by, 상신일=self.today.isoformat(), 상신의견=note or "",
                                   상신={"의견": self.pending_opinion, "판단": note or "", "AI 원본": ai_row["ai_id"] if ai_row else None,
-                                       "위험 조건": d.get("위험 조건", [])})
+                                       "위험 조건": d.get("위험 조건", []), "AI 초안": mark})
+        if mark:
+            self.s.audit(Actor.사람, by, "상신 의견 AI 초안", "작업", wid, None, mark, "G46", draft[:150])
         self.s.audit(Actor.사람, by, "상신 판단", "작업", wid, None, self.pending_opinion or ("직접 판단" if note else "생략"), "G32",
                      (f"위험 조건({', '.join(d.get('위험 조건', []))}) · 직접 판단: " if d.get("위험 조건") else "")
                      + (note or "")[:150])
@@ -740,6 +761,47 @@ class Processor:
             if rids:
                 evals = [dict(self.s.claim_eval(r)) | {"amount": self.s.claim(r)["amount"]} for r in rids]
                 self._ai(wid, "승인", self._approval_facts(w["title"], evals))
+
+    def _audit_ai_final(self, wid: str, by: str, decision: Decision, results: dict, item_cond: dict) -> None:
+        """AI 최종 추천(G46)과 사람의 실제 결정이 같은지 이력에 남긴다. 결정을 막지는 않는다(M4: 결정은 사람)."""
+        r = self.s.one("SELECT finding_id, final_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))
+        fn = json.loads(r["final_json"]) if r and r["final_json"] else {}
+        if not fn.get("decision"):
+            return
+        want_hold = {i["rebate_id"] for i in fn.get("items", []) if i["stage"] == 3 and i.get("rebate_id")}
+        want_cond = {i["rebate_id"] for i in fn.get("items", []) if i["stage"] == 2 and i.get("rebate_id")}
+        got_hold = {rid for rid, v in results.items() if v == ItemResult.보류}
+        diff = []
+        if fn["decision"].replace(" ", "") != decision.value.replace(" ", ""):
+            diff.append(f"결정 {fn['decision']}→{decision.value}")
+        if want_hold != got_hold:
+            diff.append(f"보류 {sorted(want_hold)}→{sorted(got_hold)}")
+        if want_cond != set(item_cond):
+            diff.append(f"건별 조건 {sorted(want_cond)}→{sorted(item_cond)}")
+        self.s.audit(Actor.사람, by, "AI 최종 추천 비교", "작업", wid, None, "같음" if not diff else "다름", "G46",
+                     f"{r['finding_id']} · " + ("; ".join(diff) if diff else f"AI 추천 {fn['decision']} 그대로"))
+
+    def _ai_relation_agencies(self, wid: str) -> set[str]:
+        """이 결재의 최신 AI 확인할 점에서 관계 위험으로 짚은 대리점 (보류 시 '관계확인' 질문으로, G46)."""
+        r = self.s.one("SELECT findings_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))
+        return {
+            f["agency"] for f in (json.loads(r["findings_json"]) if r else []) if f.get("kind") == "관계 위험"}
+
+    def _parse_item_conditions(self, wid: str, text: str, results: dict, decision: Decision) -> dict[str, list[str]]:
+        """G46 건별 조건 (11/23): 'RB-00198=대표자 동일인 확인;RB-00184=채권관리팀 회수 계획 확인'.
+        승인·조건부 승인에서 통과 건에만 붙일 수 있고, 조건은 G34 목록 검사를 받는다."""
+        out: dict[str, list[str]] = defaultdict(list)
+        for tok in [t_.strip() for t_ in (text or "").split(";") if t_.strip()]:
+            rid, _, cond = tok.partition("=")
+            rid, cond = rid.strip(), cond.strip()
+            if decision not in (Decision.승인, Decision.조건부승인):
+                raise WorkflowError(f"{wid}: 건별 조건은 승인·조건부 승인에서만 붙일 수 있습니다 (G46)")
+            if results.get(rid) != ItemResult.통과:
+                raise WorkflowError(f"{wid}: 건별 조건은 통과 건에만 붙일 수 있습니다 ({rid}) (G46)")
+            self._check_conditions(wid, cond)
+            if cond not in out[rid]:
+                out[rid].append(cond)
+        return dict(out)
 
     def _parse_items(self, wid: str, items: str, rebate_ids: list[str], decision: Decision) -> dict[str, ItemResult]:
         if "|" in items:
@@ -1294,11 +1356,9 @@ class Processor:
                          f"{decision} 사건에 상신 의견·사실 확인 칸이 없어 당시 규칙으로 적용")
             return
         if decision == Decision.상신:
-            # 11/22: 브리핑이 시스템 규칙 결과가 되면서 동의/수정/반대 의견은 받지 않는다. 직접 판단 사유가 있으면 판단 글만 필수
-            risk = d.get("위험 조건", [])
-            if risk and len((note or "").strip()) < config.RISK_NOTE_MIN:
-                raise WorkflowError(f"{wid}: {'·'.join(risk)}이 있는 건은 영업지원팀 직접 판단을 "
-                                    f"{config.RISK_NOTE_MIN}자 이상 적어야 합니다 (G32)")
+            # 11/22: 동의/수정/반대 의견은 받지 않는다.
+            # 11/23 (사용자 결정): 위험 조건 건의 직접 판단 30자 필수(G32)를 없앴다. 의견은 선택이고, 위험 조건은
+            # 상신 기록(audit)과 영업임원 화면에 그대로 남는다. 사후검토 상신의 직접 판단(G36 이해충돌 보완책)은 유지.
             self.pending_opinion = None
             return
         if decision == Decision.조건부승인:
@@ -1350,7 +1410,8 @@ class Processor:
                 # 대상 건은 그대로여도 이력표(마스터 변경 등)가 바뀌었으면 확인할 점만 다시 찾는다(B 사례가 나중에 들어올 때)
                 pt = self.s.one("SELECT facts_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1",
                                 (w["work_id"],))
-                hist = json.loads(json.dumps(self._history_facts(claims_before), ensure_ascii=False, sort_keys=True, default=str))
+                hist = json.loads(json.dumps(self._points_hist(w["work_id"], claims_before), ensure_ascii=False,
+                                             sort_keys=True, default=str))
                 if pt is None or json.loads(pt["facts_json"]) != hist:
                     self._points(w["work_id"], {"claims": claims_before})
                 continue
@@ -1534,25 +1595,41 @@ class Processor:
                 self.s.update_work_detail(work_id, **{"위험 조건": list(facts["risk"]), "사실 확인": facts["fact_checks"]})
             self.s.audit(Actor.시스템, "시스템", "규칙 추천", "작업", work_id, None, review["recommendation"], "J12",
                          review["summary"][:150], ai_id=ai_id)
-            self._points(work_id, facts)
+            self._points(work_id, facts, review)
             return
         self.s.audit(Actor.AI, res["model"], "AI 1차 검토", "작업", work_id, None, review["recommendation"], "J12",
                      f"검증 {v['verdict']} · 사실 정확도 {v['fact_accuracy']} · 권고 확신 {v['rec_confidence']} · "
                      + review["summary"][:150], ai_id=ai_id)
 
-    def _points(self, work_id: str, facts: dict) -> None:
-        """승인 건: AI가 찾은 확인할 점 (A 지난 회차 흐름 + B 마스터 변경 시점). 결정을 막지 않는 참고 정보."""
-        hist = self._history_facts(facts.get("claims", []))
+    def _points(self, work_id: str, facts: dict, review: Optional[dict] = None) -> None:
+        """승인 건: AI가 찾은 확인할 점 + AI 최종 추천(11/23). 규칙 결과를 읽고 추천하며, 코드가 바닥선·처리 상한으로 맞춘다.
+        결정은 사람이 한다(M4)."""
+        hist = self._points_hist(work_id, facts.get("claims", []), review, facts)
         res = ai.find_points(hist)
         fid = self.s.next_id("AF", "ai_finding", "finding_id")
-        self.s.x("INSERT INTO ai_finding VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        self.s.x("INSERT INTO ai_finding VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                  (fid, work_id, self.s.event_id, self.today.isoformat(), res["status"], res["model"],
                   json.dumps(res["findings"], ensure_ascii=False), json.dumps(res["dropped"], ensure_ascii=False),
-                  res["scope"], json.dumps(hist, ensure_ascii=False, sort_keys=True, default=str), res["key"]))
+                  res["scope"], json.dumps(hist, ensure_ascii=False, sort_keys=True, default=str), res["key"],
+                  json.dumps(res.get("final") or {}, ensure_ascii=False)))
         if res["status"] in ("AI", "저장한 답"):
             self.s.audit(Actor.AI, res["model"], "AI 확인할 점", "작업", work_id, None, f"{len(res['findings'])}개", "J12",
                          " / ".join(f"{f['agency']} {f['point']}" for f in res["findings"])[:200]
                          + (f" · 검사에서 뺀 항목 {len(res['dropped'])}개" if res["dropped"] else ""))
+
+    def _points_hist(self, work_id: str, claims: list[dict], review: Optional[dict] = None,
+                     facts: Optional[dict] = None) -> dict:
+        """AI 확인할 점·최종 추천에 줄 이력표 + 규칙 결과. review가 없으면(새로고침) 그 작업의 최신 규칙 추천을 쓴다."""
+        hist = self._history_facts(claims)
+        if review is None:
+            r = self.s.one("SELECT raw_json, facts_json FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (work_id,))
+            if r:
+                review, facts = json.loads(r["raw_json"]), json.loads(r["facts_json"])
+        if review:
+            facts = facts or {}
+            hist["규칙 결과"] = {"추천": review.get("recommendation"), "요약": (review.get("summary") or "")[:400],
+                             "판정 표시": facts.get("flags", []), "위험 조건": facts.get("risk", [])}
+        return hist
 
     def _history_facts(self, claims: list[dict]) -> dict:
         """AI에게 줄 이력표. 숫자는 모두 시스템 값(원본 장려금·마스터 이력)이고, 검사는 이 표로 대조한다."""
@@ -1589,8 +1666,101 @@ class Processor:
                      "이번 결재 대상": r["rebate_id"] in now} for r in rows if r["agency_id"] == aid]
             table.append({"대리점": aid, "등록일": vs[0].valid_from.isoformat() if vs else None,
                           "회차": hist, "마스터 변경": changes})
+        near = self._near_candidates(agencies, period, {c["agency_id"]: c["amount"] for c in claims}, table)
         return {"이번 결재": f"{period} 장려금", "전체 장려율 중앙값%": median,
-                "영업임원 결재 기준": f"그룹 월 합산 {engine.THRESHOLD_KRW:,}원 초과", "대리점 이력": table}
+                "영업임원 결재 기준": f"그룹 월 합산 {engine.THRESHOLD_KRW:,}원 초과", "대리점 이력": table, **near}
+
+    def _near_candidates(self, agencies: list[str], period: str, amounts: dict, table: list[dict]) -> dict:
+        """G46 규칙 근처 위험 후보 (11/23). 규칙엔 안 걸리지만 가까운 것을 코드가 숫자로 고른다.
+        후보는 AI 판단 재료일 뿐이고 규칙 결과·결재선을 바꾸지 않는다. AI는 후보 밖의 위험도 찾을 수 있다.
+        - 시점: 판정일엔 90일 이하인데 맞출 지급 회차 날짜에는 90일을 넘는 채권
+        - 규모: 90일 이하인데 미회수 채권이 장려금의 NEAR_AR_MULTIPLE배 이상이거나 회수율 NEAR_COLLECT_PCT% 미만
+        - 관계: 식별정보가 1개만 같아(그룹 아님) 합치면 월 200만원을 넘는 쌍 + 동명이인 판단 재료"""
+        pay, _ = target_run(self.today)
+        gap = (pay - engine.AS_OF).days  # 채권 연체일은 원본 스냅샷(7/1) 기준
+        rows = {r["대리점"]: r for r in table}
+        cands = []
+        for aid in agencies:
+            ars = [x for x in self.ds.receivables if x.agency_id == aid]
+            open_ = [x for x in ars if x.outstanding > 0]
+            if not open_:
+                continue
+            mx = max(x.aging_days for x in open_)
+            tot = sum(x.outstanding for x in open_)
+            issued = sum(x.amount for x in ars)
+            amt = amounts.get(aid) or 0
+            info = {"미회수 합계": tot, "최대 연체일": mx, "맞출 지급일": pay.isoformat(), "지급일 기준 최대 연체일": mx + gap,
+                    "이번 장려금 대비 배수": round(tot / amt, 1) if amt else None,
+                    "회수율%": round((issued - sum(x.outstanding for x in ars)) / issued * 100) if issued else None,
+                    "90일 초과 규칙": "해당" if mx > config.OVERDUE_DAYS else "해당 없음"}
+            at_pay = mx + gap
+            info["지급일 기준 판정"] = ("90일 초과" if at_pay > config.OVERDUE_DAYS else
+                                   "90일 근접" if at_pay > config.OVERDUE_DAYS - config.NEAR_TIMING_MARGIN else "해당 없음")
+            rows[aid]["채권"] = info
+            if mx > config.OVERDUE_DAYS:
+                continue  # 이미 규칙(R7)이 잡은 곳
+            if info["지급일 기준 판정"] != "해당 없음":
+                cands.append({"유형": "시점 위험", "대리점": aid, "수준": "초과" if at_pay > config.OVERDUE_DAYS else "근접",
+                              "근거": f"최대 연체 {mx}일 → 지급일 {pay.isoformat()}에는 {at_pay}일"})
+            big = info["이번 장려금 대비 배수"] is not None and info["이번 장려금 대비 배수"] >= config.NEAR_AR_MULTIPLE
+            low = info["회수율%"] is not None and info["회수율%"] < config.NEAR_COLLECT_PCT
+            if big or low:  # 규모는 다른 신호와 겹치거나 아주 클 때만 후보 (아래에서 거름)
+                cands.append({"유형": "규모 위험", "대리점": aid,
+                              "근거": f"미회수 {tot:,}원(장려금의 {info['이번 장려금 대비 배수']}배), 회수율 {info['회수율%']}%"})
+        # 관계: 판정 결과의 '1개만 일치' 쌍 중 이번 결재 대리점이 낀 것
+        near_pairs = (self.result.near_misses_by_period.get(period, []) if self.result else [])
+        master = engine.master_as_of(list(self.ds.agencies) + self.corrections, self.today)
+        names = {"대표자": "representative", "주소": "address", "정산계좌": "bank_account"}
+        own_acc = {a.bank_account: a.agency_id for a in master.values()}
+        reg = {a.agency_id: a.valid_from for a in self.ds.agencies}  # 원본 등록일 (정정 버전의 적용일이 아님)
+        grouped = {frozenset(g.members) for g in (self.result.groups_by_period.get(period, []) if self.result else [])}
+        for nm in near_pairs:
+            if nm.a not in rows and nm.b not in rows:
+                continue
+            if any({nm.a, nm.b} <= g for g in grouped):
+                continue  # 이미 같은 관련자 그룹(전이 연결)이면 규칙이 잡고 있음
+            a, b = master.get(nm.a), master.get(nm.b)
+            if not a or not b:
+                continue
+            months = defaultdict(int)
+            for r in self.s.q("SELECT agency_id, period_ym, amount FROM claim WHERE agency_id IN (?,?) AND orig_status != '반려' "
+                              "AND period_ym <= ?", (nm.a, nm.b, period)):
+                months[r["period_ym"]] += r["amount"]
+            over = {m: v for m, v in sorted(months.items()) if v > engine.THRESHOLD_KRW}
+            if config.NEAR_SUM_OVER and not over:
+                continue
+            cross = [d.deposit_id for d in self.deposits
+                     if (d.agency_id, own_acc.get(d.bank_account)) in ((nm.a, nm.b), (nm.b, nm.a))]
+            pair = {"상대 대리점": None, "같은 항목": list(nm.matched),
+                    "다른 항목": [k for k, f in names.items() if getattr(a, f) != getattr(b, f)],
+                    "주소 시·도 같음": a.address.split()[0] == b.address.split()[0],
+                    "사업자번호 같음": a.business_reg_no == b.business_reg_no,
+                    "등록일 차이(일)": abs((reg[nm.a] - reg[nm.b]).days),
+                    "상대 계좌로 입금": cross, "합산 200만원 초과 월": over}
+            for me, other in ((nm.a, nm.b), (nm.b, nm.a)):
+                if me in rows:
+                    rows[me].setdefault("관계 후보", []).append(dict(pair, **{"상대 대리점": other}))
+            me = nm.a if nm.a in rows else nm.b
+            cands.append({"유형": "관계 위험", "대리점": me,
+                          "근거": f"{nm.b if me == nm.a else nm.a}와 {'·'.join(nm.matched)}만 같음(그룹 아님), "
+                                  f"합산 200만원 초과 {len(over)}개월"})
+        # 근처 신호 거르기 (11/23): 시점 '근접'과 규모는 혼자면 후보로 올리지 않는다(수치는 AI에 그대로 간다)
+        # - 근접: 관계 후보·지난 회차 반려·마스터 변경 또는 강한 규모(NEAR_AR_LARGE배 이상, 회수율 기준 미만)와 겹칠 때만
+        # - 규모: 시점(초과·근접 후보)·관계·반려·마스터 변경과 겹치거나 NEAR_AR_LARGE배 이상일 때만
+        def strong(a):
+            ar = rows[a].get("채권") or {}
+            return ((ar.get("이번 장려금 대비 배수") or 0) >= config.NEAR_AR_LARGE
+                    or (ar.get("회수율%") is not None and ar["회수율%"] < config.NEAR_COLLECT_PCT))
+        base = {c["대리점"] for c in cands if c["유형"] == "관계 위험"} | {
+            a for a, r in rows.items() if r.get("마스터 변경") or any(x.get("원본 상태") == "반려" for x in r.get("회차", []))}
+        cands = [c for c in cands if c.get("수준") != "근접" or c["대리점"] in base or strong(c["대리점"])]
+        other = base | {c["대리점"] for c in cands if c["유형"] == "시점 위험"}
+        cands = [c for c in cands if c["유형"] != "규모 위험" or c["대리점"] in other
+                 or (rows[c["대리점"]]["채권"]["이번 장려금 대비 배수"] or 0) >= config.NEAR_AR_LARGE]
+        return {"규칙 근처 후보": cands, "후보 기준": (
+            f"시점: 지급일({pay.isoformat()}) 기준 {config.OVERDUE_DAYS}일 초과, 또는 {config.NEAR_TIMING_MARGIN}일 안으로 근접(다른 신호와 겹칠 때만) / "
+            f"규모: 장려금의 {config.NEAR_AR_MULTIPLE:g}배 이상 또는 회수율 {config.NEAR_COLLECT_PCT}% 미만이면서 다른 신호와 겹침, "
+            f"또는 {config.NEAR_AR_LARGE:g}배 이상 / 관계: 식별정보 1개만 같고 월 합산 200만원 초과 — 모두 [가정] G46")}
 
     def _reject_claim(self, rid: str, by: str, reason: str) -> None:
         for o in self.s.open_works_of_claim(rid):
@@ -1606,12 +1776,13 @@ class Processor:
                         (rid, str(WorkKind.승인), str(WorkStatus.완료), str(ItemResult.통과), c["judged_run_id"], need,
                          Decision.승인.value, Decision.조건부승인.value))
         for w in rows:
-            if w["decision"] == Decision.승인.value:
-                return True
             cds = self.s.q("SELECT w.* FROM work_item w JOIN work_claim l ON l.work_id=w.work_id "
                            "WHERE w.parent_work_id=? AND w.kind=? AND l.rebate_id=? AND w.status != ?",
                            (w["work_id"], str(WorkKind.조건이행), rid, str(WorkStatus.취소)))
-            if cds and all(cd["status"] == WorkStatus.완료 and cd["decision"] == Decision.이행.value for cd in cds):
+            done = all(cd["status"] == WorkStatus.완료 and cd["decision"] == Decision.이행.value for cd in cds)
+            if w["decision"] == Decision.승인.value and done:  # 건별 조건(G46)이 붙었으면 이행돼야 유효
+                return True
+            if cds and done:
                 return True
         return False
 

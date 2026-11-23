@@ -471,6 +471,9 @@ WON_PT = re.compile(r"(\d[\d,]*)\s*원(?!본)")  # '2026-05 원본 상태'의 05
 DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
 
 
+SAME_PERSON = ("동명이인 예상", "동일인 가능성", "판단 보류")  # ai.SAME_PERSON과 같게 (순환 import 피함)
+
+
 def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
     """AI가 찾은 확인할 점을 항목마다 검사한다. 걸린 항목만 빼고(이유를 남김) 나머지는 그대로 쓴다.
     검사: 형식(필수 칸), 근거 종류가 그 대리점 이력과 맞음, 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음,
@@ -487,7 +490,7 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
         if not fields_ok:
             dropped.append({"item": it, "why": "형식 오류(필수 칸)"})
             continue
-        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check"))
+        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check")) + " " + str(it.get("same_person_why") or "")
         bad = []
         if it["agency"].strip() not in agencies:
             bad.append(f"이력표에 없는 대리점 {it['agency']}")
@@ -497,6 +500,26 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
                 bad.append("근거 종류 '마스터 변경'인데 이력표에 변경 기록이 없음")
             if it["kind"] == "지난 회차 처리 결과" and not any(r.get("원본 상태") not in ("승인", "미지급") for r in row.get("회차", [])):
                 bad.append("근거 종류 '지난 회차 처리 결과'인데 승인·미지급 외 기록이 없음")
+            # G46 (11/23): 규칙 근처 위험은 그 대리점에 재료가 있어야 한다
+            ar = row.get("채권") or {}
+            if it["kind"] in ("시점 위험", "규모 위험") and not ar:
+                bad.append(f"근거 종류 '{it['kind']}'인데 이력표에 그 대리점 채권 기록이 없음")
+            elif it["kind"] in ("시점 위험", "규모 위험") and ar.get("90일 초과 규칙") == "해당":
+                bad.append("이미 90일 초과 규칙(채권 협의)이 잡은 대리점이라 규칙 근처 위험이 아님")
+            elif it["kind"] == "시점 위험" and ar.get("지급일 기준 판정") not in ("90일 초과", "90일 근접"):
+                bad.append(f"시점 위험인데 지급일 기준 연체일이 {ar.get('지급일 기준 최대 연체일')}일로 초과·근접이 아님")
+            elif it["kind"] == "규모 위험" and not _is_large(ar):
+                bad.append("규모 위험인데 장려금 대비 배수·회수율이 기준에 해당하지 않음")
+            if it["kind"] == "관계 위험":
+                pairs = row.get("관계 후보") or []
+                if not pairs:
+                    bad.append("근거 종류 '관계 위험'인데 이력표에 관계 후보가 없음")
+                if it.get("same_person") not in SAME_PERSON:
+                    bad.append("관계 위험인데 동일인 판단(동명이인 예상/동일인 가능성/판단 보류)이 없음")
+                elif not str(it.get("same_person_why") or "").strip():
+                    bad.append("동일인 판단의 이유가 없음")
+            elif it.get("same_person") or it.get("same_person_why"):
+                it = {k: v for k, v in it.items() if k not in ("same_person", "same_person_why")}  # 다른 종류에 붙은 판단은 떼고 쓴다
         bad += [f"없는 번호 {x}" for x in sorted(set(CITE.findall(text)) - ids - agencies)]
         for m in WON_PT.finditer(text):
             if _num(m.group(1)) not in ints:
@@ -515,5 +538,135 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
         bad += [f"단정 표현: {s.strip()[:40]}" for s in _sentences(text) if FORBIDDEN.search(s) and not NEGATION.search(s)]
         bad += [f"이력표에 없는 해석 '{m.group(0)}': {s.strip()[:40]}" for s in _sentences(text)
                 for m in [UNSUPPORTED.search(s)] if m and not NO_BASIS.search(s)]
-        (dropped.append({"item": it, "why": "; ".join(bad)}) if bad else keep.append(it))
+        if bad:
+            dropped.append({"item": it, "why": "; ".join(bad)})
+        else:
+            lim, why = handling_limit(hist, it)
+            keep.append(dict(it, limit=lim, limit_why=why))
     return keep, dropped
+
+
+# ---------------------------------------------------------------- 처리 상한 (11/23, G46)
+# 규칙 근처 위험이 규칙 위반(예: 90일 초과 → 채권 협의 후 지급)보다 무거워지지 않게, 코드가 위험마다 처리 상한을 붙인다.
+# 단, 서로 다른 종류의 신호가 겹치면 규칙 건보다 무거운 처리(건별 보류)도 열어 둔다. AI 판단·사람 결정과 별개로 코드가 계산.
+LIMITS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별 보류까지"}
+AR_MULTIPLE, AR_LARGE, AR_COLLECT = 10.0, 15.0, 65  # config.NEAR_AR_MULTIPLE·NEAR_AR_LARGE·NEAR_COLLECT_PCT와 같게 (순환 import 피함)
+
+
+def _is_large(ar: dict) -> bool:
+    return ((ar.get("이번 장려금 대비 배수") or 0) >= AR_MULTIPLE
+            or (ar.get("회수율%") is not None and ar["회수율%"] < AR_COLLECT))
+
+
+def signals_of(row: dict) -> list[str]:
+    """대리점 한 곳에 겹친 신호 종류 (채권·관계·상대 계좌 입금·지난 회차 반려·마스터 변경)."""
+    ar = row.get("채권") or {}
+    out = []
+    strong = ((ar.get("이번 장려금 대비 배수") or 0) >= AR_LARGE
+              or (ar.get("회수율%") is not None and ar["회수율%"] < AR_COLLECT))
+    if ar and ar.get("90일 초과 규칙") != "해당" and (ar.get("지급일 기준 판정") != "해당 없음" or strong):
+        out.append("채권")  # 겹침으로 세는 채권 신호는 시점(초과·근접)이거나 아주 큰 규모만 (10~15배 단독 수치는 세지 않음)
+    pairs = row.get("관계 후보") or []
+    if pairs:
+        out.append("관계")
+    if any(p.get("상대 계좌로 입금") for p in pairs):
+        out.append("상대 계좌 입금")
+    if any(x.get("원본 상태") == "반려" for x in row.get("회차", [])):
+        out.append("지난 회차 반려")
+    if row.get("마스터 변경"):
+        out.append("마스터 변경")
+    return out
+
+
+def handling_limit(hist: dict, item: dict) -> tuple[int, str]:
+    """(상한 단계, 이유). 1 확인 표시 / 2 조건부 승인 / 3 건별 보류."""
+    row = next((a for a in hist.get("대리점 이력", []) if a["대리점"] == str(item.get("agency", "")).strip()), {})
+    sig = signals_of(row)
+    if len(sig) >= 2:
+        return 3, f"서로 다른 신호 {len(sig)}개 겹침({', '.join(sig)}) → 건별 보류까지 가능"
+    if sig == ["채권"]:
+        if (row.get("채권") or {}).get("지급일 기준 판정") == "90일 초과":
+            return 2, "채권 신호 단독, 지급일엔 90일 초과 → 90일 초과 규칙 건(채권 협의 후 지급)과 같은 무게까지"
+        return 1, "90일 이하 채권 신호 단독 → 90일 초과 규칙 건보다 가볍게, 확인 표시까지"
+    if sig == ["관계"]:
+        if item.get("same_person") == "동일인 가능성":
+            return 2, "관계 신호 단독, AI 판단 '동일인 가능성' → 대표자 확인 조건까지"
+        return 1, "관계 신호 단독, 근거가 엇갈리거나 동명이인 예상 → 확인 표시까지 (정황 ≠ 부정, M6)"
+    return 1, "신호 1개 → 확인 표시까지"
+
+
+# ---------------------------------------------------------------- AI 최종 추천 검사 (11/23, G46)
+ORDER = ["승인", "조건부승인", "보류", "반려"]
+DEFAULT_COND = {"관계 위험": "대표자 동일인 확인"}  # 그 밖(채권 등)은 채권관리팀 회수 계획 확인
+AR_PLAN = "채권관리팀 회수 계획 확인"
+
+
+def check_final(hist: dict, final: dict, findings: list[dict]) -> dict:
+    """AI 최종 추천을 코드 규칙으로 맞춘다. 맞춘 내용은 adjust에 남긴다.
+    - 결재 전체 결정: 규칙 추천보다 가볍게 못 함(바닥선). 반려는 AI가 추천하지 않음(사람만).
+      보류는 모든 건이 3단계일 때만, 아니면 바닥선과 조건부승인 중 무거운 쪽으로 낮춤(일괄 중단 금지, M7).
+    - 건별 단계: 확인할 점(코드 검사를 통과한 것)이 있는 대리점만, 처리 상한(limit)을 넘으면 낮춤.
+    - 2단계 조건: 목록에 없으면 위험 종류에 맞는 기본 조건."""
+    if not isinstance(final, dict) or not final.get("decision"):
+        return {}
+    adjust = []
+    rule = (hist.get("규칙 결과") or {}).get("추천") or "승인"
+    rule = rule.replace(" ", "")
+    dec = str(final.get("decision", "")).replace(" ", "")
+    if dec not in ORDER:
+        dec = rule
+    by_agency = {f["agency"]: f for f in findings}
+    items = []
+    for it in final.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        ag = str(it.get("agency", "")).strip()
+        f = by_agency.get(ag)
+        if not f:
+            adjust.append(f"{ag}: 확인할 점에 없는 대리점이라 뺌")
+            continue
+        st = it.get("stage") if it.get("stage") in (1, 2, 3) else 1
+        lim = f.get("limit") or 1
+        if st > lim:
+            adjust.append(f"{ag}: {st}단계 → 처리 상한 {lim}단계로 낮춤")
+            st = lim
+        cond = it.get("condition") or ""
+        if st == 2 and cond not in CONDITION_LIST:
+            cond = DEFAULT_COND.get(f.get("kind"), AR_PLAN)
+        rid = next((r["장려금 번호"] for row in hist.get("대리점 이력", []) if row["대리점"] == ag
+                    for r in row.get("회차", []) if r.get("이번 결재 대상")), None)
+        items.append({"agency": ag, "rebate_id": rid, "stage": st, "condition": cond if st == 2 else "",
+                      "kind": f.get("kind"), "limit_why": f.get("limit_why", "")})
+    for f in findings:  # AI가 단계를 안 낸 확인할 점은 1단계(확인 표시)
+        if f["agency"] not in {i["agency"] for i in items}:
+            items.append({"agency": f["agency"], "rebate_id": next((r["장려금 번호"] for row in hist.get("대리점 이력", [])
+                                                                if row["대리점"] == f["agency"] for r in row.get("회차", [])
+                                                                if r.get("이번 결재 대상")), None),
+                          "stage": 1, "condition": "", "kind": f.get("kind"), "limit_why": f.get("limit_why", "")})
+    rule = rule if rule in ORDER else "승인"
+    n_lines = sum(1 for row in hist.get("대리점 이력", []) for r in row.get("회차", []) if r.get("이번 결재 대상"))
+    all_hold = bool(items) and all(i["stage"] == 3 for i in items) and len(items) >= n_lines
+    if ORDER.index(dec) < ORDER.index(rule):
+        adjust.append(f"규칙 추천({rule})보다 가벼워 바닥선으로 올림")
+        dec = rule
+    elif dec == "반려":
+        adjust.append("결재 전체 반려는 AI가 추천하지 않음(사람만) → 규칙 추천으로, 건별 처리로 다룸")
+        dec = rule
+    elif dec == "보류" and not all_hold:
+        adjust.append("결재 전체 보류는 모든 건이 보류 대상일 때만(일괄 중단 금지, M7) → 규칙 추천으로, 건별 처리로 다룸")
+        dec = rule
+    elif dec == "조건부승인" and rule == "승인":
+        adjust.append("몇 곳 때문에 결재 전체를 조건부로 하지 않음 → 승인 + 건별 조건")
+        dec = "승인"
+    why = str(final.get("why") or "").strip()
+    rows = hist.get("대리점 이력", [])
+    if why and rows:  # 이유 문장도 숫자·번호·단정 표현 검사 (상신 의견 초안으로도 쓰이므로)
+        _, bad = check_points(hist, [{"agency": rows[0]["대리점"], "kind": "기타", "point": why, "evidence": "-", "check": "-"}])
+        if bad:
+            adjust.append(f"이유 문장이 검사에 걸려 뺌: {bad[0]['why'][:80]}")
+            why = ""
+    return {"decision": dec, "rule": rule, "why": why, "items": items, "adjust": adjust}
+
+
+CONDITION_LIST = ("소명 회신 제출", "실적 근거 자료 제출(주문·출하 내역)", "대표자 동일인 확인", AR_PLAN,
+                  "회사 직접 확인(은행 예금주 조회 또는 대표자 확인)")  # config.CONDITION_OPTIONS와 같게

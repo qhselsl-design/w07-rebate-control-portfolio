@@ -71,7 +71,8 @@ CREATE TABLE ai_review (
 CREATE TABLE ai_finding (
     finding_id TEXT PRIMARY KEY, work_id TEXT NOT NULL, event_id TEXT NOT NULL, biz_date TEXT NOT NULL,
     status TEXT NOT NULL, model TEXT NOT NULL, findings_json TEXT NOT NULL, dropped_json TEXT NOT NULL,
-    scope TEXT NOT NULL, facts_json TEXT NOT NULL, input_key TEXT NOT NULL
+    scope TEXT NOT NULL, facts_json TEXT NOT NULL, input_key TEXT NOT NULL,
+    final_json TEXT NOT NULL DEFAULT '{}'  -- 11/23 G46 AI 최종 추천 (코드가 바닥선·처리 상한으로 맞춘 것)
 );
 CREATE TABLE payment (
     payment_id TEXT PRIMARY KEY, rebate_id TEXT NOT NULL, amount INTEGER NOT NULL, account TEXT,
