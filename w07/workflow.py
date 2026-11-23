@@ -1614,15 +1614,18 @@ class Processor:
                     "이번 장려금 대비 배수": round(tot / amt, 1) if amt else None,
                     "회수율%": round((issued - sum(x.outstanding for x in ars)) / issued * 100) if issued else None,
                     "90일 초과 규칙": "해당" if mx > config.OVERDUE_DAYS else "해당 없음"}
+            at_pay = mx + gap
+            info["지급일 기준 판정"] = ("90일 초과" if at_pay > config.OVERDUE_DAYS else
+                                   "90일 근접" if at_pay > config.OVERDUE_DAYS - config.NEAR_TIMING_MARGIN else "해당 없음")
             rows[aid]["채권"] = info
             if mx > config.OVERDUE_DAYS:
                 continue  # 이미 규칙(R7)이 잡은 곳
-            if mx + gap > config.OVERDUE_DAYS:
-                cands.append({"유형": "시점 위험", "대리점": aid,
-                              "근거": f"최대 연체 {mx}일 → 지급일 {pay.isoformat()}에는 {mx + gap}일"})
+            if info["지급일 기준 판정"] != "해당 없음":
+                cands.append({"유형": "시점 위험", "대리점": aid, "수준": "초과" if at_pay > config.OVERDUE_DAYS else "근접",
+                              "근거": f"최대 연체 {mx}일 → 지급일 {pay.isoformat()}에는 {at_pay}일"})
             big = info["이번 장려금 대비 배수"] is not None and info["이번 장려금 대비 배수"] >= config.NEAR_AR_MULTIPLE
             low = info["회수율%"] is not None and info["회수율%"] < config.NEAR_COLLECT_PCT
-            if big or low:
+            if big or low:  # 규모는 다른 신호와 겹치거나 아주 클 때만 후보 (아래에서 거름)
                 cands.append({"유형": "규모 위험", "대리점": aid,
                               "근거": f"미회수 {tot:,}원(장려금의 {info['이번 장려금 대비 배수']}배), 회수율 {info['회수율%']}%"})
         # 관계: 판정 결과의 '1개만 일치' 쌍 중 이번 결재 대리점이 낀 것
@@ -1662,9 +1665,15 @@ class Processor:
             cands.append({"유형": "관계 위험", "대리점": me,
                           "근거": f"{nm.b if me == nm.a else nm.a}와 {'·'.join(nm.matched)}만 같음(그룹 아님), "
                                   f"합산 200만원 초과 {len(over)}개월"})
+        # 규모 위험 거르기 (11/23): 다른 신호(시점·관계·지난 회차 반려·마스터 변경)와 겹치거나 NEAR_AR_LARGE배 이상일 때만
+        other = {c["대리점"] for c in cands if c["유형"] != "규모 위험"} | {
+            a for a, r in rows.items() if r.get("마스터 변경") or any(x.get("원본 상태") == "반려" for x in r.get("회차", []))}
+        cands = [c for c in cands if c["유형"] != "규모 위험" or c["대리점"] in other
+                 or (rows[c["대리점"]]["채권"]["이번 장려금 대비 배수"] or 0) >= config.NEAR_AR_LARGE]
         return {"규칙 근처 후보": cands, "후보 기준": (
-            f"시점: 지급일({pay.isoformat()}) 기준 {config.OVERDUE_DAYS}일 초과 / 규모: 장려금의 {config.NEAR_AR_MULTIPLE:g}배 이상 "
-            f"또는 회수율 {config.NEAR_COLLECT_PCT}% 미만 / 관계: 식별정보 1개만 같고 월 합산 200만원 초과 — 모두 [가정] G46")}
+            f"시점: 지급일({pay.isoformat()}) 기준 {config.OVERDUE_DAYS}일 초과, 또는 {config.NEAR_TIMING_MARGIN}일 안으로 근접 / "
+            f"규모: 장려금의 {config.NEAR_AR_MULTIPLE:g}배 이상 또는 회수율 {config.NEAR_COLLECT_PCT}% 미만이면서 다른 신호와 겹침, "
+            f"또는 {config.NEAR_AR_LARGE:g}배 이상 / 관계: 식별정보 1개만 같고 월 합산 200만원 초과 — 모두 [가정] G46")}
 
     def _reject_claim(self, rid: str, by: str, reason: str) -> None:
         for o in self.s.open_works_of_claim(rid):

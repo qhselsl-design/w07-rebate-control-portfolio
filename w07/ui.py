@@ -330,6 +330,9 @@ def emph(text: str) -> str:
     return _EMPH.sub(lambda m: f"<b>{m.group(0)}</b>", esc(text))
 
 
+LIMIT_WORDS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별 보류까지"}  # verify.LIMITS와 같게 (G46 처리 상한)
+
+
 def points_html(row) -> str:
     """승인 건: AI가 찾은 확인할 점 상자. 참고 정보이며 결정을 막지 않는다. 없을 때도 AI가 본 범위를 밝힌다."""
     head = '<div class="w-pt"><b>AI가 찾은 확인할 점</b> <span class="w-small">참고용 · 결정은 담당자</span>'
@@ -362,7 +365,10 @@ def points_html(row) -> str:
             f'<div class="e">근거: {emph(f["evidence"])}</div>'
             + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(f.get("same_person_why", ""))}</div>'
                if f.get("same_person") else "")
-            + f'<div class="e">확인: {esc(f.get("check", ""))}</div></div></div>' for f in items)
+            + f'<div class="e">확인: {esc(f.get("check", ""))}</div>'
+            + (f'<div class="e">{chip("처리 상한: " + LIMIT_WORDS.get(f["limit"], ""), "gry" if f["limit"] == 1 else "yel" if f["limit"] == 2 else "red")}'
+               f'<span class="w-small">{esc(f.get("limit_why", ""))}</span></div>' if f.get("limit") else "")
+            + '</div></div>' for f in items)
     else:  # 찾은 점이 없어도 머리 모양은 같게
         head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b><span class="n">0건</span>'
                 '<span class="w-small">참고용 · 결정은 담당자</span></div>')

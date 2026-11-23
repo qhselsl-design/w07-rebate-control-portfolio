@@ -501,8 +501,13 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
             if it["kind"] == "지난 회차 처리 결과" and not any(r.get("원본 상태") not in ("승인", "미지급") for r in row.get("회차", [])):
                 bad.append("근거 종류 '지난 회차 처리 결과'인데 승인·미지급 외 기록이 없음")
             # G46 (11/23): 규칙 근처 위험은 그 대리점에 재료가 있어야 한다
-            if it["kind"] in ("시점 위험", "규모 위험") and not row.get("채권"):
+            ar = row.get("채권") or {}
+            if it["kind"] in ("시점 위험", "규모 위험") and not ar:
                 bad.append(f"근거 종류 '{it['kind']}'인데 이력표에 그 대리점 채권 기록이 없음")
+            elif it["kind"] == "시점 위험" and ar.get("지급일 기준 판정") not in ("90일 초과", "90일 근접"):
+                bad.append(f"시점 위험인데 지급일 기준 연체일이 {ar.get('지급일 기준 최대 연체일')}일로 초과·근접이 아님")
+            elif it["kind"] == "규모 위험" and not _is_large(ar):
+                bad.append("규모 위험인데 장려금 대비 배수·회수율이 기준에 해당하지 않음")
             if it["kind"] == "관계 위험":
                 pairs = row.get("관계 후보") or []
                 if not pairs:
@@ -531,5 +536,58 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
         bad += [f"단정 표현: {s.strip()[:40]}" for s in _sentences(text) if FORBIDDEN.search(s) and not NEGATION.search(s)]
         bad += [f"이력표에 없는 해석 '{m.group(0)}': {s.strip()[:40]}" for s in _sentences(text)
                 for m in [UNSUPPORTED.search(s)] if m and not NO_BASIS.search(s)]
-        (dropped.append({"item": it, "why": "; ".join(bad)}) if bad else keep.append(it))
+        if bad:
+            dropped.append({"item": it, "why": "; ".join(bad)})
+        else:
+            lim, why = handling_limit(hist, it)
+            keep.append(dict(it, limit=lim, limit_why=why))
     return keep, dropped
+
+
+# ---------------------------------------------------------------- 처리 상한 (11/23, G46)
+# 규칙 근처 위험이 규칙 위반(예: 90일 초과 → 채권 협의 후 지급)보다 무거워지지 않게, 코드가 위험마다 처리 상한을 붙인다.
+# 단, 서로 다른 종류의 신호가 겹치면 규칙 건보다 무거운 처리(건별 보류)도 열어 둔다. AI 판단·사람 결정과 별개로 코드가 계산.
+LIMITS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별 보류까지"}
+AR_MULTIPLE, AR_LARGE, AR_COLLECT = 10.0, 15.0, 65  # config.NEAR_AR_MULTIPLE·NEAR_AR_LARGE·NEAR_COLLECT_PCT와 같게 (순환 import 피함)
+
+
+def _is_large(ar: dict) -> bool:
+    return ((ar.get("이번 장려금 대비 배수") or 0) >= AR_MULTIPLE
+            or (ar.get("회수율%") is not None and ar["회수율%"] < AR_COLLECT))
+
+
+def signals_of(row: dict) -> list[str]:
+    """대리점 한 곳에 겹친 신호 종류 (채권·관계·상대 계좌 입금·지난 회차 반려·마스터 변경)."""
+    ar = row.get("채권") or {}
+    out = []
+    strong = ((ar.get("이번 장려금 대비 배수") or 0) >= AR_LARGE
+              or (ar.get("회수율%") is not None and ar["회수율%"] < AR_COLLECT))
+    if ar and ar.get("90일 초과 규칙") != "해당" and (ar.get("지급일 기준 판정") != "해당 없음" or strong):
+        out.append("채권")  # 겹침으로 세는 채권 신호는 시점(초과·근접)이거나 아주 큰 규모만 (10~15배 단독 수치는 세지 않음)
+    pairs = row.get("관계 후보") or []
+    if pairs:
+        out.append("관계")
+    if any(p.get("상대 계좌로 입금") for p in pairs):
+        out.append("상대 계좌 입금")
+    if any(x.get("원본 상태") == "반려" for x in row.get("회차", [])):
+        out.append("지난 회차 반려")
+    if row.get("마스터 변경"):
+        out.append("마스터 변경")
+    return out
+
+
+def handling_limit(hist: dict, item: dict) -> tuple[int, str]:
+    """(상한 단계, 이유). 1 확인 표시 / 2 조건부 승인 / 3 건별 보류."""
+    row = next((a for a in hist.get("대리점 이력", []) if a["대리점"] == str(item.get("agency", "")).strip()), {})
+    sig = signals_of(row)
+    if len(sig) >= 2:
+        return 3, f"서로 다른 신호 {len(sig)}개 겹침({', '.join(sig)}) → 건별 보류까지 가능"
+    if sig == ["채권"]:
+        if (row.get("채권") or {}).get("지급일 기준 판정") == "90일 초과":
+            return 2, "채권 신호 단독, 지급일엔 90일 초과 → 90일 초과 규칙 건(채권 협의 후 지급)과 같은 무게까지"
+        return 1, "90일 이하 채권 신호 단독 → 90일 초과 규칙 건보다 가볍게, 확인 표시까지"
+    if sig == ["관계"]:
+        if item.get("same_person") == "동일인 가능성":
+            return 2, "관계 신호 단독, AI 판단 '동일인 가능성' → 대표자 확인 조건까지"
+        return 1, "관계 신호 단독, 근거가 엇갈리거나 동명이인 예상 → 확인 표시까지 (정황 ≠ 부정, M6)"
+    return 1, "신호 1개 → 확인 표시까지"

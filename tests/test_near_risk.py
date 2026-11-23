@@ -92,6 +92,57 @@ class TestCheck(unittest.TestCase):
         self.assertEqual(len(verify.check_points(self.h, [it])[0]), 1)
 
 
+class TestTimingNearAndLimit(unittest.TestCase):
+    """11/23: 지급일 기준 90일에 가까운 채권(예: D-033 86일)도 시점 위험 '근접'으로 인정하되,
+    채권 신호만 단독이면 90일 초과 규칙 건(채권 협의 후 지급)보다 무거운 처리가 되지 않게 코드가 처리 상한을 붙인다."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.h = hist_of(build(), "AP-0001")
+        cls.c = {(c["대리점"], c["유형"]): c for c in cls.h["규칙 근처 후보"]}
+
+    def t(self, agency, **kw):
+        return dict({"agency": agency, "kind": "시점 위험", "point": "지급일 기준 연체일이 90일에 가깝습니다.",
+                     "evidence": "채권", "check": "채권관리팀 회수 계획 확인"}, **kw)
+
+    def test_near_is_candidate(self):
+        self.assertEqual(self.c[("D-033", "시점 위험")]["수준"], "근접")   # 52일 → 지급일 86일
+        self.assertEqual(self.c[("D-014", "시점 위험")]["수준"], "근접")   # 50일 → 84일
+        self.assertEqual(self.c[("D-048", "시점 위험")]["수준"], "초과")   # 73일 → 107일
+
+    def test_scale_only_when_overlap_or_very_large(self):
+        kept = {a for a, k in self.c if k == "규모 위험"}
+        self.assertTrue({"D-022", "D-019", "D-033", "D-048", "D-041"} <= kept)  # 15배 이상 또는 다른 신호와 겹침
+        self.assertFalse({"D-003", "D-039"} & kept)  # 10~15배 단독은 후보에서 빠짐(수치는 AI에 그대로 감)
+
+    def test_near_kind_kept_far_dropped(self):
+        keep, _ = verify.check_points(self.h, [self.t("D-033")])
+        self.assertEqual(len(keep), 1)
+        _, dropped = verify.check_points(self.h, [self.t("D-041")])  # 지급일 기준 34일
+        self.assertIn("초과·근접이 아님", dropped[0]["why"])
+
+    def test_near_alone_lighter_than_rule(self):
+        keep, _ = verify.check_points(self.h, [self.t("D-014")])  # 채권 신호만 (근접 + 11.4배)
+        self.assertEqual(keep[0]["limit"], 1)
+        self.assertIn("90일 초과 규칙 건보다 가볍게", keep[0]["limit_why"])
+
+    def test_over_alone_same_as_rule(self):
+        keep, _ = verify.check_points(self.h, [self.t("D-013")])  # 72일 → 106일, 다른 신호 없음
+        self.assertEqual(keep[0]["limit"], 2)
+
+    def test_weak_scale_does_not_open_hold(self):
+        """D-041은 10.7배(약한 규모) + 관계라 겹침으로 세지 않고, 상대 D-034와 같은 상한(확인 표시)."""
+        it = {"agency": "D-041", "kind": "관계 위험", "point": "D-034와 대표자만 같습니다.", "evidence": "관계 후보",
+              "check": "대표자 확인", "same_person": "판단 보류", "same_person_why": "주소·계좌가 다름"}
+        keep, _ = verify.check_points(self.h, [it])
+        self.assertEqual(keep[0]["limit"], 1)
+
+    def test_overlap_opens_hold(self):
+        keep, _ = verify.check_points(self.h, [self.t("D-033")])  # 근접 + 13.6배 + 3월 반려
+        self.assertEqual(keep[0]["limit"], 3)
+        self.assertIn("지난 회차 반려", keep[0]["limit_why"])
+
+
 class TestScreen(unittest.TestCase):
     def test_candidates_shown_without_ai(self):
         s = build()
