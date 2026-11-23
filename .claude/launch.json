@@ -4,7 +4,7 @@
     {
       "name": "w07-app",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-X", "utf8", "-m", "streamlit", "run", "app.py", "--server.address", "127.0.0.1", "--server.port", "8501", "--server.headless", "true"],
+      "runtimeArgs": ["-X", "utf8", "-m", "streamlit", "run", "app.py", "--server.address", "127.0.0.1", "--server.port", "8501", "--server.headless", "true", "--server.runOnSave", "true"],
       "port": 8501
     }
   ]

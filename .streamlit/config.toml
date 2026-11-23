@@ -1,0 +1,3 @@
+[server]
+# 회신 첨부 한 파일 한도 (MB). w07/attachments.py MAX_BYTES(5MB)와 맞춘다 — 업로드 칸에 '5MB per file'로 보인다
+maxUploadSize = 5

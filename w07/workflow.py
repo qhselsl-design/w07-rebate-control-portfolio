@@ -337,7 +337,7 @@ class Processor:
         new = replace(cur, **changes, valid_from=ev.effective_from, source=ev.source, event_id=ev.event_id)
         self.corrections.append(new)
         self._insert_agency(new)
-        self.s.audit(Actor.사람, "영업지원팀", "마스터 정정", "대리점", aid, None, None, "R8",
+        self.s.audit(Actor.사람, config.TEAM_MASTER, "마스터 정정", "대리점", aid, None, None, "R8",
                      f"{', '.join(f'{k}: {getattr(cur, k)} → {v}' for k, v in changes.items())} "
                      f"(발생 {ev.occurred_at}, 적용 {ev.effective_from})")
         self._attach_correction(new)  # 판정 전에: 새로 생길 소명이 다시 연 소명에 합쳐지게

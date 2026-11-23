@@ -45,6 +45,7 @@ BATCH_CAP_KRW = None  # T9 일괄 승인 상한: 꺼짐 (승인 화면에 합계
 TEAM_SALES_SUPPORT = engine.APPROVER_LOW
 TEAM_SALES_EXEC = engine.APPROVER_HIGH
 TEAM_AR = "채권관리팀"  # R7 확장 [가정]
+TEAM_MASTER = "마스터관리담당"  # C14 [가정]: 대리점 마스터 정정 입력. 장려금 승인 부서(영업지원팀·영업임원)와 분리
 # 기한 경과 시 올라가는 담당 [가정]: 원본에 규정 없음. 영업 쪽은 영업임원, 그 밖은 내부통제 담당으로 둔다
 ESCALATE_TO = {TEAM_SALES_SUPPORT: TEAM_SALES_EXEC, TEAM_SALES_EXEC: "내부통제담당", TEAM_AR: "내부통제담당"}
 
@@ -72,6 +73,10 @@ def _setting(name: str, default: str = "") -> str:
 
 
 AI_MODE = _setting("W07_AI_MODE", "가짜")  # '가짜' 또는 'gemini'
+# C14 입력 권한 (11/23): 사건 종류별로 입력할 수 있는 역할. 표에 없는 사건(작업 결정·날짜 진행 등)은 제한 없음.
+# 개발 중이라 검사는 꺼 둔다 → 켜려면 환경변수·.env에 W07_ENFORCE_INPUT_ROLES=1
+INPUT_ROLES = {"마스터정정": {TEAM_MASTER}, "소명회신": {TEAM_SALES_SUPPORT}, "은행회신": {"회계팀"}}
+ENFORCE_INPUT_ROLES = _setting("W07_ENFORCE_INPUT_ROLES", "0") == "1"
 GEMINI_API_KEY = _setting("GEMINI_API_KEY")
 GEMINI_MODEL = _setting("GEMINI_MODEL", "gemini-3.5-flash-lite")  # 1차 (C20). 품질이 부족하면 3.8 Flash
 AI_REPEATS = int(_setting("W07_AI_REPEATS", "2"))  # L3 반복 비교 횟수 (영업임원 결재 같은 중요한 건만, §4.11)

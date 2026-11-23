@@ -59,10 +59,26 @@ def new_event_id(events: list[Event], received: date) -> str:
     return f"{prefix}{n + 1:03d}"
 
 
+def input_roles(event_type: EventType) -> Optional[set]:
+    """이 사건을 입력할 수 있는 역할 (C14). 제한이 없으면 None."""
+    return config.INPUT_ROLES.get(event_type.value)
+
+
+def can_input(event_type: EventType, role: Optional[str]) -> bool:
+    """역할이 이 사건을 입력할 수 있나. 권한 검사가 꺼져 있으면(개발 중) 늘 True."""
+    allowed = input_roles(event_type)
+    return not config.ENFORCE_INPUT_ROLES or allowed is None or role in allowed
+
+
 def submit(event_type: EventType, payload: dict, original_ref: str, reason: str,
            occurred: Optional[date] = None, effective: Optional[date] = None,
-           received: Optional[date] = None) -> tuple[Store, Event]:
-    """새 사건을 붙여 다시 만들어 보고, 성공하면 세션 파일에 한 줄 추가한다. 실패하면 SubmitError."""
+           received: Optional[date] = None, role: Optional[str] = None) -> tuple[Store, Event]:
+    """새 사건을 붙여 다시 만들어 보고, 성공하면 세션 파일에 한 줄 추가한다. 실패하면 SubmitError.
+
+    role: 입력한 사람의 역할. 권한 검사(C14)가 켜져 있으면 표에 없는 역할의 입력을 거부한다(화면을 거치지 않는 입력 포함)."""
+    if not can_input(event_type, role):
+        raise SubmitError(f"{event_type.value} 입력은 {', '.join(sorted(input_roles(event_type)))}만 할 수 있습니다 "
+                          f"(지금 역할: {role or '없음'}, C14)")
     events = current_events()
     today = build(events).processor.today
     received = received or today
