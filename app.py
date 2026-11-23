@@ -421,7 +421,7 @@ elif page == PAGES[1]:
                 st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. 지금 사용자 {role}이(가) 결정하면 시스템이 권한 검사로 거부합니다. "
                            "왼쪽에서 사용자를 바꾸세요.")
             choices = [x.value for x in allowed_decisions(w)]
-            if kind == WorkKind.소명요청 and not d.get("replies"):
+            if kind == WorkKind.소명요청 and not ui.replied(d):
                 st.caption("회신이 오기 전에도 '추가자료 요청' 등 결정은 할 수 있지만, 보통은 회신을 받은 뒤 결정합니다.")
 
             opinion = ""  # 동의/수정/반대 의견은 11/22에 없앰. 칸은 비워 보낸다(이전 사건과 구분용)
