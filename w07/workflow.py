@@ -1375,7 +1375,8 @@ class Processor:
                 # 대상 건은 그대로여도 이력표(마스터 변경 등)가 바뀌었으면 확인할 점만 다시 찾는다(B 사례가 나중에 들어올 때)
                 pt = self.s.one("SELECT facts_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1",
                                 (w["work_id"],))
-                hist = json.loads(json.dumps(self._history_facts(claims_before), ensure_ascii=False, sort_keys=True, default=str))
+                hist = json.loads(json.dumps(self._points_hist(w["work_id"], claims_before), ensure_ascii=False,
+                                             sort_keys=True, default=str))
                 if pt is None or json.loads(pt["facts_json"]) != hist:
                     self._points(w["work_id"], {"claims": claims_before})
                 continue
@@ -1559,25 +1560,41 @@ class Processor:
                 self.s.update_work_detail(work_id, **{"위험 조건": list(facts["risk"]), "사실 확인": facts["fact_checks"]})
             self.s.audit(Actor.시스템, "시스템", "규칙 추천", "작업", work_id, None, review["recommendation"], "J12",
                          review["summary"][:150], ai_id=ai_id)
-            self._points(work_id, facts)
+            self._points(work_id, facts, review)
             return
         self.s.audit(Actor.AI, res["model"], "AI 1차 검토", "작업", work_id, None, review["recommendation"], "J12",
                      f"검증 {v['verdict']} · 사실 정확도 {v['fact_accuracy']} · 권고 확신 {v['rec_confidence']} · "
                      + review["summary"][:150], ai_id=ai_id)
 
-    def _points(self, work_id: str, facts: dict) -> None:
-        """승인 건: AI가 찾은 확인할 점 (A 지난 회차 흐름 + B 마스터 변경 시점). 결정을 막지 않는 참고 정보."""
-        hist = self._history_facts(facts.get("claims", []))
+    def _points(self, work_id: str, facts: dict, review: Optional[dict] = None) -> None:
+        """승인 건: AI가 찾은 확인할 점 + AI 최종 추천(11/23). 규칙 결과를 읽고 추천하며, 코드가 바닥선·처리 상한으로 맞춘다.
+        결정은 사람이 한다(M4)."""
+        hist = self._points_hist(work_id, facts.get("claims", []), review, facts)
         res = ai.find_points(hist)
         fid = self.s.next_id("AF", "ai_finding", "finding_id")
-        self.s.x("INSERT INTO ai_finding VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        self.s.x("INSERT INTO ai_finding VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                  (fid, work_id, self.s.event_id, self.today.isoformat(), res["status"], res["model"],
                   json.dumps(res["findings"], ensure_ascii=False), json.dumps(res["dropped"], ensure_ascii=False),
-                  res["scope"], json.dumps(hist, ensure_ascii=False, sort_keys=True, default=str), res["key"]))
+                  res["scope"], json.dumps(hist, ensure_ascii=False, sort_keys=True, default=str), res["key"],
+                  json.dumps(res.get("final") or {}, ensure_ascii=False)))
         if res["status"] in ("AI", "저장한 답"):
             self.s.audit(Actor.AI, res["model"], "AI 확인할 점", "작업", work_id, None, f"{len(res['findings'])}개", "J12",
                          " / ".join(f"{f['agency']} {f['point']}" for f in res["findings"])[:200]
                          + (f" · 검사에서 뺀 항목 {len(res['dropped'])}개" if res["dropped"] else ""))
+
+    def _points_hist(self, work_id: str, claims: list[dict], review: Optional[dict] = None,
+                     facts: Optional[dict] = None) -> dict:
+        """AI 확인할 점·최종 추천에 줄 이력표 + 규칙 결과. review가 없으면(새로고침) 그 작업의 최신 규칙 추천을 쓴다."""
+        hist = self._history_facts(claims)
+        if review is None:
+            r = self.s.one("SELECT raw_json, facts_json FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (work_id,))
+            if r:
+                review, facts = json.loads(r["raw_json"]), json.loads(r["facts_json"])
+        if review:
+            facts = facts or {}
+            hist["규칙 결과"] = {"추천": review.get("recommendation"), "요약": (review.get("summary") or "")[:400],
+                             "판정 표시": facts.get("flags", []), "위험 조건": facts.get("risk", [])}
+        return hist
 
     def _history_facts(self, claims: list[dict]) -> dict:
         """AI에게 줄 이력표. 숫자는 모두 시스템 값(원본 장려금·마스터 이력)이고, 검사는 이 표로 대조한다."""

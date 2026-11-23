@@ -513,7 +513,7 @@ def run(kind: str, facts: dict) -> dict:
 # 결정을 막지 않는 참고 정보이고, 숫자·번호는 코드가 이력표와 다시 대조한다.
 
 POINTS_MAX = 5
-POINTS_PROMPT_VERSION = "p6c-20261123"  # p3: 해석 금지 + 1회 다시 씀, p5: 등급·순위 없이 근거 종류만, p6: 규칙 근처 후보(G46) + 동일인 판단
+POINTS_PROMPT_VERSION = "p7-20261123"  # p7: 최종 추천(final) 추가  # p3: 해석 금지 + 1회 다시 씀, p5: 등급·순위 없이 근거 종류만, p6: 규칙 근처 후보(G46) + 동일인 판단
 POINT_KINDS = ["시점 위험", "규모 위험", "관계 위험", "마스터 변경", "지난 회차 처리 결과", "금액·매출 흐름", "기타"]
 SAME_PERSON = ["동명이인 예상", "동일인 가능성", "판단 보류"]  # 관계 위험에만 (11/23)
 
@@ -550,13 +550,29 @@ POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 �
   evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄, 예: 채권관리팀 회수 계획 확인, 대표자 동일인 확인 소명).
   관계 위험이면 same_person, same_person_why도 씁니다.
 - 위험 등급이나 순위는 매기지 않습니다.
-- '검사 지적'이 함께 오면 그 지적을 모두 고쳐 다시 씁니다."""
+- '검사 지적'이 함께 오면 그 지적을 모두 고쳐 다시 씁니다.
+
+[최종 추천 (final)]
+- '규칙 결과'(코드가 낸 규칙 추천과 요약)와 위에서 찾은 확인할 점을 함께 읽고, 이 결재의 최종 추천을 냅니다.
+- decision: 결재 전체 결정(승인 / 조건부승인 / 보류 / 반려). 규칙 추천보다 가볍게 낼 수 없습니다.
+  한두 곳 때문에 결재 전체를 무겁게 하지 말고, 그런 곳은 items의 건별 처리로 다룹니다.
+- items: 확인할 점으로 쓴 대리점마다 stage(1 확인 표시 / 2 건별 조건 / 3 건별 보류)와 condition(2일 때 조건 목록에서 하나)을 냅니다.
+  근거가 엇갈리거나 신호가 하나면 1, 규칙 위반과 같은 무게면 2, 서로 다른 강한 근거가 겹쳐 지급 전에 꼭 확인해야 하면 3.
+  처리 상한은 코드가 따로 계산해 넘치면 낮춥니다.
+- why: 담당자에게 보여 줄 최종 추천 이유 2~3문장. 영업지원팀 상신 의견의 초안으로도 씁니다. 이력표의 사실만 씁니다."""
 
 POINTS_SCHEMA = {"type": "object", "properties": {"findings": {"type": "array", "items": {"type": "object", "properties": {
     "agency": {"type": "string"}, "kind": {"type": "string", "enum": POINT_KINDS}, "point": {"type": "string"},
     "evidence": {"type": "string"}, "check": {"type": "string"},
     "same_person": {"type": "string", "enum": SAME_PERSON}, "same_person_why": {"type": "string"}},
-    "required": ["agency", "kind", "point", "evidence", "check"]}}}, "required": ["findings"]}
+    "required": ["agency", "kind", "point", "evidence", "check"]}},
+    "final": {"type": "object", "properties": {
+        "decision": {"type": "string", "enum": ["승인", "조건부승인", "보류", "반려"]}, "why": {"type": "string"},
+        "items": {"type": "array", "items": {"type": "object", "properties": {
+            "agency": {"type": "string"}, "stage": {"type": "integer", "enum": [1, 2, 3]},
+            "condition": {"type": "string", "enum": list(config.CONDITION_OPTIONS) + [""]}},
+            "required": ["agency", "stage"]}}},
+        "required": ["decision", "why", "items"]}}, "required": ["findings", "final"]}
 
 
 def points_scope(hist: dict) -> str:
@@ -576,7 +592,7 @@ def find_points(hist: dict) -> dict:
     scope = points_scope(hist)
     model = f"Gemini {config.GEMINI_MODEL}"
     key = verify.cache_key("확인할 점", dict(hist, _prompt=POINTS_PROMPT_VERSION), model)
-    base = {"findings": [], "dropped": [], "scope": scope, "model": model, "key": key}
+    base = {"findings": [], "dropped": [], "scope": scope, "model": model, "key": key, "final": {}}
     if config.AI_MODE != "gemini":
         return dict(base, status="미연결", model="-")
     path = config.AI_CACHE_DIR / f"{key}.json"
@@ -607,4 +623,6 @@ def find_points(hist: dict) -> dict:
                                     "rewritten": rewritten}, ensure_ascii=False, indent=1), encoding="utf-8")
     items = got.get("findings", []) if isinstance(got, dict) else []
     keep, dropped = verify.check_points(hist, items[:POINTS_MAX * 2])
-    return dict(base, status=status, findings=keep[:POINTS_MAX], dropped=dropped, rewritten=rewritten)
+    keep = keep[:POINTS_MAX]
+    final = verify.check_final(hist, (got.get("final") if isinstance(got, dict) else None) or {}, keep)
+    return dict(base, status=status, findings=keep, dropped=dropped, rewritten=rewritten, final=final)

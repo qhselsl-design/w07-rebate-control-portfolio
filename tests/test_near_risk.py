@@ -188,6 +188,48 @@ class TestItemConditions(unittest.TestCase):
             build(held)
 
 
+class TestFinal(unittest.TestCase):
+    """AI 최종 추천 (11/23): 규칙 결과를 읽고 추천하되, 코드가 바닥선·처리 상한·일괄 중단 금지로 맞춘다."""
+
+    @classmethod
+    def setUpClass(cls):
+        s = build()
+        cls.h1, cls.h3 = hist_of(s, "AP-0001"), hist_of(s, "AP-0003")
+        cls.f041 = {"agency": "D-041", "kind": "관계 위험", "limit": 1, "limit_why": "x"}
+        cls.f033 = {"agency": "D-033", "kind": "시점 위험", "limit": 3, "limit_why": "y"}
+
+    def test_rule_result_given_to_ai(self):
+        self.assertEqual(self.h1["규칙 결과"]["추천"], "승인")
+        self.assertEqual(self.h3["규칙 결과"]["추천"], "조건부승인")
+
+    def test_floor(self):
+        f = verify.check_final(self.h3, {"decision": "승인", "why": "w", "items": []}, [])
+        self.assertEqual(f["decision"], "조건부승인")  # 규칙 추천보다 가볍게 못 함
+
+    def test_no_whole_heavier_for_few(self):
+        for dec in ("조건부승인", "보류", "반려"):
+            with self.subTest(dec=dec):
+                f = verify.check_final(self.h1, {"decision": dec, "why": "w", "items": [{"agency": "D-033", "stage": 3}]},
+                                       [self.f033])
+                self.assertEqual(f["decision"], "승인")  # 19건 중 한 곳 때문에 전체를 무겁게 하지 않음
+                self.assertEqual(f["items"][0]["stage"], 3)
+
+    def test_stage_capped_and_condition_default(self):
+        f = verify.check_final(self.h1, {"decision": "승인", "why": "w", "items": [
+            {"agency": "D-041", "stage": 3}, {"agency": "D-033", "stage": 2, "condition": "아무 조건"},
+            {"agency": "D-999", "stage": 3}]}, [self.f041, self.f033])
+        st = {i["agency"]: i for i in f["items"]}
+        self.assertEqual(st["D-041"]["stage"], 1)  # 처리 상한 1
+        self.assertEqual((st["D-033"]["stage"], st["D-033"]["condition"]), (2, config.AR_PLAN_CHECK))
+        self.assertNotIn("D-999", st)
+        self.assertEqual(st["D-041"]["rebate_id"], "RB-00198")
+
+    def test_rule_agency_not_near_risk(self):
+        it = {"agency": "D-037", "kind": "시점 위험", "point": "지급일 기준 연체일이 깁니다.", "evidence": "채권", "check": "x"}
+        _, dropped = verify.check_points(self.h3, [it])
+        self.assertIn("이미 90일 초과 규칙", dropped[0]["why"])
+
+
 class TestScreen(unittest.TestCase):
     def test_candidates_shown_without_ai(self):
         s = build()
