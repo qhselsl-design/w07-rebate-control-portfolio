@@ -471,6 +471,9 @@ WON_PT = re.compile(r"(\d[\d,]*)\s*원(?!본)")  # '2026-05 원본 상태'의 05
 DATE = re.compile(r"\d{4}-\d{2}(?:-\d{2})?")
 
 
+SAME_PERSON = ("동명이인 예상", "동일인 가능성", "판단 보류")  # ai.SAME_PERSON과 같게 (순환 import 피함)
+
+
 def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
     """AI가 찾은 확인할 점을 항목마다 검사한다. 걸린 항목만 빼고(이유를 남김) 나머지는 그대로 쓴다.
     검사: 형식(필수 칸), 근거 종류가 그 대리점 이력과 맞음, 대리점 번호가 이력표에 있음, 금액·건수·장려율·날짜가 이력표 값, 단정 표현 없음,
@@ -487,7 +490,7 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
         if not fields_ok:
             dropped.append({"item": it, "why": "형식 오류(필수 칸)"})
             continue
-        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check"))
+        text = " ".join(it[k] for k in ("agency", "point", "evidence", "check")) + " " + str(it.get("same_person_why") or "")
         bad = []
         if it["agency"].strip() not in agencies:
             bad.append(f"이력표에 없는 대리점 {it['agency']}")
@@ -497,6 +500,19 @@ def check_points(hist: dict, items: list) -> tuple[list[dict], list[dict]]:
                 bad.append("근거 종류 '마스터 변경'인데 이력표에 변경 기록이 없음")
             if it["kind"] == "지난 회차 처리 결과" and not any(r.get("원본 상태") not in ("승인", "미지급") for r in row.get("회차", [])):
                 bad.append("근거 종류 '지난 회차 처리 결과'인데 승인·미지급 외 기록이 없음")
+            # G46 (11/23): 규칙 근처 위험은 그 대리점에 재료가 있어야 한다
+            if it["kind"] in ("시점 위험", "규모 위험") and not row.get("채권"):
+                bad.append(f"근거 종류 '{it['kind']}'인데 이력표에 그 대리점 채권 기록이 없음")
+            if it["kind"] == "관계 위험":
+                pairs = row.get("관계 후보") or []
+                if not pairs:
+                    bad.append("근거 종류 '관계 위험'인데 이력표에 관계 후보가 없음")
+                if it.get("same_person") not in SAME_PERSON:
+                    bad.append("관계 위험인데 동일인 판단(동명이인 예상/동일인 가능성/판단 보류)이 없음")
+                elif not str(it.get("same_person_why") or "").strip():
+                    bad.append("동일인 판단의 이유가 없음")
+            elif it.get("same_person") or it.get("same_person_why"):
+                it = {k: v for k, v in it.items() if k not in ("same_person", "same_person_why")}  # 다른 종류에 붙은 판단은 떼고 쓴다
         bad += [f"없는 번호 {x}" for x in sorted(set(CITE.findall(text)) - ids - agencies)]
         for m in WON_PT.finditer(text):
             if _num(m.group(1)) not in ints:

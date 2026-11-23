@@ -1587,8 +1587,84 @@ class Processor:
                      "이번 결재 대상": r["rebate_id"] in now} for r in rows if r["agency_id"] == aid]
             table.append({"대리점": aid, "등록일": vs[0].valid_from.isoformat() if vs else None,
                           "회차": hist, "마스터 변경": changes})
+        near = self._near_candidates(agencies, period, {c["agency_id"]: c["amount"] for c in claims}, table)
         return {"이번 결재": f"{period} 장려금", "전체 장려율 중앙값%": median,
-                "영업임원 결재 기준": f"그룹 월 합산 {engine.THRESHOLD_KRW:,}원 초과", "대리점 이력": table}
+                "영업임원 결재 기준": f"그룹 월 합산 {engine.THRESHOLD_KRW:,}원 초과", "대리점 이력": table, **near}
+
+    def _near_candidates(self, agencies: list[str], period: str, amounts: dict, table: list[dict]) -> dict:
+        """G46 규칙 근처 위험 후보 (11/23). 규칙엔 안 걸리지만 가까운 것을 코드가 숫자로 고른다.
+        후보는 AI 판단 재료일 뿐이고 규칙 결과·결재선을 바꾸지 않는다. AI는 후보 밖의 위험도 찾을 수 있다.
+        - 시점: 판정일엔 90일 이하인데 맞출 지급 회차 날짜에는 90일을 넘는 채권
+        - 규모: 90일 이하인데 미회수 채권이 장려금의 NEAR_AR_MULTIPLE배 이상이거나 회수율 NEAR_COLLECT_PCT% 미만
+        - 관계: 식별정보가 1개만 같아(그룹 아님) 합치면 월 200만원을 넘는 쌍 + 동명이인 판단 재료"""
+        pay, _ = target_run(self.today)
+        gap = (pay - engine.AS_OF).days  # 채권 연체일은 원본 스냅샷(7/1) 기준
+        rows = {r["대리점"]: r for r in table}
+        cands = []
+        for aid in agencies:
+            ars = [x for x in self.ds.receivables if x.agency_id == aid]
+            open_ = [x for x in ars if x.outstanding > 0]
+            if not open_:
+                continue
+            mx = max(x.aging_days for x in open_)
+            tot = sum(x.outstanding for x in open_)
+            issued = sum(x.amount for x in ars)
+            amt = amounts.get(aid) or 0
+            info = {"미회수 합계": tot, "최대 연체일": mx, "맞출 지급일": pay.isoformat(), "지급일 기준 최대 연체일": mx + gap,
+                    "이번 장려금 대비 배수": round(tot / amt, 1) if amt else None,
+                    "회수율%": round((issued - sum(x.outstanding for x in ars)) / issued * 100) if issued else None,
+                    "90일 초과 규칙": "해당" if mx > config.OVERDUE_DAYS else "해당 없음"}
+            rows[aid]["채권"] = info
+            if mx > config.OVERDUE_DAYS:
+                continue  # 이미 규칙(R7)이 잡은 곳
+            if mx + gap > config.OVERDUE_DAYS:
+                cands.append({"유형": "시점 위험", "대리점": aid,
+                              "근거": f"최대 연체 {mx}일 → 지급일 {pay.isoformat()}에는 {mx + gap}일"})
+            big = info["이번 장려금 대비 배수"] is not None and info["이번 장려금 대비 배수"] >= config.NEAR_AR_MULTIPLE
+            low = info["회수율%"] is not None and info["회수율%"] < config.NEAR_COLLECT_PCT
+            if big or low:
+                cands.append({"유형": "규모 위험", "대리점": aid,
+                              "근거": f"미회수 {tot:,}원(장려금의 {info['이번 장려금 대비 배수']}배), 회수율 {info['회수율%']}%"})
+        # 관계: 판정 결과의 '1개만 일치' 쌍 중 이번 결재 대리점이 낀 것
+        near_pairs = (self.result.near_misses_by_period.get(period, []) if self.result else [])
+        master = engine.master_as_of(list(self.ds.agencies) + self.corrections, self.today)
+        names = {"대표자": "representative", "주소": "address", "정산계좌": "bank_account"}
+        own_acc = {a.bank_account: a.agency_id for a in master.values()}
+        reg = {a.agency_id: a.valid_from for a in self.ds.agencies}  # 원본 등록일 (정정 버전의 적용일이 아님)
+        grouped = {frozenset(g.members) for g in (self.result.groups_by_period.get(period, []) if self.result else [])}
+        for nm in near_pairs:
+            if nm.a not in rows and nm.b not in rows:
+                continue
+            if any({nm.a, nm.b} <= g for g in grouped):
+                continue  # 이미 같은 관련자 그룹(전이 연결)이면 규칙이 잡고 있음
+            a, b = master.get(nm.a), master.get(nm.b)
+            if not a or not b:
+                continue
+            months = defaultdict(int)
+            for r in self.s.q("SELECT agency_id, period_ym, amount FROM claim WHERE agency_id IN (?,?) AND orig_status != '반려' "
+                              "AND period_ym <= ?", (nm.a, nm.b, period)):
+                months[r["period_ym"]] += r["amount"]
+            over = {m: v for m, v in sorted(months.items()) if v > engine.THRESHOLD_KRW}
+            if config.NEAR_SUM_OVER and not over:
+                continue
+            cross = [d.deposit_id for d in self.deposits
+                     if (d.agency_id, own_acc.get(d.bank_account)) in ((nm.a, nm.b), (nm.b, nm.a))]
+            pair = {"상대 대리점": None, "같은 항목": list(nm.matched),
+                    "다른 항목": [k for k, f in names.items() if getattr(a, f) != getattr(b, f)],
+                    "주소 시·도 같음": a.address.split()[0] == b.address.split()[0],
+                    "사업자번호 같음": a.business_reg_no == b.business_reg_no,
+                    "등록일 차이(일)": abs((reg[nm.a] - reg[nm.b]).days),
+                    "상대 계좌로 입금": cross, "합산 200만원 초과 월": over}
+            for me, other in ((nm.a, nm.b), (nm.b, nm.a)):
+                if me in rows:
+                    rows[me].setdefault("관계 후보", []).append(dict(pair, **{"상대 대리점": other}))
+            me = nm.a if nm.a in rows else nm.b
+            cands.append({"유형": "관계 위험", "대리점": me,
+                          "근거": f"{nm.b if me == nm.a else nm.a}와 {'·'.join(nm.matched)}만 같음(그룹 아님), "
+                                  f"합산 200만원 초과 {len(over)}개월"})
+        return {"규칙 근처 후보": cands, "후보 기준": (
+            f"시점: 지급일({pay.isoformat()}) 기준 {config.OVERDUE_DAYS}일 초과 / 규모: 장려금의 {config.NEAR_AR_MULTIPLE:g}배 이상 "
+            f"또는 회수율 {config.NEAR_COLLECT_PCT}% 미만 / 관계: 식별정보 1개만 같고 월 합산 200만원 초과 — 모두 [가정] G46")}
 
     def _reject_claim(self, rid: str, by: str, reason: str) -> None:
         for o in self.s.open_works_of_claim(rid):

@@ -336,10 +336,15 @@ def points_html(row) -> str:
     if row is None:
         return head + '<div class="w-small">아직 만들지 않았습니다.</div></div>'
     scope = f'<div class="w-small">AI가 본 범위: {esc(row["scope"])}</div>'
+    cands = json.loads(row["facts_json"]).get("규칙 근처 후보", []) if row["facts_json"] else []
+    cand_html = ("" if not cands else
+                 '<div class="w-small" style="margin-top:4px"><b>규칙 근처 후보 (코드 계산, AI 판단 전)</b></div><ul>'
+                 + "".join(f'<li>{esc(c["유형"])} <b>{esc(c["대리점"])}</b> — {esc(c["근거"])}</li>' for c in cands) + "</ul>")
     if row["status"] == "미연결":
-        return head + '<div>AI 미연결 — Gemini 연결이 없어 확인할 점을 찾지 않았습니다.</div>' + scope + "</div>"
+        return head + '<div>AI 미연결 — Gemini 연결이 없어 확인할 점을 판단하지 않았습니다.</div>' + cand_html + scope + "</div>"
     if row["status"] == "실패":
-        return head + '<div>AI 호출 실패 — 이번에는 확인할 점을 찾지 못했습니다. 결재는 그대로 진행할 수 있습니다.</div>' + scope + "</div>"
+        return (head + '<div>AI 호출 실패 — 이번에는 확인할 점을 판단하지 못했습니다. 결재는 그대로 진행할 수 있습니다.</div>'
+                + cand_html + scope + "</div>")
     items = json.loads(row["findings_json"])
     dropped = json.loads(row["dropped_json"])
     if items:
@@ -353,13 +358,18 @@ def points_html(row) -> str:
         body = "".join(
             f'<div class="row"><div class="ic">{KIND_ICON.get(f.get("kind"), KIND_ICON["기타"])}</div><div>'
             f'<div class="k">{esc(f.get("kind", "기타"))}<b>{esc(f["agency"])}</b></div>'
-            f'<div class="p">{emph(f["point"])}</div>'  # 확인 방법은 이 문장과 겹쳐 화면에서는 뺀다(보고서·원본에는 남음)
-            f'<div class="e">근거: {emph(f["evidence"])}</div></div></div>' for f in items)
+            f'<div class="p">{emph(f["point"])}</div>'  # 11/23: 확인 방법도 보여 준다(소명·채권관리팀 확인으로 이어지게)
+            f'<div class="e">근거: {emph(f["evidence"])}</div>'
+            + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(f.get("same_person_why", ""))}</div>'
+               if f.get("same_person") else "")
+            + f'<div class="e">확인: {esc(f.get("check", ""))}</div></div></div>' for f in items)
     else:  # 찾은 점이 없어도 머리 모양은 같게
         head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b><span class="n">0건</span>'
                 '<span class="w-small">참고용 · 결정은 담당자</span></div>')
         body = "<div>아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
-    note = (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'
+    used = {(f.get("agency"), f.get("kind")) for f in items}
+    left = [c for c in cands if (c["대리점"], c["유형"]) not in used]
+    note = (f' · 코드 후보 {len(cands)}건 중 AI가 쓰지 않은 {len(left)}건' if cands else "") +            (f' · 숫자·번호 대조에서 뺀 항목 {len(dropped)}개' if dropped else "") + f' · {esc(row["model"])} · 기록 {esc(row["finding_id"])}'
     return head + body + scope.replace("</div>", note + "</div>") + "</div>"
 
 

@@ -1,0 +1,106 @@
+"""G46 규칙 근처 위험 (11/23): 코드는 후보만 고르고, Gemini가 판단하며 후보 밖 위험도 찾을 수 있다.
+
+- 시점 위험: 판정일엔 90일 이하인데 지급일(8/4)에는 90일 초과 (예: D-048 73일 → 107일)
+- 규모 위험: 90일 이하인데 미회수가 장려금의 10배 이상이거나 회수율 65% 미만 (예: D-022 17.6배, 60%)
+- 관계 위험: 식별정보 1개만 같아 그룹이 아닌데 합치면 월 200만원 초과 (D-041·D-034 대표자만 같음)
+  → AI가 동명이인 예상 / 동일인 가능성 / 판단 보류를 이유와 함께 고른다. 그룹·결재선은 바꾸지 않는다.
+실행: python -m unittest discover -s tests -t .
+"""
+import json
+import unittest
+
+from tests.test_workflow import build
+from w07 import ui, verify
+
+
+def hist_of(s, wid):
+    return json.loads(s.one("SELECT facts_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1",
+                            (wid,))["facts_json"])
+
+
+class TestCandidates(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s = build()
+        cls.h1 = hist_of(cls.s, "AP-0001")
+
+    def test_three_kinds_in_normal_batch(self):
+        got = {(c["대리점"], c["유형"]) for c in self.h1["규칙 근처 후보"]}
+        for x in [("D-048", "시점 위험"), ("D-031", "시점 위험"), ("D-022", "규모 위험"), ("D-041", "관계 위험")]:
+            self.assertIn(x, got)
+        self.assertEqual(self.s.claim_eval("RB-00198")["flags"], "")  # D-041은 규칙상 정상 그대로
+
+    def test_relation_facts_for_same_person_judgment(self):
+        row = next(r for r in self.h1["대리점 이력"] if r["대리점"] == "D-041")
+        pair = row["관계 후보"][0]
+        self.assertEqual((pair["상대 대리점"], pair["같은 항목"]), ("D-034", ["대표자"]))
+        self.assertEqual(pair["합산 200만원 초과 월"]["2026-06"], 2_255_709)
+        self.assertEqual(pair["다른 항목"], ["주소", "정산계좌"])
+        self.assertFalse(pair["주소 시·도 같음"])
+        self.assertNotIn("박준호", json.dumps(self.h1, ensure_ascii=False))  # 이름은 AI에 보내지 않음(G35)
+
+    def test_timing_uses_pay_date(self):
+        row = next(r for r in self.h1["대리점 이력"] if r["대리점"] == "D-048")
+        self.assertEqual((row["채권"]["최대 연체일"], row["채권"]["지급일 기준 최대 연체일"]), (73, 107))
+
+    def test_already_grouped_pair_is_not_candidate(self):
+        h3 = hist_of(self.s, "AP-0003")  # D-024·D-037은 D-011을 거쳐 이미 G-01
+        self.assertFalse([c for c in h3["규칙 근처 후보"] if c["유형"] == "관계 위험"])
+
+    def test_over_90_is_left_to_rule(self):
+        h2 = hist_of(self.s, "AP-0002")  # D-034는 90일 초과(R7)라 시점·규모 후보에서 빠짐
+        self.assertFalse([c for c in h2["규칙 근처 후보"] if c["대리점"] == "D-034" and c["유형"] != "관계 위험"])
+
+
+class TestCheck(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.h = hist_of(build(), "AP-0001")
+
+    def item(self, **kw):
+        base = {"agency": "D-041", "kind": "관계 위험", "point": "D-034와 대표자만 같고 2026-06 합산 2,255,709원입니다.",
+                "evidence": "같은 항목 대표자, 다른 항목 주소·정산계좌", "check": "대표자 동일인 확인 소명",
+                "same_person": "동명이인 예상", "same_person_why": "주소 시·도와 계좌가 다르고 상대 계좌 입금 기록이 없음"}
+        return dict(base, **kw)
+
+    def test_valid_relation_passes(self):
+        keep, dropped = verify.check_points(self.h, [self.item()])
+        self.assertEqual((len(keep), dropped), (1, []))
+
+    def test_relation_needs_judgment_and_reason(self):
+        for bad in (self.item(same_person=None), self.item(same_person="같은 사람"), self.item(same_person_why="")):
+            with self.subTest(bad=bad.get("same_person")):
+                self.assertEqual(len(verify.check_points(self.h, [bad])[1]), 1)
+
+    def test_relation_without_candidate_dropped(self):
+        _, dropped = verify.check_points(self.h, [self.item(agency="D-048")])
+        self.assertIn("관계 후보가 없음", dropped[0]["why"])
+
+    def test_wrong_amount_dropped(self):
+        _, dropped = verify.check_points(self.h, [self.item(point="합산 2,300,000원입니다.")])
+        self.assertIn("이력표에 없는 금액", dropped[0]["why"])
+
+    def test_judgment_on_other_kind_is_stripped(self):
+        it = {"agency": "D-048", "kind": "시점 위험", "point": "지급일 기준 최대 연체일이 107일입니다.", "evidence": "채권",
+              "check": "채권관리팀 회수 계획 확인", "same_person": "판단 보류", "same_person_why": "x"}
+        keep, dropped = verify.check_points(self.h, [it])
+        self.assertEqual((dropped, "same_person" in keep[0]), ([], False))
+
+    def test_other_kind_found_by_ai_allowed(self):
+        it = {"agency": "D-048", "kind": "기타", "point": "미회수 12,704,247원이 있습니다.", "evidence": "채권",
+              "check": "채권관리팀 회수 계획 확인"}
+        self.assertEqual(len(verify.check_points(self.h, [it])[0]), 1)
+
+
+class TestScreen(unittest.TestCase):
+    def test_candidates_shown_without_ai(self):
+        s = build()
+        row = s.one("SELECT * FROM ai_finding WHERE work_id='AP-0001' ORDER BY finding_id DESC LIMIT 1")
+        self.assertEqual(row["status"], "미연결")  # 시험은 가짜 AI
+        html = ui.points_html(row)
+        self.assertIn("규칙 근처 후보", html)
+        self.assertIn("D-041", html)
+
+
+if __name__ == "__main__":
+    unittest.main()
