@@ -246,5 +246,50 @@ class TestRunChecked(unittest.TestCase):
         self.assertIn("반복 비교 3회 결론 같음", res["verify"]["reasons"])
 
 
+class TestUnknownFacts(unittest.TestCase):
+    """원본에 기록이 없어 알 수 없는 것(D1·D3·D6·D7)을 사실처럼 쓰면 다시 쓰게 한다 (11/22).
+    예: '승인 요청에 그룹 합산 칸이 없어 합산액을 볼 수 없었습니다' — D3는 '있었는지 모름'이다."""
+    NAME = "미확인 사실 단정(D1·D3·D6·D7)"
+    PR_FACTS = json.loads(row("PR-0001")["facts_json"])
+    PR_GOOD = json.loads(row("PR-0001")["raw_json"])
+
+    def chk(self, sentence, facts=None, good=None):
+        a = copy.deepcopy(good or self.PR_GOOD)
+        a["counter"] = list(a.get("counter", [])) + [sentence]
+        v = verify.verify("사후검토" if good is None else "승인", facts or self.PR_FACTS, a)
+        return next(c for c in v["checks"] if c["name"] == self.NAME), v
+
+    def test_assertions_flagged(self):
+        for t in ("승인 요청에 그룹 합산 칸이 없어 합산액을 볼 수 없었습니다.",
+                  "영업지원팀은 합산액을 알고도 전결했습니다.",
+                  "승인 당시에도 이미 관련자였습니다.",
+                  "대리점 하나씩 보고 전결했습니다.",
+                  "반려 사유는 실적 부족이었습니다.",
+                  "장려금이 과다했습니다."):
+            with self.subTest(t):
+                c, v = self.chk(t)
+                self.assertFalse(c["ok"])
+                self.assertEqual(v["verdict"], "수정 필요")
+
+    def test_hedged_passes(self):
+        for t in ("승인 요청에 그룹 합산액이 있었는지는 원본에 기록이 없어 확인할 수 없습니다.",
+                  "없었다면 승인자는 대리점별 금액만 보고 전결했을 수 있습니다.",
+                  "승인 당시 관련자였는지는 확인할 수 없습니다.",
+                  "장려금이 적정했는지에 대한 판정은 아닙니다."):
+            with self.subTest(t):
+                self.assertTrue(self.chk(t)[0]["ok"])
+
+    def test_rule_sentences_pass(self):
+        """규칙 문장(가짜 AI)이 만든 결재 브리핑·사후검토 보고서·소명 검토는 이 검사를 통과한다."""
+        for wid in ("AP-0003", "PR-0001"):
+            r = row(wid)
+            v = json.loads(r["verify_json"])
+            with self.subTest(wid):
+                self.assertTrue(next(c for c in v["checks"] if c["name"] == self.NAME)["ok"])
+        rep = self.PR_GOOD["report"]
+        self.assertIn("확인할 수 없습니다(D3)", " ".join(rep["원인 분석"]))
+        self.assertNotIn("볼 수 없었습니다", " ".join(rep["원인 분석"]))
+
+
 if __name__ == "__main__":
     unittest.main()

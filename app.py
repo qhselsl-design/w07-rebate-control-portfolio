@@ -14,7 +14,7 @@ import streamlit as st
 
 from w07 import attachments, config, report, session, ui
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
-from w07.loader import FILES, find_original_dir
+from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
 
 st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", layout="wide")
@@ -264,6 +264,9 @@ elif page == PAGES[1]:
                 "JOIN claim c ON c.rebate_id=l.rebate_id WHERE l.work_id=? ORDER BY l.rebate_id", (wid,))
     evals = {l["rebate_id"]: s.claim_eval(l["rebate_id"], l["run_id"]) for l in lines}
 
+    if d.get("이해충돌") and is_open:  # 사후검토: 상신 부서가 1~5월 전결 부서라는 표시 (G36 보완책 ④)
+        st.markdown(f'{ui.chip(config.POST_CONFLICT, "red")}<span class="w-small"> {ui.esc(d["이해충돌"])}</span>',
+                    unsafe_allow_html=True)
     st.markdown(f'<div class="w-small">{wid} · 담당: {w["assignee"]} '
                 f'{ui.due_chip(w["due_date"], today, is_open)}</div>', unsafe_allow_html=True)
 
@@ -325,6 +328,32 @@ elif page == PAGES[1]:
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 기록 {r['ai_id']}")
             st.markdown(ui.points_html(s.one("SELECT * FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))),
                         unsafe_allow_html=True)
+        elif j and j.get("report"):  # C4 사후검토: AI 사후검토 보고서 (원본, 수정 불가)
+            rep = j["report"]
+            st.markdown(
+                f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
+                f'{ui.chip("사실 정확도 " + r["fact_conf"], ui.conf_color(r["fact_conf"]))}'
+                f'{ui.chip("권고 확신 " + r["rec_conf"], ui.conf_color(r["rec_conf"]))}'
+                f'{ui.chip("검증 " + r["verdict"], "grn" if r["verdict"] == "통과" else "yel" if r["verdict"] == "사람 확인" else "red")}'
+                f'<div style="margin-top:4px">{ui.esc(rep.get("요약", ""))}</div>'
+                f'<ul>{"".join(f"<li>{ui.esc(x)}</li>" for x in rep.get("원인 분석", []))}</ul>'
+                f'<div class="w-small">관계 확인: {ui.esc(" / ".join(rep.get("관계 확인", [])))}</div></div>',
+                unsafe_allow_html=True)
+            with st.expander(f"AI 사후검토 보고서 전체 (검증 {sum(c['ok'] for c in v['checks'])}/{len(v['checks'])} 통과)"):
+                for k in ("고정 문구", "건별·월별", "경위", "재발 방지", "권고"):
+                    val = rep.get(k)
+                    if val:
+                        st.markdown(f"**{k}**\n" + ("\n".join(f"- {x}" for x in val) if isinstance(val, list) else val))
+                if j.get("counter"):
+                    st.markdown("**반대 해석**\n" + "\n".join(f"- {t}" for t in j["counter"]))
+                if j.get("limits"):
+                    st.markdown("**자료 한계**\n" + "\n".join(f"- {t}" for t in j["limits"]))
+                st.markdown("**검증 결과**")
+                for c in v["checks"]:
+                    st.markdown(ui.check_line(c))
+                st.caption(f"근거 규칙 {', '.join(j['rules'])} · 출처 {r['source']} · AI 기록 {r['ai_id']} · 원본은 고칠 수 없고 의견은 따로 붙습니다")
+            st.download_button("사후검토 보고서 내려받기 (.md)", report.post_review_report(s, wid),
+                               file_name=f"사후검토보고서_{wid}_{today:%Y%m%d}.md", mime="text/markdown", key=f"prr-{wid}")
         elif j:
             st.markdown(
                 f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
@@ -353,6 +382,15 @@ elif page == PAGES[1]:
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 검사 규칙 {v['prompt_version']} · AI 기록 {r['ai_id']} · "
                            f"입력 기록 {r['input_key']} · 신뢰도는 AI 자기 평가가 아니라 검사 결과로 코드가 계산")
 
+        if d.get("불인정"):  # G40: 소명 불인정 결과·사유 (결재권자가 보고 다시 정함)
+            st.markdown('<div class="w-ai" style="border-left:4px solid #c0392b"><b>소명 불인정으로 돌아온 건</b><ul>'
+                        + "".join(f'<li>{ui.esc(r)} — {ui.esc(x["소명"])} 불인정 ({ui.esc(x["날짜"])}): {ui.esc(x["사유"] or "")}'
+                                  + (" <b>· 반려 또는 회사 직접 확인 조건부 승인만</b>" if x.get("정보변경") else "") + "</li>"
+                                  for r, x in sorted(d["불인정"].items()))
+                        + '</ul><div class="w-small">불인정은 반려가 아닙니다. 정보변경 건은 같은 서류를 다시 받는 재보류 대신, '
+                          '회사가 직접 확인(은행 예금주 조회·대표자 확인)하는 조건을 걸어 승인하거나 반려합니다 (G40).</div></div>',
+                        unsafe_allow_html=True)
+
         # 영업지원팀 의견은 브리핑 원본과 따로 보여 준다(G32: 원본 보존, 의견은 덧붙이기)
         sub = d.get("상신")
         if sub:
@@ -360,18 +398,30 @@ elif page == PAGES[1]:
                        if sub.get("의견") in config.OPINIONS else "")  # 11/22 전에 상신한 건만 동의/수정/반대 기록이 있다
             empty = ("(규칙 도입 전 상신이라 의견·판단 기록이 없습니다)" if (sub.get("의견") or "").startswith("기록 없음")
                      else "(판단 생략 — 기본 건)")
+            if sub.get("이해충돌"):  # G36 보완책 ④
+                op_chip += ui.chip(config.POST_CONFLICT, "red")
             st.markdown(f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>영업지원팀 상신 의견</b> {op_chip}'
                         f'<span class="w-small"> {ui.esc(d.get("상신일", ""))}</span>'
                         f'<div>{ui.esc(sub["판단"]) or empty}</div></div>',
                         unsafe_allow_html=True)
 
-        if is_open:
+        if d.get("단계") == "보류" and d.get("보류"):  # C18·G41: 보류 내용과 원본 대응
+            h = d["보류"]
+            st.markdown(f'<div class="w-ai" style="border-left:4px solid #d4a017"><b>결재 보류</b> '
+                        f'{ui.chip("원본: " + h.get("원본 대응", ""), "gry")}'
+                        f'<div>사유: {ui.esc(h.get("사유") or "")}</div><div>확인할 내용: {ui.esc(h.get("확인할 내용", ""))}</div>'
+                        f'<div class="w-small">{ui.esc(h.get("결정자", ""))} · {ui.esc(h.get("날짜", ""))} · 소명 {ui.esc(", ".join(h.get("소명", [])))}</div></div>',
+                        unsafe_allow_html=True)
+        if is_open and not allowed_decisions(w):  # 사후검토·보류: 회신을 기다리는 단계
+            st.info("지금은 결정할 단계가 아닙니다. " + ("소명 회신이 끝나면 같은 결재자에게 다시 돌아옵니다." if stage == "보류"
+                                                    else "관계 확인 회신이 오면 영업임원 결정 단계로 넘어갑니다."))
+        elif is_open:
             st.markdown('<div style="height:2.5rem"></div>', unsafe_allow_html=True)  # 위 상자들과 결정 입력 사이 여백 (모든 작업 같게)
             if role != w["assignee"]:
                 st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. 지금 사용자 {role}이(가) 결정하면 시스템이 권한 검사로 거부합니다. "
                            "왼쪽에서 사용자를 바꾸세요.")
             choices = [x.value for x in allowed_decisions(w)]
-            if kind == WorkKind.소명요청 and not d.get("replies"):
+            if kind == WorkKind.소명요청 and not ui.replied(d):
                 st.caption("회신이 오기 전에도 '추가자료 요청' 등 결정은 할 수 있지만, 보통은 회신을 받은 뒤 결정합니다.")
 
             opinion = ""  # 동의/수정/반대 의견은 11/22에 없앰. 칸은 비워 보낸다(이전 사건과 구분용)
@@ -381,7 +431,7 @@ elif page == PAGES[1]:
                     st.markdown(f"**직접 판단 필수 ({config.RISK_NOTE_MIN}자 이상)** — 규칙 추천의 {quoted} 때문입니다. "
                                 "<span class='w-small'>G32</span>", unsafe_allow_html=True)
             checked = []
-            if stage == "승인" and d.get("사실 확인"):
+            if stage in ("승인", "결정") and d.get("사실 확인"):
                 st.markdown("**결정 전 핵심 사실 확인** <span class='w-small'>(모두 체크해야 제출됩니다)</span>",
                             unsafe_allow_html=True)
                 for f in d["사실 확인"]:
@@ -390,14 +440,23 @@ elif page == PAGES[1]:
 
             decision = st.radio("결정", choices, index=None, horizontal=True, key=f"dec-{wid}")
             st.caption(consequence)
+            if kind == WorkKind.승인 and "보류" in choices:  # C18 구분 기준
+                st.caption("보류와 조건부 승인 구분: 확인 결과를 보고 다시 판단해야 하면 **보류**, 있다/없다만 확인하면 **조건부 승인**")
+            check = ""
+            if decision == "보류":
+                check = st.text_area("확인할 내용 (필수 — 영업지원팀이 소명으로 물어볼 것)", key=f"chk-text-{wid}", height=70,
+                                     placeholder="예: D-024 입금이 다른 대리점 계좌에서 나간 사유와 대납 합의 여부")
+                st.caption("대리점에는 내부 판단을 빼고 중립 문장('지급 확인을 위한 자료 요청')으로 묻습니다(C16). "
+                           "확인할 내용은 작업 상세와 담당자 화면에만 남습니다.")
             ai_rec = j["recommendation"] if j else None
             differs = bool(decision and ai_rec and ui.key(ai_rec) in {ui.key(c) for c in choices}
                            and ui.key(decision) != ui.key(ai_rec))
             hold, reject = [], []
             claim_ids = [l["rebate_id"] for l in lines if l["result"] != "제외"]
-            if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision != "반려":
+            if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
                 with st.expander("건별로 다르게 처리 (보류·반려) — 고르지 않은 건은 모두 통과"):
-                    hold = st.multiselect("보류할 건 (소명 요청이 생김)", claim_ids, key=f"hold-{wid}")
+                    no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
+                    hold = st.multiselect("보류할 건 (소명 요청이 생김)", [c for c in claim_ids if c not in no_hold], key=f"hold-{wid}")
                     if kind == WorkKind.승인:
                         reject = st.multiselect("반려할 건", claim_ids, key=f"rej-{wid}")
             condition = ""
@@ -413,7 +472,8 @@ elif page == PAGES[1]:
                 condition = "; ".join(parts)
 
             need_note = differs or bool(hold or reject) or ui.key(decision or "") in {
-                "반려", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정"}
+                "반려", "보류", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
+                "회수협의", "추가확인요청", "회수결과기록"}
             if stage == "상신" and decision == "상신":
                 if risk:
                     label = f"직접 판단 (필수, {config.RISK_NOTE_MIN}자 이상)"
@@ -438,10 +498,12 @@ elif page == PAGES[1]:
             if stage == "상신" and decision == "상신":
                 if risk and len(note.strip()) < config.RISK_NOTE_MIN:
                     short_judgment = True  # 안내는 입력칸 위·이름에 이미 있어 아래에 다시 쓰지 않는다
-            if stage == "승인" and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
+            if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
                 why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
             if decision and ui.key(decision) == "조건부승인" and not condition:
                 why_blocked.append("조건을 고르세요")
+            if decision == "보류" and not check.strip():
+                why_blocked.append("확인할 내용을 적으세요")
             if why_blocked and decision:
                 st.caption(" · ".join(why_blocked))
             if st.button("결정 제출", type="primary", disabled=bool(why_blocked) or short_judgment, key=f"go-{wid}"):
@@ -451,7 +513,7 @@ elif page == PAGES[1]:
                 do_submit(EventType.작업결정,
                           {"work_id": wid, "decision": decision, "decided_by": role, "items": items,
                            "condition": condition, "note": note, "extend_to": extend.isoformat() if extend else "",
-                           "opinion": opinion or "", "checked": ";".join(checked), "form": "c19"},
+                           "opinion": opinion or "", "checked": ";".join(checked), "form": "c19", "check": check},
                           f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
         elif w["decision"]:
             st.success(f"결정: **{w['decision']}** · {w['decided_by']} · {w['decided_at']}"
@@ -552,22 +614,37 @@ elif page == PAGES[2]:
     ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
     t1, t2, t3 = st.tabs(["대리점 정보 변경", f"소명 회신 접수 ({len(iqs)})", f"은행 이체 결과 ({len(ready)})"])
     with t1:
-        agencies = sorted({a.agency_id for a in session.dataset().agencies})
-        names = {"representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
+        names = {"bank_account": "정산계좌", "address": "주소", "representative": "대표자"}
+        cols_of = {"bank_account": "bank_account_no", "address": "address", "representative": "representative_name"}
+        original = {a.agency_id: a for a in session.dataset().agencies}
+        agencies = sorted(original)
+
+        # S2 시연 값(D-037 정산계좌)은 대리점과 바꿀 항목이 둘 다 맞을 때만 채운다
+        prepared = {}
+        for e in load_mock_events(config.APP_DIR / "data" / "mock" / "s2_master_change.csv"):
+            org = original[e.payload["agency_id"]]
+            for k, col in cols_of.items():
+                if e.payload[col] != getattr(org, k):  # 파일에는 마스터 한 줄이 통째로 있어 바뀐 항목만 쓴다
+                    prepared[(org.agency_id, k)] = (e.payload[col], e)
+
         with st.container(border=True):
-            st.markdown(ui.head("대리점 정보가 바뀌었나요?",
-                                "정정은 덮어쓰지 않고 새 버전으로 쌓입니다. 관련자 그룹 구성원이면 확인 전까지 그룹을 유지하고, "
-                                "해당 건은 보류 + 소명 요청이 생깁니다(R9)."), unsafe_allow_html=True)
-            aid = st.selectbox("대리점", agencies, index=agencies.index("D-037"))
-            versions = [a for a in list(session.dataset().agencies) + s.processor.corrections if a.agency_id == aid]
-            cur = max(versions, key=lambda a: a.valid_from)
-            st.markdown('<div class="w-ai">' + "<br>".join(
-                f'{nm} <b>{ui.esc(getattr(cur, k))}</b>' for k, nm in names.items())
-                + f'<div class="w-small">현재 적용 버전: {cur.valid_from}</div></div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="w-q">대리점 정보가 바뀌었나요? {ui.chip("모의", "yel")}</div>'
+                        '<div class="w-sub">원본에는 변경 이력이 없어 여기서 넣는 변경은 모의 입력으로 기록됩니다. '
+                        '정정은 덮어쓰지 않고 새 버전으로 쌓이며, 변경으로 관련자 그룹에서 빠지게 되면 확인 전까지 그룹을 유지하고 '
+                        '보류 + 소명 요청이 생깁니다(R9).</div>', unsafe_allow_html=True)
+            c = st.columns(2)
+            aid = c[0].selectbox("대리점", agencies, index=agencies.index("D-037"),
+                                 format_func=lambda x: f"{x} {original[x].name}")
+            # 항목은 st.form 밖에 둔다: 안에 두면 접수 전까지 화면이 항목 변경을 몰라 앞 항목의 값이 남는다
+            field = c[1].selectbox("바꿀 항목", list(names), format_func=names.get)
+            fixes = [a for a in s.processor.corrections if a.agency_id == aid]
+            cur = sorted([original[aid], *fixes], key=lambda a: a.valid_from)[-1]  # 적용일이 같으면 나중 정정 (판정과 같게)
+            st.markdown(f'<div class="w-ai">현재 {names[field]} <b>{ui.esc(getattr(cur, field))}</b>'
+                        f'<div class="w-small">현재 적용 버전: {cur.valid_from}</div></div>', unsafe_allow_html=True)
             # 이미 접수된 정정 안내: 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부되므로 먼저 알려 준다
-            prev = next(a for a in session.dataset().agencies if a.agency_id == aid)
+            prev = original[aid]
             done = []
-            for a in [x for x in s.processor.corrections if x.agency_id == aid]:
+            for a in fixes:
                 diff = [f"{names[k]} {getattr(prev, k)} → {getattr(a, k)}" for k in names if getattr(prev, k) != getattr(a, k)]
                 done.append(f"- {a.event_id} (적용 {a.valid_from}): {', '.join(diff)}")
                 prev = a
@@ -575,19 +652,29 @@ elif page == PAGES[2]:
                 st.warning(f"**{aid}는 이미 정정되어 있습니다.** 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부됩니다.\n\n"
                            + "\n".join(done)
                            + "\n\n처음부터 다시 하려면 왼쪽 **처음으로 (7/1) → 초기화**를 누르세요.")
-            s2_value = "국민 555-00-000037"  # S2 시연 값: 아직 반영 전일 때만 미리 채움
+
+            fill_value, mock = prepared.get((aid, field), ("", None))
+            if mock and any(getattr(a, field) == fill_value for a in fixes):  # 이미 접수한 준비 값은 다시 채우지 않는다
+                fill_value, mock = "", None
+            # 기존 정정보다 이른 적용일이면 새 변경이 뒤 버전에서 사라지므로, 기본값은 마지막 정정일보다 앞서지 않게
+            effective_default = max(mock.effective_from if mock else date(2026, 6, 20), cur.valid_from)
+            k_ = f"{aid}-{field}-{len(s.processor.corrections)}"  # 조합마다 칸을 따로 둬 앞에서 채운 값이 따라오지 않게
             with st.form("correct", border=False):
-                c = st.columns([1, 2])
-                field = c[0].selectbox("바꿀 항목", ["정산계좌", "주소", "대표자"])
-                value = c[1].text_input("새 값", value=s2_value if aid == "D-037" and cur.bank_account != s2_value else "")
+                value = st.text_input("새 값", value=fill_value, key=f"fix-value-{k_}")
                 c = st.columns(2)
-                occurred = c[0].date_input("발생일 (실제로 바뀐 날)", value=date(2026, 6, 15), max_value=today)
-                effective = c[1].date_input("적용일 (판정에 반영할 날)", value=date(2026, 6, 20))
-                reason = st.text_input("사유", value="S2 변경 사례: 그룹 구성원의 정산계좌 변경")
+                occurred = c[0].date_input("발생일 (실제로 바뀐 날)", value=mock.occurred_at if mock else date(2026, 6, 15),
+                                           max_value=today, key=f"fix-occurred-{k_}")
+                effective = c[1].date_input("적용일 (판정에 반영할 날)", value=effective_default,
+                                            key=f"fix-effective-{k_}")
+                reason = st.text_input("사유", value=mock.reason if mock else "", key=f"fix-reason-{k_}")
                 if st.form_submit_button("정정 접수", type="primary"):
-                    col = {"정산계좌": "bank_account_no", "주소": "address", "대표자": "representative_name"}[field]
-                    do_submit(EventType.마스터정정, {"agency_id": aid, col: value}, f"m_agency_cv.csv#{aid}", reason,
-                              occurred=occurred, effective=effective)
+                    if not reason.strip():
+                        st.error("사유를 적어 주세요. 접수하지 않았습니다.")
+                    elif mock and value.strip() != fill_value and reason.strip() == mock.reason.strip():
+                        st.error("새 값을 고쳤으니 사유도 고쳐 주세요. 접수하지 않았습니다.")
+                    else:
+                        do_submit(EventType.마스터정정, {"agency_id": aid, cols_of[field]: value}, f"m_agency_cv.csv#{aid}",
+                                  reason, occurred=occurred, effective=effective)
     with t2:
         with st.container(border=True):
             st.markdown(ui.head("대리점 소명 회신을 받았나요?",

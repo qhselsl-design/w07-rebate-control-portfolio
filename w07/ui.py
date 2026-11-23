@@ -125,14 +125,21 @@ def detail(w) -> dict:
     return json.loads(w["detail"])
 
 
+def replied(d: dict) -> bool:
+    """검토할 회신이 있는가. 새 정정으로 다시 물은 뒤에는 새 회신이 올 때까지 없는 것으로 본다."""
+    return bool(d.get("replies")) and not d.get("다시 요청")
+
+
 def headline(w) -> str:
     """할 일 카드 제목: 무엇이 왔나."""
     d = detail(w)
     kind = WorkKind(w["kind"])
-    if kind == WorkKind.소명요청 and d.get("replies"):
+    if kind == WorkKind.소명요청 and replied(d):
         if d.get("group"):
             return f"{d['group']} 그룹 합본 소명 회신 왔음 ({d.get('agency', '')} {d.get('type', '')} 외)"
         return f"{d.get('agency', '')} {d.get('type', '')} 소명 회신 왔음"
+    if kind == WorkKind.사후검토 and d.get("type") == "권한미달" and d.get("단계") == "결정":
+        return f"{d.get('group') or ''} 1~5월 관계 확인 회신 왔음 — 사후검토 결정".strip()
     return w["title"]
 
 
@@ -143,13 +150,20 @@ def todo(w) -> str:
     if kind == WorkKind.승인:
         if d.get("단계") == "상신":
             return "검토 후 영업임원에게 상신"
+        if d.get("단계") == "보류":
+            return "보류 중 · 소명 회신 기다림 (끝나면 다시 결재)"
         return "묶음 승인" if "정상 일괄" in w["title"] else "승인 결정"
     if kind == WorkKind.소명요청:
-        return "인정할지 결정" if d.get("replies") else "회신 기다림 · 기한 관리"
+        return "인정할지 결정" if replied(d) else "회신 기다림 · 기한 관리"
     if kind == WorkKind.채권협의:
         return "상계 후 지급할지 결정"
     if kind == WorkKind.조건이행:
         return "조건 이행 확인"
+    if kind == WorkKind.사후검토 and d.get("type") == "권한미달":
+        return {"상신": "검토 후 영업임원에게 상신 (관계 확인 요청이 함께 나감)", "회신 대기": "관계 확인 회신 기다림",
+                "결정": "사후 승인 / 회수 협의 / 추가 확인 결정"}.get(d.get("단계"), "사후검토")
+    if kind == WorkKind.사후검토 and d.get("type") == "회수협의":
+        return "회수 협의 결과 기록"
     if kind == WorkKind.사후검토:
         return "지급 완료 건 재판정 변화 확인"
     if d.get("type") == "관계해소":
@@ -162,18 +176,23 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
     d = detail(w)
     kind = WorkKind(w["kind"])
     if kind == WorkKind.승인:
+        if d.get("단계") == "보류":
+            h = d.get("보류", {})
+            return (f"{n}건 {man(amt)} 결재를 보류했습니다 — 소명 회신을 기다리는 중입니다 ({', '.join(h.get('소명', []))})",
+                    f"확인할 내용: {h.get('확인할 내용', '')}. 소명이 끝나면 같은 결재자({w['assignee']})에게 다시 돌아옵니다. "
+                    "그동안 지급은 막혀 있고, 기한이 지나면 상위자에게 올라갑니다. 원본 흐름도의 '승인·소명 대기' 단계입니다.")
         if d.get("단계") == "상신":
             return (f"{n}건 {man(amt)}을 영업임원에게 상신할까요?",
                     "그룹 월 합산이 200만원을 넘어 영업지원팀은 승인할 수 없습니다. 상신하면 같은 결재가 영업임원에게 넘어갑니다. "
                     "상신하면서 '건별로 다르게 처리'에서 보류로 고른 건은 소명 요청이 생깁니다. 반려하면 지급하지 않으며 사유가 필요합니다.")
         return (f"{n}건 {man(amt)}을 승인할까요?",
                 "승인하면 남은 작업(채권 협의·소명)이 없는 건부터 지급예정이 됩니다. '건별로 다르게 처리'에서 보류로 고른 건은 소명 요청이 생기고, "
-                "조건부 승인이면 조건 이행 확인 작업이 생깁니다.")
+                "조건부 승인이면 조건 이행 확인 작업이 생깁니다. 보류는 모든 건의 판단을 미루고 확인할 내용을 소명으로 물은 뒤 다시 결재합니다.")
     if kind == WorkKind.소명요청:
         who, typ = d.get("agency", ""), d.get("type", "")
         if d.get("group"):
             who, typ = f"{d['group']} 그룹({', '.join(d.get('members', []))})", "합본 소명"
-        if not d.get("replies"):
+        if not replied(d):
             return (f"{who}에 보낸 {typ} 소명 요청 — 회신을 기다리는 중입니다",
                     "회신은 ③ 사건 입력 → 소명 회신 접수에서 받습니다. 기한까지 회신이 없으면 기한경과로 상위자에게 올라가고, "
                     "그동안 지급은 막혀 있습니다.")
@@ -190,6 +209,23 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
     if kind == WorkKind.조건이행:
         return (f"조건 '{w['condition'] or ''}'이(가) 이행됐나요?",
                 "이행이면 조건이 풀립니다. 미이행에는 사유가 필요합니다.")
+    if kind == WorkKind.사후검토 and d.get("type") == "권한미달":
+        stage = d.get("단계")
+        if stage == "상신":
+            return (f"이미 지급한 1~5월 권한 미달 {n}건 {man(amt)}을 검토해 영업임원에게 상신할까요?",
+                    "상신하면 대표자에게 1~5월 관계 확인 요청이 함께 나가고(6월 소명이 열려 있으면 같은 회신으로 묻습니다), "
+                    "회신이 오면 영업임원이 사후 승인·회수 협의·추가 확인 중에서 정합니다. 영업지원팀은 이 건들을 1~5월에 직접 전결한 "
+                    "부서라 직접 판단을 30자 이상 적어야 하고, '확인 없이 바로 결정'은 고를 수 없습니다.")
+        if stage == "회신 대기":
+            return (f"1~5월 관계 확인 회신을 기다리는 중입니다 ({', '.join(d.get('관계 확인', []))})",
+                    "회신은 ③ 사건 입력 → 소명 회신 접수에서 받습니다. 답이 오면 영업임원 결정 단계로 넘어갑니다. "
+                    "돈은 이미 나간 상태 그대로이고, 기한이 지나면 상위자에게 올라갑니다.")
+        return (f"이미 지급한 1~5월 {n}건 {man(amt)}을 사후 승인할까요?",
+                "사후 승인은 빠진 결재(영업임원 승인)를 채우는 것이고 장려금이 적정했는지 판정이 아닙니다. "
+                "회수 협의를 고르면 회수 협의 작업이 생기고 방법·금액은 사람이 정합니다. 추가 확인 요청은 대리점에 다시 묻고 기한이 걸립니다.")
+    if kind == WorkKind.사후검토 and d.get("type") == "회수협의":
+        return (f"{d.get('group') or ''} 지급분 {n}건 {man(amt)}의 회수 협의 결과를 기록할까요?".strip(),
+                "회수 방법(다음 장려금 차감, 반환 요청 등)과 금액을 사유에 적습니다. 원본에 회수 절차가 없어 교육용 가정입니다.")
     if kind == WorkKind.사후검토:
         return ("이미 지급한 건의 판정이 바뀌었습니다. 확인했나요?", "확인하면 작업이 닫힙니다. 회수 등 후속 조치는 사유에 적습니다.")
     if d.get("type") == "관계해소":
@@ -215,12 +251,17 @@ def stat(label: str, num: str, sub: str = "", tone: str = "") -> str:
 
 
 STATUS_COLOR = {"승인대기": "blu", "소명대기": "yel", "채권협의대기": "yel", "조건이행대기": "yel", "관련자검토중": "yel",
-                "지급예정": "grn", "지급완료": "grn", "지급실패": "red", "반려": "red", "접수": "gry"}
+                "지급예정": "grn", "지급완료": "grn", "지급실패": "red", "반려": "red", "접수": "gry",
+                "사후검토필요": "yel", "사후승인완료": "grn", "회수협의중": "yel", "회수협의완료": "gry"}
 
 STATUS_WHY = {"승인대기": "결재를 기다리는 중입니다", "소명대기": "대리점 소명을 기다리는 중이라 지급이 막혀 있습니다",
               "채권협의대기": "90일 초과 연체 채권 협의가 끝나야 지급예정이 됩니다",
               "조건이행대기": "조건부 승인의 조건이 이행되어야 지급됩니다", "지급예정": "승인이 끝나 은행 이체를 기다립니다",
-              "지급완료": "지급이 끝났습니다", "지급실패": "은행 이체가 실패해 다시 처리해야 합니다", "반려": "반려되어 지급하지 않습니다"}
+              "지급완료": "지급이 끝났습니다", "지급실패": "은행 이체가 실패해 다시 처리해야 합니다", "반려": "반려되어 지급하지 않습니다",
+              "사후검토필요": "이미 지급됐지만 현재 기준으로 결재 권한이 맞지 않아 사후검토 중입니다",
+              "사후승인완료": "영업임원이 사후 승인해 빠진 결재를 채웠습니다(적정성 판정은 아님)",
+              "회수협의중": "영업임원 결정으로 이미 지급한 금액의 회수를 협의하는 중입니다",
+              "회수협의완료": "회수 협의 결과가 기록됐습니다"}
 
 
 def status_chip(status: str) -> str:
@@ -297,10 +338,13 @@ def rule_situation(facts: dict) -> list[str]:
     if "채권협의필요" in flags:
         ar = facts.get("ar") or {}
         out.append(f"90일 초과 연체 채권 {man(ar['over_amount'])}" if ar.get("over_amount") else "90일 초과 연체 채권 있음")
-    if "정보변경소명필요" in flags:
+    dis = facts.get("disallowed") or []
+    if dis:
+        out.append(f"소명 불인정 {len(dis)}건 ({', '.join(x['rebate_id'] for x in dis)}) — 정보변경 건은 반려 또는 회사 직접 확인 조건부 승인만")
+    elif "정보변경소명필요" in flags:
         out.append("대리점 정보 변경 후 소명 전")
     if any(g.get("gap_count") for g in facts.get("groups") or []):
-        out.append("1~5월 같은 그룹 권한 미달 이력")
+        out.append("1~5월 같은 그룹 권한 미달 지급 (현재 마스터 기준, 승인 당시 관계는 확인 불가)")
     return out or ["규칙에 걸린 표시 없음"]
 
 
@@ -311,7 +355,7 @@ def rule_why(facts: dict, rec: str) -> str:
 
 
 # 직접 판단 사유(G32 위험 조건) → 규칙 추천 상자의 어느 줄인지
-_RISK_KEY = {"과거 권한 미달 이력": "권한 미달", "입금계좌 정황": "입금한 정황"}
+_RISK_KEY = {"과거 권한 미달 이력": "권한 미달", "입금계좌 정황": "입금한 정황", "소명 불인정 건": "소명 불인정"}
 
 
 def risk_lines(facts: dict, risk: list[str]) -> list[str]:

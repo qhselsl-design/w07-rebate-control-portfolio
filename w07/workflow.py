@@ -20,6 +20,7 @@ from . import ai, attachments, config, engine
 from .enums import (
     DECISIONS_BY_KIND,
     OPEN_WORK,
+    POST_DECISIONS,
     RELEASE_DECISIONS,
     SUBMIT_DECISIONS,
     Actor,
@@ -34,7 +35,8 @@ from .loader import Dataset, load_mock_events, load_original
 from .models import Agency, Deposit, Event
 from .store import Store, StoreError
 
-PAID = {ClaimStatus.지급완료, ClaimStatus.사후검토필요}
+PAID = {ClaimStatus.지급완료, ClaimStatus.사후검토필요, ClaimStatus.사후승인완료, ClaimStatus.회수협의중,
+        ClaimStatus.회수협의완료}
 CLOSED_CLAIM = PAID | {ClaimStatus.반려}
 COMPARED = ("group_id", "group_members", "group_sum", "required_approver", "flags")
 STATUS_BY_KIND = [  # 표시 우선순위: 소명 > 채권 > 조건 > 승인 (처리 순서가 아님, P5 ②)
@@ -61,6 +63,17 @@ def allowed_decisions(work) -> tuple:
         return RELEASE_DECISIONS
     if kind == WorkKind.승인 and detail.get("단계") == "상신":
         return SUBMIT_DECISIONS  # C12: 영업지원팀은 검토 후 상신(또는 반려)만, 승인은 영업임원
+    if kind == WorkKind.승인 and detail.get("단계") == "보류":
+        return ()  # C18: 보류 중에는 소명 회신을 기다린다 (끝나면 같은 결재자에게 돌아옴)
+    if kind == WorkKind.사후검토 and detail.get("type") == "권한미달":
+        # C4·G36: 영업지원팀은 상신만('확인 불필요' 선택 없음, 보완책 ①), 회신 대기 중엔 결정 없음, 결정은 영업임원만(②)
+        return {"상신": (Decision.상신,), "결정": POST_DECISIONS}.get(detail.get("단계"), ())
+    if kind == WorkKind.사후검토 and detail.get("type") == "회수협의":
+        return (Decision.회수결과,)
+    if kind == WorkKind.승인 and final_approver(work) != config.TEAM_SALES_EXEC:
+        # C18·G41: 보류는 영업임원 결재(관련자 그룹)에만. 영업지원팀 전결 묶음(정상 일괄 등)을 통째로 보류하면
+        # 대리점마다 소명이 생겨 사실상 일괄 지급 중단이 된다(M7). 일부만 미루려면 건별 보류를 쓴다 (PR #3 리뷰 11/22)
+        return tuple(d for d in DECISIONS_BY_KIND[kind] if d != Decision.보류)
     return DECISIONS_BY_KIND[kind]
 
 
@@ -144,6 +157,7 @@ class Processor:
         self.today: Optional[date] = None
         self.loaded = False
         self.reapprove_reason: dict[str, str] = {}
+        self.disallowed: dict[str, dict] = {}  # G40: 소명 불인정 건 → 원래 결재에 붙일 결과·사유
 
     # ------------------------------------------------------------ 진입점
     def run(self, events: Iterable[Event]) -> None:
@@ -183,6 +197,7 @@ class Processor:
                 EventType.날짜진행: self._advance,
             }[et]
             handler(ev)
+            self._resume_held()
             self._ensure_routing()
             self._refresh_briefs()
             self._refresh_status()
@@ -245,6 +260,7 @@ class Processor:
             self.s.set_claim_status(rid, ClaimStatus.관련자검토중, Actor.시스템, "시스템", "R1~R4",
                                     "관련자 그룹·합산·승인권자 판정")
         self._route_flags(intake, initial=True)
+        self._open_post_reviews()
 
     def _master_change(self, ev: Event) -> None:
         p = ev.payload
@@ -252,7 +268,7 @@ class Processor:
         base = [a for a in list(self.ds.agencies) + self.corrections if a.agency_id == aid]
         if not base:
             raise WorkflowError(f"{ev.event_id}: 대리점 {aid}이(가) 없습니다")
-        cur = max(base, key=lambda a: a.valid_from)
+        cur = sorted(base, key=lambda a: a.valid_from)[-1]  # 적용일이 같으면 나중 정정 (engine.master_as_of와 같게). max는 먼저 것을 골라 앞 정정이 지워졌다
         changes = {}
         for col, attr in AGENCY_FIELDS.items():
             v = p.get(col, "")
@@ -269,7 +285,70 @@ class Processor:
         self.s.audit(Actor.사람, "영업지원팀", "마스터 정정", "대리점", aid, None, None, "R8",
                      f"{', '.join(f'{k}: {getattr(cur, k)} → {v}' for k, v in changes.items())} "
                      f"(발생 {ev.occurred_at}, 적용 {ev.effective_from})")
-        self._apply_changes(self._evaluate(ev))
+        self._attach_correction(new)  # 판정 전에: 새로 생길 소명이 다시 연 소명에 합쳐지게
+        diffs = self._evaluate(ev)
+        self._apply_changes(diffs)
+        self._follow_correction(new, {ch["rebate_id"] for ch in diffs})
+
+    def _agency_events(self, aid: str) -> list[str]:
+        """소명에서 확인할 그 대리점의 정정 사건 (관계 해소가 확인된 것과 아직 적용 전인 것은 뺀다)."""
+        return sorted(a.event_id for a in self.corrections
+                      if a.agency_id == aid and a.event_id not in self.cleared and a.valid_from <= self.today)
+
+    def _attach_correction(self, new: Agency) -> None:
+        """열린 정보변경 소명에 새 정정을 붙이고 다시 묻는다. 앞 값에 대한 답·서류로는 새 값을 인정할 수 없다(R9)."""
+        aid = new.agency_id
+        if new.valid_from > self.today:
+            return
+        own = {a.event_id for a in self.corrections if a.agency_id == aid}
+        for w in self.s.open_works():
+            if w["kind"] != WorkKind.소명요청:
+                continue
+            wid, d = w["work_id"], json.loads(w["detail"])
+            linked = set(d.get("correction_events", []))
+            if not linked & own:
+                continue
+            qs = d.get("questions", [])
+            for q in qs:
+                if q["type"] == "정보변경" and q["agency"] == aid:
+                    q.update(trigger=True, status="미답", answer="", files=[])  # 앞 회신 원문은 replies에 그대로 남는다
+                elif q["type"] == "추가자료":  # 앞 값으로 낸 추가 서류(옛 통장)가 새 값 대조에 섞이지 않게
+                    q.update(status="미답", answer="", files=[])
+            self.s.update_work_detail(wid, questions=qs, correction_events=sorted(linked | set(self._agency_events(aid))),
+                                      reason=d.get("reason", "") + f" / {aid} 추가 정정 {new.event_id}",
+                                      **{"다시 요청": True, "회차 새로": True})
+            self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "R9", "새 정정 → 변경 사유 다시 요청")
+            self.s.set_due(wid, add_bdays(self.today, config.INQUIRY_DAYS), "새 정정 → 새 회신 기한")
+            self.s.audit(Actor.시스템, "시스템", "소명에 새 정정 연결", "작업", wid, None, new.event_id, "R9·G39",
+                         f"{aid} 추가 정정 → 변경 사유 다시 요청")
+            if d.get("replies"):  # 앞 값으로 만든 '인정' 추천이 남지 않게
+                self._ai(wid, "소명요청", self._reply_facts(self.s.detail(wid), wid))
+
+    def _follow_correction(self, new: Agency, changed: set[str]) -> None:
+        """보류 중인 건에 정정이 또 들어오면 판정 표시가 그대로라 _apply_changes에 잡히지 않는다.
+        앞 결재·조건 확인을 무효로 하고, 새 정정을 확인하는 소명이 없으면 새로 요청한다(R9).
+        정보변경 소명이 이미 불인정된 건은 재소명 없이 결재로 돌려 현재 값을 회사가 직접 확인한다(G40)."""
+        aid = new.agency_id
+        if new.valid_from > self.today:
+            return
+        ask = []
+        for c in self.s.q("SELECT * FROM claim WHERE agency_id=? ORDER BY rebate_id", (aid,)):
+            rid, st = c["rebate_id"], ClaimStatus(c["status"])
+            if st in CLOSED_CLAIM:  # 귀속월로 거르지 않는다: 지급 계좌는 오늘 마스터 기준
+                continue
+            if engine.FLAG_HOLD not in self.s.claim_eval(rid)["flags"]:
+                continue
+            if rid not in changed:
+                self.s.x("UPDATE claim SET judged_run_id=last_run_id WHERE rebate_id=?", (rid,))
+                self._withdraw_decisions(rid, f"{new.event_id} 보류 중 추가 정정 → 현재 값으로 다시 확인")
+            if any(o["kind"] == WorkKind.소명요청 and new.event_id in json.loads(o["detail"]).get("correction_events", [])
+                   for o in self.s.open_works_of_claim(rid)):
+                continue
+            if not self.disallowed.get(rid, {}).get("정보변경"):
+                ask.append(rid)
+        if ask:
+            self._open_inquiry(aid, "정보변경", ask, f"보류 중 추가 정정 {new.event_id} — 변경 사유 소명 요청 (R9)",
+                               correction_events=self._agency_events(aid))
 
     def _deposit(self, ev: Event) -> None:
         p = ev.payload
@@ -317,13 +396,14 @@ class Processor:
         attachments = [f for v in answers.values() for f in v.get("files", []) if f.strip()]
         replies = d.get("replies", []) + [{"event_id": ev.event_id, "date": self.today.isoformat(), "text": all_text,
                                            "attachments": attachments, "late": late}]
-        self.s.update_work_detail(w["work_id"], replies=replies, questions=qs)
+        self.s.update_work_detail(w["work_id"], replies=replies, questions=qs, **{"다시 요청": False})
         answered = sum(q["status"] == "답함" for q in qs)
         self.s.audit(Actor.사람, d.get("agency", "대리점"), "소명 회신 접수", "작업", w["work_id"], None, None, "P4·G39",
                      ("기한 후 회신 · " if late else "") + f"질문 {len(qs)}개 중 답함 {answered}개 · 증빙 {len(attachments)}건")
         self.s.set_work_status(w["work_id"], WorkStatus.검토중, Actor.시스템, "시스템", "P4", "회신 접수 → 담당자 검토")
         self.s.set_due(w["work_id"], add_bdays(self.today, config.REVIEW_DAYS), "회신 후 회사 검토 기한 (T4)")
-        self._ai(w["work_id"], "소명요청", self._reply_facts(self.s.detail(w["work_id"])))
+        self._ai(w["work_id"], "소명요청", self._reply_facts(self.s.detail(w["work_id"]), w["work_id"]))
+        self._advance_post_reviews(w["work_id"])
 
     def _bank(self, ev: Event) -> None:
         p = ev.payload
@@ -373,6 +453,8 @@ class Processor:
         except ValueError:
             raise WorkflowError(f"{wid}: 알 수 없는 결정 '{p.get('decision')}'") from None
         allowed = allowed_decisions(w)
+        if not allowed:
+            raise WorkflowError(f"{wid}: 지금은 결정할 단계가 아닙니다 — 소명·관계 확인 회신을 기다리는 중입니다 (C4·C18)")
         if decision not in allowed:
             ok = " / ".join(d.value for d in allowed)
             raise WorkflowError(f"{wid}: {kind} 작업에는 '{decision}' 결정을 할 수 없습니다 (가능: {ok})")
@@ -393,22 +475,36 @@ class Processor:
                 raise WorkflowError(f"{wid}: 채권협의는 장려금을 반려할 수 없습니다(통과/보류만). 반려는 승인권자가 합니다")
             if decision == Decision.반려 and vals != {ItemResult.반려}:
                 raise WorkflowError(f"{wid}: 반려 결정이면 모든 건이 반려여야 합니다 (P6 검사 ②)")
-            if decision != Decision.반려 and ItemResult.통과 not in vals:
+            if decision == Decision.보류 and vals != {ItemResult.보류}:
+                raise WorkflowError(f"{wid}: 보류 결정은 모든 건을 보류합니다. 일부만 보류하려면 승인·조건부 승인에서 '건별 보류'를 쓰세요 (C18)")
+            if decision not in (Decision.반려, Decision.보류) and ItemResult.통과 not in vals:
                 raise WorkflowError(f"{wid}: {decision} 결정에는 통과 건이 1건 이상 있어야 합니다 (P6 검사 ②)")
             if vals & {ItemResult.보류, ItemResult.반려} and not note:
                 raise WorkflowError(f"{wid}: 보류·반려 건이 있으면 사유(note)가 필요합니다 (P6 검사 ③)")
-        if decision in (Decision.반려, Decision.인정, Decision.불인정, Decision.미이행, Decision.관계해소상신,
-                        *RELEASE_DECISIONS) and not note:
+            if kind == WorkKind.승인:
+                dis = self.s.detail(wid).get("불인정", {})
+                again = [r for r, v in results.items() if v == ItemResult.보류 and dis.get(r, {}).get("정보변경")]
+                if again:
+                    raise WorkflowError(f"{wid}: {', '.join(again)}은(는) 정보변경 소명이 이미 불인정되어 다시 보류(재소명)할 수 "
+                                        f"없습니다. 반려하거나 '{config.DIRECT_CHECK}' 조건부 승인을 고르세요 (G40)")
+        if decision in (Decision.반려, Decision.보류, Decision.인정, Decision.불인정, Decision.미이행, Decision.관계해소상신,
+                        Decision.회수협의, Decision.추가확인요청, Decision.회수결과, *RELEASE_DECISIONS) and not note:
             raise WorkflowError(f"{wid}: '{decision}' 결정에는 사유(note)가 필요합니다 (P6 검사 ③)")
         if decision == Decision.조건부승인 and not condition:
             raise WorkflowError(f"{wid}: 조건부 승인에는 조건(condition)이 필요합니다 (P6 검사 ④)")
+        if kind == WorkKind.사후검토 and self.s.detail(wid).get("type") == "권한미달":
+            self._post_decide(w, p, decision, by, note)
+            return
         if kind == WorkKind.승인:
             self._check_c19(w, p, decision, note, condition)
         if kind == WorkKind.승인:
-            self._recheck_before_approval(w, [r for r, v in results.items() if v == ItemResult.통과])
+            self._recheck_before_approval(w, [r for r, v in results.items() if v == ItemResult.통과], decision, condition)
 
         if decision == Decision.상신:
             self._submit(w, by, note, results)
+            return
+        if decision == Decision.보류:
+            self._hold(w, by, note, (p.get("check") or "").strip())
             return
 
         self.s.record_decision(wid, decision.value, by, condition, note, results)
@@ -433,6 +529,17 @@ class Processor:
                                    condition=condition, detail={"reason": f"{wid} 조건부 승인"}, rule="R10")
         elif kind == WorkKind.소명요청:
             d = self.s.detail(wid)
+            if decision == Decision.불인정:  # G40: 불인정 ≠ 반려. 결과·사유를 붙여 원래 결재로 돌아가고 결재권자가 다시 정한다
+                for l in lines:
+                    rid = l["rebate_id"]
+                    hold = engine.FLAG_HOLD in (self.s.claim_eval(rid)["flags"] or "")
+                    self.disallowed[rid] = {"소명": wid, "사유": note, "날짜": self.today.isoformat(),
+                                            "정보변경": bool(d.get("correction_events")) and hold}
+                self.s.audit(Actor.사람, by, "소명 불인정 → 원래 결재로", "작업", wid, None, "불인정", "G40",
+                             f"{', '.join(l['rebate_id'] for l in lines)} · {note}")
+            if decision == Decision.인정:
+                for l in lines:
+                    self.disallowed.pop(l["rebate_id"], None)
             if decision == Decision.인정 and d.get("correction_events"):
                 # G8 C안: 변경 사유 확인 → 보류만 해제, 변경 전 그룹·합산 유지
                 self.acknowledged |= set(d["correction_events"])
@@ -453,6 +560,8 @@ class Processor:
                                    (note or "").strip() or "증빙 보완", parent=wid,
                                    correction_events=d.get("correction_events"),
                                    carry=[q | {"trigger": False} for q in d.get("questions", [])])
+            if decision != Decision.추가자료요청:  # 추가자료 요청은 질문을 이어받으므로 따로 넘기지 않는다
+                self._rehome_post_questions(wid)
         elif kind == WorkKind.채권협의:
             held = [(l["rebate_id"], l["run_id"]) for l in lines if results.get(l["rebate_id"]) == ItemResult.보류]
             if held:
@@ -473,8 +582,13 @@ class Processor:
             self._apply_changes(self._evaluate(ev))
         elif kind == WorkKind.에스컬레이션 and p.get("extend_to"):
             parent = w["parent_work_id"]
-            self.s.set_due(parent, date.fromisoformat(p["extend_to"]), f"{wid} 결정: 기한 연장")
-            self.s.set_work_status(parent, WorkStatus.열림, Actor.사람, by, "J6", "기한 연장으로 재개")
+            if WorkStatus(self.s.work(parent)["status"]) not in OPEN_WORK:
+                # 무작위 시험(11/22)에서 발견: 원래 작업이 먼저 끝났는데 연장하면 닫힌 작업을 다시 열려다 오류가 났다
+                self.s.audit(Actor.시스템, "시스템", "기한 연장 생략", "작업", parent, None, None, "J6",
+                             f"{wid} 연장 요청 — 원래 작업 {parent}가 이미 닫혀 연장하지 않음")
+            else:
+                self.s.set_due(parent, date.fromisoformat(p["extend_to"]), f"{wid} 결정: 기한 연장")
+                self.s.set_work_status(parent, WorkStatus.열림, Actor.사람, by, "J6", "기한 연장으로 재개")
 
     def _submit(self, w, by: str, note: Optional[str], results: dict[str, ItemResult]) -> None:
         """C12 상신: 영업지원팀이 검토한 뒤 같은 결재 작업을 영업임원에게 넘긴다.
@@ -513,10 +627,58 @@ class Processor:
         if WorkStatus(self.s.work(wid)["status"]) == WorkStatus.기한경과:
             self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "C12", "상신으로 새 기한")
 
+    def _hold(self, w, by: str, note: Optional[str], check: str) -> None:
+        """C18·G41 보류(판단 유보): 원본 결재권자만, 사유·확인할 내용 필수, 대리점별 소명 요청(기한·에스컬레이션),
+        결재는 닫지 않고 '보류' 단계로 두었다가 소명이 끝나면 같은 결재자에게 돌아온다(M8). 한 결재 단위만(M7)."""
+        wid, d = w["work_id"], json.loads(w["detail"])
+        if not check:
+            raise WorkflowError(f"{wid}: 보류에는 확인할 내용이 필요합니다 (G41)")
+        by_agency = defaultdict(list)
+        for l in self.s.active_lines(wid):
+            by_agency[self.s.claim(l["rebate_id"])["agency_id"]].append(l["rebate_id"])
+        iqs = []
+        for aid, rids in sorted(by_agency.items()):
+            iq = self._open_inquiry(aid, "결재보류", rids, f"{wid} 결재 보류 — 확인할 내용: {check}", parent=wid)
+            if iq not in iqs:
+                iqs.append(iq)
+        due = max(date.fromisoformat(self.s.work(i)["due_date"]) for i in iqs)
+        self.s.update_work_detail(wid, 단계="보류", 보류={
+            "결정자": by, "날짜": self.today.isoformat(), "사유": note, "확인할 내용": check, "소명": iqs,
+            "이전 단계": d.get("단계"), "원본 대응": "승인·소명 대기 (원본 W07 흐름도)"})
+        self.s.audit(Actor.사람, by, "결정: 보류", "작업", wid, None, Decision.보류.value, "C18·G41",
+                     f"사유: {note} · 확인할 내용: {check} · 소명 {', '.join(iqs)}")
+        if self.pending_c19:
+            self.s.audit(Actor.사람, by, "C19 결재 기록", "작업", wid, None, self.pending_c19["일치"], "C19",
+                         self.pending_c19["내용"])
+        self.s.set_due(wid, add_bdays(due, config.EXEC_APPROVAL_DAYS), "보류: 소명 기한 + 결재 기한")
+        if WorkStatus(self.s.work(wid)["status"]) == WorkStatus.기한경과:
+            self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "C18", "보류로 새 기한")
+
+    def _resume_held(self) -> None:
+        """보류한 결재: 연결 건에 열린 소명이 없으면 같은 결재자에게 되돌린다(G41 ②). 불인정 결과도 붙인다(G40)."""
+        for w in self.s.open_works():
+            d = json.loads(w["detail"])
+            if w["kind"] != WorkKind.승인 or d.get("단계") != "보류":
+                continue
+            rids = [l["rebate_id"] for l in self.s.active_lines(w["work_id"])]
+            if any(o["kind"] == WorkKind.소명요청 for r in rids for o in self.s.open_works_of_claim(r)):
+                continue
+            wid = w["work_id"]
+            self.s.update_work_detail(wid, 단계=d["보류"].get("이전 단계"))
+            self.s.set_due(wid, add_bdays(self.today, config.EXEC_APPROVAL_DAYS), "보류 해제 → 같은 결재자 결재 기한")
+            if WorkStatus(w["status"]) == WorkStatus.기한경과:
+                self.s.set_work_status(wid, WorkStatus.열림, Actor.시스템, "시스템", "C18", "보류 해제로 새 기한")
+            self.s.audit(Actor.시스템, "시스템", "보류 해제 → 결재 복귀", "작업", wid, None, w["assignee"], "C18·G41",
+                         f"소명 {', '.join(d['보류'].get('소명', []))} 종료 → {w['assignee']} 결재로")
+            self._attach_disallowed(wid, rids)
+            if rids:
+                evals = [dict(self.s.claim_eval(r)) | {"amount": self.s.claim(r)["amount"]} for r in rids]
+                self._ai(wid, "승인", self._approval_facts(w["title"], evals))
+
     def _parse_items(self, wid: str, items: str, rebate_ids: list[str], decision: Decision) -> dict[str, ItemResult]:
         if "|" in items:
             raise WorkflowError("items에 '|'를 쓸 수 없습니다")
-        default = ItemResult.반려 if decision == Decision.반려 else ItemResult.통과
+        default = {Decision.반려: ItemResult.반려, Decision.보류: ItemResult.보류}.get(decision, ItemResult.통과)
         spec: dict[str, ItemResult] = {}
         star: Optional[ItemResult] = None
         for tok in [t.strip() for t in items.split(";") if t.strip()]:
@@ -546,9 +708,12 @@ class Processor:
                 raise WorkflowError(f"{wid}: {rid}의 결과가 없습니다 (P6 검사 ①, 나머지는 '*=결과')")
         return out
 
-    def _recheck_before_approval(self, w, passed: list[str]) -> None:
-        """승인 직전 재검사 (S3): 통과시키는 건의 판정이 연결 당시와 같고, 승인권자가 맞고, 소명 중이 아닌지."""
+    def _recheck_before_approval(self, w, passed: list[str], decision: Optional[Decision] = None,
+                                 condition: Optional[str] = None) -> None:
+        """승인 직전 재검사 (S3): 통과시키는 건의 판정이 연결 당시와 같고, 승인권자가 맞고, 소명 중이 아닌지.
+        G40: 정보변경 소명이 불인정된 건은 '회사 직접 확인' 조건부 승인일 때만 통과(상신은 영업임원에게 넘기는 것이라 통과)."""
         lines = {l["rebate_id"]: l for l in self.s.active_lines(w["work_id"])}
+        dis = json.loads(w["detail"]).get("불인정", {})
         for rid in passed:
             c = self.s.claim(rid)
             if lines[rid]["run_id"] != c["judged_run_id"]:
@@ -559,6 +724,12 @@ class Processor:
             if any(o["kind"] == WorkKind.소명요청 for o in self.s.open_works_of_claim(rid)):
                 raise WorkflowError(f"{rid}: 소명 중인 건은 통과시킬 수 없습니다. 보류로 두세요 (P5 ②)")
             if engine.FLAG_HOLD in self.s.claim_eval(rid)["flags"]:
+                if dis.get(rid, {}).get("정보변경"):
+                    picked = [x.strip() for x in (condition or "").split(";")]  # 글자 포함이 아니라 목록에서 고른 조건만 (G34·G40)
+                    if decision == Decision.상신 or (decision == Decision.조건부승인 and config.DIRECT_CHECK in picked):
+                        continue
+                    raise WorkflowError(f"{rid}: 정보변경 소명이 불인정된 건({dis[rid]['소명']})은 반려하거나 "
+                                        f"'{config.DIRECT_CHECK}' 조건부 승인만 할 수 있습니다 (G40)")
                 raise WorkflowError(f"{rid}: 정보변경 소명이 확인되지 않은 건(R9)은 통과시킬 수 없습니다. "
                                     f"반려하거나 보류로 두세요 (G8)")
 
@@ -584,10 +755,8 @@ class Processor:
             if engine.FLAG_AR in flags and not any(o["kind"] == WorkKind.채권협의 for o in self.s.open_works_of_claim(rid)):
                 ar.append(rid)
         for aid, rids in sorted(hold.items()):
-            events = sorted(a.event_id for a in self.corrections
-                            if a.agency_id == aid and a.event_id not in self.cleared and a.valid_from <= self.today)
             self._open_inquiry(aid, "정보변경", rids, "식별정보 변경으로 관련자 그룹 이탈 — 변경 사유 소명 요청 (R9)",
-                               correction_events=events)
+                               correction_events=self._agency_events(aid))
         for aid, rids in sorted(deposit.items()):
             self._open_inquiry(aid, "입금계좌", rids, "다른 대리점 계좌로 입금한 정황 — 사유 소명 요청 (R3)")
         if ar:
@@ -609,10 +778,7 @@ class Processor:
                 continue
             why = f"{self.s.claim(rid)['last_run_id']} 재판정: " + ", ".join(
                 f"{f} {self._fmt(b)} → {self._fmt(a)}" for f, (b, a) in ch["changes"].items())
-            self.reapprove_reason[rid] = why
-            for o in self.s.open_works_of_claim(rid):
-                if o["kind"] in (WorkKind.승인, WorkKind.조건이행):
-                    self.s.exclude_line(o["work_id"], rid, why)
+            self._withdraw_decisions(rid, why)
             reroute.append(rid)
         if reroute:
             self._route_flags(reroute, new_flags=added)
@@ -620,8 +786,29 @@ class Processor:
             rows = [(rid, self.s.claim(rid)["judged_run_id"]) for rid, _ in post_review]
             self.s.create_work(WorkKind.사후검토, f"지급 완료 건 재판정 변화 사후검토 ({len(rows)}건)",
                                config.TEAM_SALES_EXEC, rows,
-                               detail={"changes": {rid: {f: [self._fmt(b), self._fmt(a)] for f, (b, a) in ch["changes"].items()}
+                               detail={"type": "재판정", "reason": "지급 완료 건의 판정이 바뀜 (R6)", "changes": {rid: {f: [self._fmt(b), self._fmt(a)] for f, (b, a) in ch["changes"].items()}
                                                    for rid, ch in post_review}}, rule="R6")
+
+    def _withdraw_decisions(self, rid: str, why: str) -> None:
+        """판정 근거가 바뀐 건을 진행 중인 결재·조건 확인에서 뺀다.
+        보류 중인 결재는 그룹·승인권자가 그대로면 빼지 않고 새 판정으로 바꿔 둔다. 빼면 작업이 취소되어
+        보류한 사람에게 돌아가지 못하고 상신부터 다시 하게 된다 (G41 ②)."""
+        self.reapprove_reason[rid] = why
+        for o in self.s.open_works_of_claim(rid):
+            if o["kind"] not in (WorkKind.승인, WorkKind.조건이행):
+                continue
+            if self._stays_held(o, rid):
+                self.s.add_line(o["work_id"], rid, self.s.claim(rid)["judged_run_id"], f"보류 유지(G41): {why}")
+            else:
+                self.s.exclude_line(o["work_id"], rid, why)
+
+    def _stays_held(self, work, rid: str) -> bool:
+        d = json.loads(work["detail"])
+        if work["kind"] != WorkKind.승인 or d.get("단계") != "보류":
+            return False
+        e = self.s.claim_eval(rid)
+        _, _, gid, need = d["묶음"].split("|")  # 묶음 = 귀속월|순서|그룹|승인권자 (_ensure_routing)
+        return (e["group_id"] or "", e["required_approver"]) == (gid, need)
 
     @staticmethod
     def _fmt(v) -> str:
@@ -651,7 +838,7 @@ class Processor:
 
     def _open_inquiry(self, agency: str, typ: str, rebate_ids: list[str], reason: str,
                       parent: Optional[str] = None, correction_events: Optional[list[str]] = None,
-                      carry: Optional[list[dict]] = None) -> str:
+                      carry: Optional[list[dict]] = None, pr: Optional[str] = None, only: bool = False) -> str:
         """소명 요청. G39: 관련자 그룹이면 그룹 합본 1건 — 열려 있는(회신 전) 합본이 있으면 질문만 더하고,
         없으면 그룹 질문(관계 사유·입금 정황·과거 관계) + 이번 사유로 새로 만든다. 질문마다 답함/미답."""
         lines = [(rid, self.s.claim(rid)["judged_run_id"]) for rid in rebate_ids]
@@ -661,22 +848,37 @@ class Processor:
         deps = self._group_deposits(members) if gid else []
         trig = self._question(typ, agency, rebate_ids, reason, members,
                               [x for x, payer in deps if payer == agency] or [x for x, _ in deps], True)
+        if pr:
+            trig["사후검토"] = pr  # G38: 이 답으로 사후검토(pr)를 결정 단계로 넘긴다. 6월 결정과는 따로
         if gid and carry is None:
             same = next((w for w in self.s.open_works() if w["kind"] == WorkKind.소명요청 and w["status"] == WorkStatus.열림
                          and json.loads(w["detail"]).get("group") == gid), None)
             if same:
                 wid, d = same["work_id"], json.loads(same["detail"])
                 have = {l["rebate_id"] for l in self.s.active_lines(wid)}
-                for rid, run in lines:
-                    if rid not in have:
-                        self.s.add_line(wid, rid, run, f"그룹 합본 소명에 추가: {agency} {typ}")
+                if not pr:  # 사후검토 건(이미 지급)은 6월 소명의 건 목록에 넣지 않는다(G38, 결정 분리)
+                    for rid, run in lines:
+                        if rid not in have:
+                            self.s.add_line(wid, rid, run, f"그룹 합본 소명에 추가: {agency} {typ}")
                 qs = d["questions"]
-                old = next((q for q in qs if q["type"] == typ and q["agency"] == agency), None)
-                if old:
-                    old["trigger"] = True
+                if pr:  # 같은 1~5월 관계 질문(과거관계)이 이미 있으면 그 질문에 표시만 한다 — 대리점은 한 번만 답함
+                    old = (None if typ == "사후추가확인" else  # 추가 확인은 이미 답한 질문으로 대신하지 않고 새로 묻는다
+                           next((q for q in qs if q["type"] in ("과거관계", typ) and not q.get("사후검토")), None))
+                    if old:
+                        old["사후검토"] = pr
+                    else:
+                        trig.update(id=f"Q{len(qs) + 1}", trigger=False)
+                        qs.append(trig)
                 else:
-                    trig["id"] = f"Q{len(qs) + 1}"
-                    qs.append(trig)
+                    old = next((q for q in qs if q["type"] == typ and q["agency"] == agency), None)
+                    if old:
+                        old["trigger"] = True
+                    else:
+                        trig["id"] = f"Q{len(qs) + 1}"
+                        qs.append(trig)
+                    for q in qs:  # 6월 사유가 들어오면 이 소명의 결정 항목은 6월 것만 (사후검토 질문은 참고 항목으로)
+                        if q.get("사후검토") and q is not trig:
+                            q["trigger"] = False
                 ce = sorted(set(d.get("correction_events", [])) | set(correction_events or []))
                 extra = {"correction_events": ce} if ce else {}
                 self.s.update_work_detail(wid, questions=qs, types=sorted(set(d.get("types", [])) | {typ}),
@@ -686,6 +888,8 @@ class Processor:
                 return wid
         if carry is not None:
             questions = [dict(q) for q in carry] + [trig]
+        elif typ == "사후추가확인" or only:
+            questions = [trig]  # 영업임원 추가 확인·다시 요청: 이미 물은 그룹 질문은 다시 묻지 않는다
         else:
             questions = []
             if gid:
@@ -694,7 +898,7 @@ class Processor:
                     for payer in sorted({payer for _, payer in deps}):
                         questions.append(self._question("입금계좌", payer, rebate_ids, reason, members,
                                                         [x for x, p_ in deps if p_ == payer], False))
-                if self._gaps_by_group().get(gid):
+                if self._gaps_by_group().get(gid) and not pr:  # 사후검토 요청이면 결정 항목이 같은 내용을 묻는다
                     questions.append(self._question("과거관계", agency, rebate_ids, reason, members, [], False))
             questions.append(trig)
         for i, q in enumerate(questions, 1):
@@ -707,6 +911,8 @@ class Processor:
         if correction_events:
             detail["correction_events"] = correction_events
         title = f"{detail['group']} 그룹 합본 소명 요청 — {agency} {typ}" if detail.get("group") else f"{agency} {typ} 소명 요청"
+        if pr:
+            title = f"{detail.get('group') or agency} 1~5월 관계 확인 요청 ({pr} 사후검토)"
         return self.s.create_work(WorkKind.소명요청, title, config.TEAM_SALES_SUPPORT, lines,
                                   due_date=add_bdays(self.today, config.INQUIRY_DAYS), parent_work_id=parent,
                                   detail=detail, rule="R9·G39" if typ == "정보변경" else "R5·G39")
@@ -745,7 +951,7 @@ class Processor:
             kinds = {WorkKind(o["kind"]) for o in self.s.open_works_of_claim(c["rebate_id"])}
             if kinds & {WorkKind.승인, WorkKind.소명요청, WorkKind.조건이행, WorkKind.에스컬레이션}:
                 continue
-            if st in (ClaimStatus.지급예정, ClaimStatus.지급실패) or self._valid_approval(c["rebate_id"]):
+            if self._valid_approval(c["rebate_id"]):  # 상태로 거르지 않는다: 지급예정·지급실패도 승인이 무효가 되면 재결재
                 continue
             e = self.s.claim_eval(c["rebate_id"])
             need = e["required_approver"]
@@ -764,6 +970,7 @@ class Processor:
                 for c in claims:
                     self.s.add_line(wid, c["rebate_id"], c["judged_run_id"],
                                     self.reapprove_reason.get(c["rebate_id"], "같은 묶음 결재에 추가"))
+                self._attach_disallowed(wid, [c["rebate_id"] for c in claims])
                 active = self.s.active_lines(wid)
                 self.s.update_work_detail(wid, 건수=len(active),
                                           합계=sum(self.s.claim(l["rebate_id"])["amount"] for l in active))
@@ -792,8 +999,202 @@ class Processor:
             wid = self.s.create_work(WorkKind.승인, f"{title} ({len(claims)}건)", assignee,
                                      [(c["rebate_id"], c["judged_run_id"]) for c in claims],
                                      due_date=due, detail=detail, rule="R4·C12" if need == config.TEAM_SALES_EXEC else "R4")
+            self._attach_disallowed(wid, [c["rebate_id"] for c in claims])
             evals = [dict(self.s.claim_eval(c["rebate_id"])) | {"amount": c["amount"]} for c in claims]
             self._ai(wid, "승인", self._approval_facts(title, evals))
+
+    # ------------------------------------------------------------ C4 권한 미달 지급 사후검토 (AI위임방안 §4.12, G36~G38)
+    def _open_post_reviews(self) -> None:
+        """이미 지급된 건 중 현재 판정상 권한 미달(그룹 합산 초과인데 영업지원팀 전결)인 건을 원인 × 그룹으로 묶는다(G37).
+        담당은 영업지원팀(상신), 결정은 관계 확인 회신 뒤 영업임원(G36). 영업지원팀은 1~5월 전결 부서라 이해충돌 표시를 붙인다."""
+        have = {l["rebate_id"] for w in self.s.q("SELECT * FROM work_item WHERE kind=?", (str(WorkKind.사후검토),))
+                if json.loads(w["detail"]).get("type") == "권한미달" for l in self.s.active_lines(w["work_id"])}
+        buckets = defaultdict(list)
+        for r in self.s.q("SELECT c.rebate_id, c.judged_run_id, c.agency_id, c.amount, e.group_id, e.group_members "
+                          "FROM claim c JOIN claim_eval e ON e.rebate_id=c.rebate_id AND e.run_id=c.last_run_id "
+                          "WHERE e.authority_gap=1 AND c.status=? ORDER BY c.rebate_id", (str(ClaimStatus.지급완료),)):
+            if r["rebate_id"] not in have:
+                buckets[("관련자 합산 누락" if r["group_id"] else "기타", r["group_id"] or r["agency_id"])].append(r)
+        for (cause, key), rows in sorted(buckets.items()):
+            gid = rows[0]["group_id"]
+            members = rows[0]["group_members"].split(", ") if gid else [rows[0]["agency_id"]]
+            n, total = len(rows), sum(r["amount"] for r in rows)
+            periods = sorted({self.s.claim(r["rebate_id"])["period_ym"] for r in rows})
+            span = f"{int(periods[0][5:])}~{int(periods[-1][5:])}월"
+            checks = [f"{key} {span} {n}건 {total:,}원이 영업지원팀 전결로 지급됨 (현재 마스터 기준 영업임원 승인 대상)",
+                      "승인 당시 마스터 이력이 없어 그때도 관련자였는지는 확인할 수 없음 (D1)",
+                      "승인 요청에 그룹 합산액이 있었는지 원본에 기록 없음 (D3)"]
+            detail = {"type": "권한미달", "원인": cause, "group": gid, "members": members, "건수": n, "합계": total,
+                      "기간": span, "단계": "상신",
+                      "reason": f"{cause}: {key} {span} {n}건 {total:,}원 영업지원팀 전결 (현재 기준 영업임원 승인 대상)",
+                      "위험 조건": [config.POST_CONFLICT],
+                      "이해충돌": "영업지원팀은 이 건들을 1~5월에 직접 전결한 부서입니다. 결정은 영업임원만 합니다.",
+                      "사실 확인": [{"id": f"F{i}", "text": t} for i, t in enumerate(checks, 1)]}
+            wid = self.s.create_work(WorkKind.사후검토, f"{key} {span} 권한 미달 지급 사후검토 ({n}건)",
+                                     config.TEAM_SALES_SUPPORT, [(r["rebate_id"], r["judged_run_id"]) for r in rows],
+                                     due_date=add_bdays(self.today, config.SUBMIT_DAYS), detail=detail, rule="C4·G37")
+            self._ai(wid, "사후검토", self._post_review_facts(wid))
+
+    def _post_decide(self, w, p: dict, decision: Decision, by: str, note: Optional[str]) -> None:
+        """사후검토 결정 (G36): 영업지원팀 상신(직접 판단 필수 + 관계 확인 필수) → 회신 → 영업임원 3갈래."""
+        wid, d = w["work_id"], json.loads(w["detail"])
+        ai_row = self.s.one("SELECT * FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (wid,))
+        if decision == Decision.상신:
+            if len((note or "").strip()) < config.RISK_NOTE_MIN:
+                raise WorkflowError(f"{wid}: {config.POST_CONFLICT} — 직접 판단을 {config.RISK_NOTE_MIN}자 이상 적어야 합니다 (G36)")
+            self.s.update_work_detail(wid, 단계="회신 대기", 상신자=by, 상신일=self.today.isoformat(), 상신의견=note,
+                                      상신={"의견": None, "판단": note, "AI 원본": ai_row["ai_id"] if ai_row else None,
+                                           "위험 조건": d.get("위험 조건", []), "이해충돌": True})
+            self.s.audit(Actor.사람, by, "결정: 상신", "작업", wid, None, Decision.상신.value, "C4·G36",
+                         f"{config.POST_CONFLICT} · 직접 판단: {note[:150]}")
+            self.s.reassign(wid, config.TEAM_SALES_EXEC, Actor.사람, by, "C4·G36", "영업지원팀 상신 → 관계 확인 회신 뒤 영업임원 결정")
+            self._request_relation(wid, "사후관계확인")
+            return
+        need = [f["id"] for f in d.get("사실 확인", [])]
+        got = {x.strip() for x in (p.get("checked") or "").split(";") if x.strip()}
+        if got - set(need):
+            raise WorkflowError(f"{wid}: 없는 사실 확인 항목 {', '.join(sorted(got - set(need)))}")
+        missing = [x for x in need if x not in got]
+        if missing:
+            raise WorkflowError(f"{wid}: 결정 전에 핵심 사실 확인이 필요합니다(미확인 {', '.join(missing)}) (C4)")
+        rec = json.loads(ai_row["raw_json"])["recommendation"] if ai_row else None
+        same = rec is None or rec.replace(" ", "") == decision.value.replace(" ", "")
+        if not same and not note:
+            raise WorkflowError(f"{wid}: AI 권고({rec})와 다른 결정({decision})에는 사유가 필요합니다 (C4)")
+        self.s.audit(Actor.사람, by, "사후검토 결정 기록", "작업", wid, None, "AI 권고와 같음" if same else "AI 권고와 다름", "C4",
+                     f"사실 확인 {len(need)}개 · AI 권고 {rec or '-'} → 결정 {decision}" + (f" · 보고서 원본 {ai_row['ai_id']}" if ai_row else ""))
+        if decision == Decision.추가확인요청:  # M8: 보류로 끝나지 않고 다시 묻고 기한을 건다
+            self.s.audit(Actor.사람, by, f"결정: {decision}", "작업", wid, None, decision.value, "C4·M8", note or "")
+            self.s.update_work_detail(wid, 단계="회신 대기",
+                                      추가확인=d.get("추가확인", []) + [{"date": self.today.isoformat(), "note": note}])
+            self._request_relation(wid, "사후추가확인")
+            return
+        self.s.record_decision(wid, decision.value, by, None, note, {})
+        if decision == Decision.회수협의:
+            lines = [(l["rebate_id"], l["run_id"]) for l in self.s.active_lines(wid)]
+            self.s.create_work(WorkKind.사후검토, f"{d.get('group') or ''} {d.get('기간', '')} 지급분 회수 협의 ({len(lines)}건)".strip(),
+                               config.TEAM_SALES_SUPPORT, lines, due_date=add_bdays(self.today, config.AR_DAYS),
+                               parent_work_id=wid, rule="C4",
+                               detail={"type": "회수협의", "group": d.get("group"), "합계": d.get("합계"),
+                                       "reason": f"{wid} 영업임원 결정: 회수 협의 — {note}",
+                                       "안내": "회수 방법(다음 장려금 차감, 반환 요청 등)과 금액은 원본에 없어 사람이 정합니다(교육용 가정). "
+                                               "결과를 사유에 적습니다."})
+
+    def _rehome_post_questions(self, iq: str) -> None:
+        """소명이 닫혔는데 사후검토 질문이 미답이면(6월 결정으로 먼저 닫힘) 그 사후검토만 관계 확인을 다시 요청한다.
+        그대로 두면 사후검토가 '회신 대기'에서 영구히 멈춘다 (PR #3 리뷰 11/22)."""
+        qs = self.s.detail(iq).get("questions", [])
+        for pr in sorted({q["사후검토"] for q in qs if q.get("사후검토") and q["status"] != "답함"}):
+            w = self.s.work(pr)
+            if WorkStatus(w["status"]) not in OPEN_WORK or json.loads(w["detail"]).get("단계") != "회신 대기":
+                continue
+            self.s.audit(Actor.시스템, "시스템", "사후검토 질문 미답으로 소명 종료", "작업", pr, None, iq, "G38",
+                         f"{iq}가 닫혔지만 1~5월 관계 질문이 미답 → 관계 확인 다시 요청")
+            more = any(q["type"] == "사후추가확인" and q["status"] != "답함" for q in qs if q.get("사후검토") == pr)
+            self._request_relation(pr, "사후추가확인" if more else "사후관계확인", only=True)
+
+    def _request_relation(self, pr: str, typ: str, only: bool = False) -> None:
+        """관계 확인 요청 (G38): 열려 있는 그룹 소명이 있으면 같은 회신으로 묻고, 없으면 새로 보낸다.
+        only: 새로 보낼 때 사후검토 질문만 (그룹 질문은 이미 물었음)."""
+        d = self.s.detail(pr)
+        rids = [l["rebate_id"] for l in self.s.active_lines(pr)]
+        agency = (d.get("members") or [self.s.claim(rids[0])["agency_id"]])[0]
+        iq = self._open_inquiry(agency, typ, rids, f"{pr} 사후검토 관계 확인", parent=pr, pr=pr, only=only)
+        links = list(dict.fromkeys(d.get("관계 확인", []) + [iq]))
+        self.s.update_work_detail(pr, **{"관계 확인": links})
+        self.s.set_due(pr, add_bdays(self.today, config.INQUIRY_DAYS + config.EXEC_APPROVAL_DAYS),
+                       "관계 확인 회신 + 영업임원 결정 기한")
+        if WorkStatus(self.s.work(pr)["status"]) == WorkStatus.기한경과:
+            self.s.set_work_status(pr, WorkStatus.열림, Actor.시스템, "시스템", "C4", "관계 확인 요청으로 새 기한")
+        self.s.audit(Actor.시스템, "시스템", "사후검토 관계 확인 요청", "작업", pr, None, iq, "G38",
+                     f"{iq}에 1~5월 관계 질문 ({typ}) — 6월 소명과 같은 회신, 결정은 따로")
+        # 이미 답한 같은 질문에 표시만 한 경우(예: 회신 뒤 기한 연장으로 다시 열린 소명) 회신을 기다리지 않고 바로 넘긴다 (무작위 시험 11/22)
+        self._advance_post_reviews(iq)
+
+    def _advance_post_reviews(self, iq: str) -> None:
+        """회신에 사후검토 질문의 답이 모두 오면 그 사후검토를 영업임원 결정 단계로 넘기고 AI 보고서를 다시 만든다."""
+        qs = self.s.detail(iq).get("questions", [])
+        open_qs = [q for o in self.s.open_works() if o["kind"] == WorkKind.소명요청
+                   for q in json.loads(o["detail"]).get("questions", [])]
+        for pr in sorted({q["사후검토"] for q in qs if q.get("사후검토")}):
+            w = self.s.work(pr)
+            if WorkStatus(w["status"]) not in OPEN_WORK or json.loads(w["detail"]).get("단계") != "회신 대기":
+                continue
+            # 이 소명뿐 아니라 열린 다른 소명의 질문도: 앞 소명에 다시 회신해도 추가 확인을 건너뛰지 못하게
+            if not all(q["status"] == "답함" for q in qs + open_qs if q.get("사후검토") == pr):
+                continue
+            self.s.update_work_detail(pr, 단계="결정")
+            self.s.set_due(pr, add_bdays(self.today, config.EXEC_APPROVAL_DAYS), "관계 확인 회신 → 영업임원 결정 기한")
+            if WorkStatus(w["status"]) == WorkStatus.기한경과:
+                self.s.set_work_status(pr, WorkStatus.열림, Actor.시스템, "시스템", "C4", "회신으로 새 기한")
+            self.s.audit(Actor.시스템, "시스템", "관계 확인 회신 → 영업임원 결정", "작업", pr, None, "결정", "G38", f"{iq} 회신")
+            self._ai(pr, "사후검토", self._post_review_facts(pr))
+
+    def _post_review_facts(self, wid: str) -> dict:
+        """AI 사후검토 보고서에 줄 사실 (§4.12 '코드가 준비하는 사실'). 숫자는 모두 시스템 값."""
+        d = self.s.detail(wid)
+        claims = []
+        for l in self.s.active_lines(wid):
+            c = self.s.claim(l["rebate_id"])
+            claims.append({"rebate_id": c["rebate_id"], "agency_id": c["agency_id"], "period": c["period_ym"],
+                           "amount": c["amount"], "approver": c["orig_approver"] or "-", "payment_date": c["payment_date"]})
+        monthly = defaultdict(int)
+        for c in claims:
+            monthly[c["period"]] += c["amount"]
+        last = max(monthly) if monthly else None
+        approvers = defaultdict(int)
+        for r in self.s.q("SELECT orig_approver FROM claim WHERE orig_status=? AND period_ym<=?", (engine.STATUS_APPROVED, last)):
+            approvers[r["orig_approver"] or "-"] += 1
+        approvers.setdefault(config.TEAM_SALES_EXEC, 0)
+        relation = {}
+        for w in self.s.q("SELECT * FROM work_item WHERE kind=? ORDER BY work_id", (str(WorkKind.소명요청),)):
+            for q in json.loads(w["detail"]).get("questions", []):
+                if q.get("사후검토") == wid:
+                    relation[(q["type"], q["text"])] = {
+                        "work_id": w["work_id"], "id": q["id"], "text": q["text"], "status": q["status"],
+                        "answer": q["answer"], "files": [attachments.display(f) for f in q["files"]],
+                        "uploaded": sum(attachments.is_ref(f) for f in q["files"])}
+        relation = list(relation.values())
+        answered = bool(relation) and all(q["status"] == "답함" for q in relation)
+        limits = ["승인 당시 마스터 이력 없음(D1): 1~5월 건은 현재 마스터 기준으로 다시 본 결과",
+                  "승인 요청에 그룹 합산액이 있었는지 모름(D3)",
+                  "사후 처리 절차·회수 방법이 원본에 없음(교육용 가정)"]
+        if any(q["uploaded"] for q in relation):
+            limits.append("관계 확인 증빙 파일의 내용 대조는 소명 작업의 AI 검토에서 함(이 보고서는 회신 글과 증빙 유무만 봄)")
+        return {"post_review": True, "group_id": d.get("group"), "members": d.get("members", []), "cause": d.get("원인"),
+                "count": len(claims), "total": sum(c["amount"] for c in claims), "claims": claims,
+                "monthly": [{"period": p_, "sum": v, "ratio": round(v / engine.THRESHOLD_KRW, 1)} for p_, v in sorted(monthly.items())],
+                "threshold": engine.THRESHOLD_KRW, "approvers_to_date": dict(approvers),
+                "submitter": config.TEAM_SALES_SUPPORT, "conflict": config.POST_CONFLICT,
+                "submit_note": (d.get("상신") or {}).get("판단", ""), "relation": relation,
+                "extra_requests": d.get("추가확인", []), "past_gap_count": len(claims), "limits": limits,
+                "floor": None if answered else "추가 확인 요청"}
+
+    def _paid_status(self, rid: str, works) -> ClaimStatus:
+        """지급된 건의 상태: 사후검토 진행·결과를 보여 준다 (C4)."""
+        open_pr = [w for w in works if w["kind"] == WorkKind.사후검토]
+        if any(json.loads(w["detail"]).get("type") == "회수협의" for w in open_pr):
+            return ClaimStatus.회수협의중
+        if open_pr:
+            return ClaimStatus.사후검토필요
+        # 재판정 '확인' 같은 다른 사후검토가 나중에 닫혀도 결과를 덮지 않게, 권한 미달 결정·회수 협의만 본다 (PR #3 리뷰 11/22)
+        done = self.s.q("SELECT w.* FROM work_item w JOIN work_claim l ON l.work_id=w.work_id WHERE l.rebate_id=? "
+                        "AND w.kind=? AND w.status=? ORDER BY w.work_id", (rid, str(WorkKind.사후검토), str(WorkStatus.완료)))
+        types = [(json.loads(w["detail"]).get("type"), w["decision"]) for w in done]
+        if any(t == "회수협의" for t, _ in types):
+            return ClaimStatus.회수협의완료
+        if any(t == "권한미달" and dec == Decision.사후승인.value for t, dec in types):
+            return ClaimStatus.사후승인완료
+        return ClaimStatus.지급완료
+
+    def _attach_disallowed(self, wid: str, rids: list[str]) -> None:
+        """G40: 소명 불인정 결과·사유를 돌아간 결재에 붙인다(결재권자가 보고 다시 정함)."""
+        info = {r: self.disallowed[r] for r in rids if r in self.disallowed}
+        if not info:
+            return
+        self.s.update_work_detail(wid, 불인정=self.s.detail(wid).get("불인정", {}) | info)
+        self.s.audit(Actor.시스템, "시스템", "소명 불인정 건 결재 복귀", "작업", wid, None, ", ".join(sorted(info)), "G40",
+                     " / ".join(f"{r} {v['소명']} 불인정: {v['사유']}" for r, v in sorted(info.items()))[:200])
 
     def _gaps_by_group(self) -> dict[str, tuple[int, int]]:
         out = {}
@@ -948,6 +1349,9 @@ class Processor:
                 checks.append(f"1~5월 같은 그룹 {g['gap_count']}건 {g['gap_amount']:,}원이 영업지원팀 전결(현재 마스터 기준), 처리는 사후검토")
         if deposits:
             checks.append(f"입금계좌 정황 {', '.join(x['deposit_id'] for x in deposits)}는 정황이며 부정 판단이 아님")
+        dis = {e["rebate_id"]: self.disallowed[e["rebate_id"]] for e in evals if e["rebate_id"] in self.disallowed}
+        if dis and exec_groups:
+            checks.append(f"소명 불인정 {', '.join(sorted(dis))} — 정보변경 건은 반려 또는 '{config.DIRECT_CHECK}' 조건부 승인만 가능 (G40)")
         if ar_detail:
             checks.append(f"90일 초과 연체 {ar_detail['over_amount']:,}원 → 채권 협의가 끝나야 지급")
         risk = []
@@ -955,15 +1359,28 @@ class Processor:
             risk.append("과거 권한 미달 이력")
         if signals:
             risk.extend(signals)
+        if dis:
+            risk.append("소명 불인정 건")
         return {"title": title, "count": len(evals), "total": sum(e["amount"] for e in evals),
                 "ar": ar_detail, "options": options, "fact_checks": [{"id": f"F{i}", "text": t} for i, t in enumerate(checks, 1)],
                 "risk": risk, "condition_options": list(config.CONDITION_OPTIONS),
                 "threshold": engine.THRESHOLD_KRW, "flags": flags, "claims": claims, "groups": list(groups.values()),
                 "overdue_ar": ar, "deposits": deposits, "deposit_file_rows": len(self.deposits),
                 "reference_signals": signals, "evidence_rows": len(deposits) if deposits else None,
+                "disallowed": [{"rebate_id": r, "inquiry": v["소명"], "correction": v["정보변경"]} for r, v in sorted(dis.items())],
                 "past_gap_count": past, "limits": limits, "floor": ai.floor_approval(set(flags))}
 
-    def _reply_facts(self, d: dict) -> dict:
+    def _reply_round(self, wid: Optional[str]) -> int:
+        """몇 번째 회신인지: 1 = 처음 소명 요청, 2 이상 = '추가자료 요청'으로 이어진 소명(G44, 11/22).
+        새 정정으로 다시 물은 소명부터는 새 값에 대한 첫 요청이라 1부터 다시 센다."""
+        n, w = 1, self.s.work(wid) if wid else None
+        while w and w["parent_work_id"] and not json.loads(w["detail"]).get("회차 새로"):
+            w = self.s.work(w["parent_work_id"])
+            if w and w["kind"] == WorkKind.소명요청:
+                n += 1
+        return n
+
+    def _reply_facts(self, d: dict, wid: Optional[str] = None) -> dict:
         """회신 판단에 줄 사실: 질문별 상태·답·증빙 (상태는 코드가 정한 값, AI는 바꿀 수 없음).
         실제로 올린 파일(attachments 참조)은 files에 따로 적고, 보관 뒤 내용이 바뀐 파일은 증빙으로 치지 않는다.
         파일 내용과 맞춰 볼 정정 내용(전·후 값, 발생일·적용일, 상호·대표자)도 함께 준다."""
@@ -988,7 +1405,8 @@ class Processor:
         floor = "인정" if trig and all(q["status"] == "답함" and q["files"] for q in trig) else "추가자료 요청"
         limits = [f"보관 뒤 내용이 바뀐 첨부: {', '.join(n for q in qs for n in q.get('tampered', []))} (증빙에서 제외)"]             if any(q.get("tampered") for q in qs) else []
         out = {"text": last.get("text", ""), "attachments": [attachments.display(a) for a in last.get("attachments", [])],
-               "questions": qs, "correction": bool(d.get("correction_events")), "limits": limits, "floor": floor}
+               "questions": qs, "correction": bool(d.get("correction_events")), "limits": limits, "floor": floor,
+               "round": self._reply_round(wid)}
         if files:
             out["files"] = files
         detail = self._correction_detail(d.get("correction_events") or [])
@@ -997,19 +1415,30 @@ class Processor:
         return out
 
     def _correction_detail(self, event_ids: list[str]) -> list[dict]:
-        """정정 사건의 바뀐 값 (첨부 파일 대조용). 원본 값은 마스터 이력에서 가져온다."""
+        """정정 사건들의 바뀐 값 (첨부 파일 대조용): 대리점·항목마다 '첫 정정 전 값 → 마지막 정정 값' 한 줄.
+        사건마다 한 줄씩 주면 중간 값(옛 계좌) 서류도 '일치'로 통과한다."""
         names = {"name": "상호", "representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
         allv = list(self.ds.agencies) + self.corrections
+        linked = defaultdict(list)
+        for a in self.corrections:
+            if a.event_id in event_ids:
+                linked[a.agency_id].append(a)
         out = []
-        for a in [x for x in self.corrections if x.event_id in set(event_ids)]:
-            prev = max((x for x in allv if x.agency_id == a.agency_id and x.valid_from < a.valid_from),
-                       key=lambda x: x.valid_from, default=None)
-            row = self.s.one("SELECT occurred_at FROM event WHERE event_id=?", (a.event_id,))
+        for aid, versions in linked.items():
+            versions.sort(key=lambda a: a.valid_from)  # 같은 적용일이면 접수 순서 유지
+            first, last = versions[0], versions[-1]
+            before = max((x for x in allv if x.agency_id == aid and x.valid_from < first.valid_from),
+                         key=lambda x: x.valid_from, default=None)
+            if before is None:
+                continue
             for k, nm in names.items():
-                if prev is not None and getattr(prev, k) != getattr(a, k):
-                    out.append({"대리점": a.agency_id, "상호": a.name, "대표자": a.representative, "항목": nm,
-                                "전": getattr(prev, k), "후": getattr(a, k), "적용일": a.valid_from.isoformat(),
-                                "발생일": row["occurred_at"] if row else None})
+                if getattr(before, k) == getattr(last, k):
+                    continue
+                at = [b for a, b in zip([before] + versions, versions) if getattr(a, k) != getattr(b, k)][-1]
+                row = self.s.one("SELECT occurred_at FROM event WHERE event_id=?", (at.event_id,))
+                out.append({"대리점": aid, "상호": last.name, "대표자": last.representative, "항목": nm,
+                            "전": getattr(before, k), "후": getattr(last, k), "적용일": at.valid_from.isoformat(),
+                            "발생일": row["occurred_at"] if row else None})
         return out
 
     def _ai(self, work_id: str, kind: str, facts: dict) -> None:
@@ -1123,7 +1552,7 @@ class Processor:
                 kinds.add(k)
             names = ", ".join(w["work_id"] for w in works)
             if st in PAID:
-                new = ClaimStatus.사후검토필요 if WorkKind.사후검토 in kinds else ClaimStatus.지급완료
+                new = self._paid_status(rid, works)
             else:
                 new = next((s for k, s in STATUS_BY_KIND if k in kinds), None)
                 if new is None:

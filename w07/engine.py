@@ -6,6 +6,7 @@ AI를 쓰지 않는 결정론적 코드다. 같은 입력이면 항상 같은 �
 - R1 동일 관련자: 대표자·주소·정산계좌 중 2개 이상 일치 (data_dictionary §4)
 - R2 일치 관계는 전이적으로 연결해 한 그룹 (data_dictionary §4)
 - R3 실입금 계좌도 대조 → 그룹 형성에는 쓰지 않고 보조 정황으로 표시
+       입금 당시의 정황은 뒤에 마스터를 고쳐도 남는다 (정정으로 정황을 지우는 우회 방지)
 - R4 그룹 월 합산 2,000,000원 이하 영업지원팀 전결, 초과 영업임원 (approval_authority_policy)
 - R5 관계 정황은 소명 대상이지 부정 확정이 아님 → 엔진은 표시만 하고 지급을 막지 않음
 - R6 변경 시 지급 전 건은 재판정, 지급 후 건은 사후검토 (diff)
@@ -197,6 +198,30 @@ def deposit_evidence(master: dict[str, Agency], deposits: Iterable[Deposit], unt
     return out
 
 
+def recorded_evidence(original: list[Agency], all_versions: list[Agency], deposits: Iterable[Deposit]) -> list[DepositEvidence]:
+    """입금 당시의 정황. 입금일에 유효한 마스터를 두 가지로 본다.
+
+    - 정정 포함: 정정된 계좌로 들어온 입금도 그 뒤의 정정으로 지워지지 않게
+    - 원본만: 적용일을 입금일 전으로 소급한 정정으로도 원본에서 보인 정황이 지워지지 않게
+    """
+    out = []
+    for d in deposits:
+        for versions in (original, all_versions):
+            out.extend(deposit_evidence(master_as_of(versions, d.deposit_date), [d], until=d.deposit_date))
+    return out
+
+
+def merge_evidence(items: Iterable[DepositEvidence]) -> list[DepositEvidence]:
+    """같은 입금은 한 줄로 합치고 계좌 주인은 모두 남긴다."""
+    found: dict[str, DepositEvidence] = {}
+    for e in items:
+        owners = set(e.account_owners)
+        if e.deposit_id in found:
+            owners |= set(found[e.deposit_id].account_owners)
+        found[e.deposit_id] = replace(e, account_owners=tuple(sorted(owners)))
+    return [found[k] for k in sorted(found)]
+
+
 # ---------------------------------------------------------------- R9 정보 변경 우회 방지
 
 def held_after_change(
@@ -307,6 +332,7 @@ def evaluate(
     groups_by_period: dict[str, list[PartyGroup]] = {}
     near_by_period: dict[str, list[NearMiss]] = {}
     evidence_by_period: dict[str, list[DepositEvidence]] = {}
+    recorded = recorded_evidence(list(ds.agencies), all_versions, ds.deposits)
 
     for p in target_periods:
         on = period_end(p) if basis == BASIS_PERIOD_END else as_of
@@ -314,7 +340,8 @@ def evaluate(
         links, near = build_links(master)
         sticky, held = held_after_change(all_versions, master, build_groups(master, links), cleared, acknowledged)
         groups = registry.assign(build_groups(master, links + sticky))
-        evidence = deposit_evidence(master, ds.deposits, until=on)
+        evidence = merge_evidence(deposit_evidence(master, ds.deposits, until=on)
+                                  + [e for e in recorded if e.deposit_date <= on])
         groups_by_period[p], near_by_period[p], evidence_by_period[p] = groups, near, evidence
 
         group_of = {m: g for g in groups for m in g.members}

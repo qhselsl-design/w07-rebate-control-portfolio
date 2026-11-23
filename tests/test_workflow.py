@@ -97,11 +97,12 @@ class TestInitialRouting(unittest.TestCase):
 
     def test_original_status_mapping(self):
         counts = {r["status"]: r["n"] for r in self.s.q("SELECT status, COUNT(*) n FROM claim GROUP BY status")}
-        self.assertEqual(counts, {"지급완료": 196, "반려": 4, "승인대기": 19, "채권협의대기": 21})
+        # C4(11/22): 1~5월 G-01 권한 미달 지급 15건은 사후검토 작업이 열려 사후검토필요
+        self.assertEqual(counts, {"지급완료": 181, "사후검토필요": 15, "반려": 4, "승인대기": 19, "채권협의대기": 21})
 
     def test_ai_is_recommendation_only(self):
         ai = {r["work_id"]: r["recommendation"] for r in self.s.q("SELECT * FROM ai_review")}
-        self.assertEqual(ai, {"AP-0001": "승인", "AP-0002": "승인", "AP-0003": "조건부승인"})
+        self.assertEqual(ai, {"AP-0001": "승인", "AP-0002": "승인", "AP-0003": "조건부승인", "PR-0001": "추가 확인 요청"})
         self.assertEqual(self.s.one("SELECT COUNT(*) n FROM work_item WHERE decided_by IS NOT NULL")["n"], 0)
 
 
@@ -241,12 +242,14 @@ class TestScenarioS2(unittest.TestCase):
         self.assertEqual(lines(s, "AP-0003"), G01_JUN)
 
     def test_inquiry_rejected_keeps_hold(self):
-        """② 불인정: 결재(AP-0003)로 돌아가지만 R9 보류가 남아 통과 불가. 반려·보류만 가능."""
+        """② 불인정: 결재(AP-0003)로 돌아가고 R9 보류는 남는다. G40(11/22): 상신은 되지만(영업임원이 정함)
+        영업임원은 일반 승인 불가 — 반려 또는 '회사 직접 확인' 조건부 승인만 (자세한 시험은 test_disallowed.py)."""
         no = decide(11, "IQ-0001", "불인정", "영업지원팀", note="증빙 없음")
         s = build(S2_CORRECT, no)
         self.assertEqual(lines(s, "AP-0003"), G01_JUN)
-        with self.assertRaises(WorkflowError):
-            build(S2_CORRECT, no, submit(12))
+        with self.assertRaises(WorkflowError):  # 영업임원 일반 승인은 막힘
+            build(S2_CORRECT, no, submit(12), decide(13, "AP-0003", "승인", "영업임원", note="확인함",
+                                                     checked=";".join(f["id"] for f in s.detail("AP-0003")["사실 확인"])))
         s2 = build(S2_CORRECT, no, submit(12, items="RB-00180=반려;*=통과", note="정정 사유 미확인"))
         self.assertEqual(status(s2, "RB-00180"), ClaimStatus.반려)
 
