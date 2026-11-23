@@ -178,13 +178,13 @@ with st.sidebar:
         go(PAGES[nxt_nav[0] - 1] if nxt_nav else page, scene=names[i + 1], **extra)
     n_input = sum(1 for _ in open(config.SESSION_FILE, encoding="utf-8")) - 1 if config.SESSION_FILE.exists() else 0
     st.caption(f"시연 입력 **{n_input}건** · 업무일 {today:%m/%d}" + (" · 원본 적재 직후 상태" if not n_input else ""))
-    if n_input:
-        sure = st.checkbox("처음 상태(7/1)로 되돌리기", key="reset-sure",
-                           help="시연 입력을 보관 폴더로 옮기고(지우지 않음) 원본 적재 직후로 돌아갑니다")
-        if sure and st.button("⟲ 처음으로", width="stretch", type="primary"):
-            moved = session.reset()
-            st.session_state.flash = ("ok", session.Effects("초기화"), "처음 상태로" + (f" · 보관 {moved.name}" if moved else ""))
-            go(PAGES[0], scene="표지", role="영업지원팀", **{"reset-sure": False})
+    sure = st.checkbox("처음 상태(7/1)로 되돌리기", key="reset-sure", disabled=not n_input,
+                       help="시연 입력을 보관 폴더로 옮기고(지우지 않음) 원본 적재 직후로 돌아갑니다")
+    if st.button("⟲ 처음으로 (초기화)", width="stretch", type="primary", disabled=not (sure and n_input),
+                 help="위 칸을 체크해야 눌립니다" if n_input else "이미 처음 상태입니다"):
+        moved = session.reset()
+        st.session_state.flash = ("ok", session.Effects("초기화"), "처음 상태로" + (f" · 보관 {moved.name}" if moved else ""))
+        go(PAGES[0], scene="표지", role="영업지원팀", **{"reset-sure": False})
 
 # ------------------------------------------------------------------ 머리
 head = st.columns([3, 2])
