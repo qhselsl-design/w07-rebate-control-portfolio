@@ -280,10 +280,13 @@ class TestC19GroupApproval(unittest.TestCase):
         self.assertIn("3,888,097원", d["사실 확인"][0]["text"])
         self.assertNotIn("위험 조건", s.detail("AP-0001"))  # 전결 묶음에는 없음
 
-    def test_submit_needs_direct_judgment(self):
-        """11/22: 동의/수정/반대 의견은 받지 않는다. 직접 판단 사유가 있는 건은 판단을 30자 이상 적어야 한다(G32)."""
-        with self.assertRaises(WorkflowError):
-            build(decide(2, "AP-0003", "상신", "영업지원팀", note="확인함"))  # 직접 판단 짧음
+    def test_submit_judgment_optional(self):
+        """11/23: 위험 조건 건도 영업지원팀 직접 판단은 선택이다(G32 30자 필수 폐지). 위험 조건은 상신 기록에 남는다."""
+        for note in ("", "확인함"):
+            with self.subTest(note=note):
+                s = build(decide(2, "AP-0003", "상신", "영업지원팀", note=note))
+                self.assertEqual(s.work("AP-0003")["assignee"], "영업임원")
+                self.assertEqual(s.detail("AP-0003")["상신"]["판단"], note)
         s = build(decide(2, "AP-0003", "상신", "영업지원팀", note=JUDGE))
         d = s.detail("AP-0003")["상신"]
         self.assertIsNone(d["의견"])
@@ -331,8 +334,8 @@ class TestC19GroupApproval(unittest.TestCase):
         s = build(old, S2_CORRECT)
         self.assertEqual(s.work("AP-0003")["assignee"], "영업임원")
         self.assertTrue(s.one("SELECT 1 FROM audit_log WHERE action='C19 도입 전 기록'"))
-        with self.assertRaises(WorkflowError):  # 새 사건은 칸이 있으므로 검사를 받는다(직접 판단 30자 미만 거부)
-            build(decide(2, "AP-0003", "상신", "영업지원팀", note="확인함"))
+        s = build(decide(2, "AP-0003", "상신", "영업지원팀", note="확인함"))  # 새 사건은 '도입 전' 표시가 붙지 않는다
+        self.assertFalse(s.one("SELECT 1 FROM audit_log WHERE action='C19 도입 전 기록'"))
 
     def test_ai_original_cannot_change(self):
         s = build()

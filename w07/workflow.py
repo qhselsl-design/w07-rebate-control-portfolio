@@ -1294,11 +1294,9 @@ class Processor:
                          f"{decision} 사건에 상신 의견·사실 확인 칸이 없어 당시 규칙으로 적용")
             return
         if decision == Decision.상신:
-            # 11/22: 브리핑이 시스템 규칙 결과가 되면서 동의/수정/반대 의견은 받지 않는다. 직접 판단 사유가 있으면 판단 글만 필수
-            risk = d.get("위험 조건", [])
-            if risk and len((note or "").strip()) < config.RISK_NOTE_MIN:
-                raise WorkflowError(f"{wid}: {'·'.join(risk)}이 있는 건은 영업지원팀 직접 판단을 "
-                                    f"{config.RISK_NOTE_MIN}자 이상 적어야 합니다 (G32)")
+            # 11/22: 동의/수정/반대 의견은 받지 않는다.
+            # 11/23 (사용자 결정): 위험 조건 건의 직접 판단 30자 필수(G32)를 없앴다. 의견은 선택이고, 위험 조건은
+            # 상신 기록(audit)과 영업임원 화면에 그대로 남는다. 사후검토 상신의 직접 판단(G36 이해충돌 보완책)은 유지.
             self.pending_opinion = None
             return
         if decision == Decision.조건부승인:

@@ -349,7 +349,7 @@ elif page == PAGES[1]:
             marked = set(ui.risk_lines(facts, risk)) if risk else set()  # 상신 단계에서 직접 판단 사유가 되는 줄
             st.markdown(
                 f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>시스템 규칙 추천: {ui.esc(rec)}</b>'
-                f'<ul>{"".join(f"<li>{ui.esc(x)}" + (" <span class=w-small>· 직접 판단 사유</span>" if stage == "상신" and x in marked else "") + "</li>" for x in ui.rule_situation(facts))}</ul>'
+                f'<ul>{"".join(f"<li>{ui.esc(x)}" + (" <span class=w-small>· 영업임원 확인 사유</span>" if stage == "상신" and x in marked else "") + "</li>" for x in ui.rule_situation(facts))}</ul>'
                 f'<div class="w-small" style="margin-top:4px">{ui.esc(ui.rule_why(facts, rec))}</div></div>',
                 unsafe_allow_html=True)
             # '선택지별 결과'는 화면에서 뺐다(추천 이유 한 줄과 결재 흐름으로 충분)
@@ -436,7 +436,7 @@ elif page == PAGES[1]:
             op_chip = (ui.chip("브리핑에 " + sub["의견"], "grn" if sub["의견"] == "동의" else "yel")
                        if sub.get("의견") in config.OPINIONS else "")  # 11/22 전에 상신한 건만 동의/수정/반대 기록이 있다
             empty = ("(규칙 도입 전 상신이라 의견·판단 기록이 없습니다)" if (sub.get("의견") or "").startswith("기록 없음")
-                     else "(판단 생략 — 기본 건)")
+                     else "(의견 없음)")
             if sub.get("이해충돌"):  # G36 보완책 ④
                 op_chip += ui.chip(config.POST_CONFLICT, "red")
             st.markdown(f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>영업지원팀 상신 의견</b> {op_chip}'
@@ -466,11 +466,10 @@ elif page == PAGES[1]:
                 st.caption("회신이 오기 전에도 '추가자료 요청' 등 결정은 할 수 있지만, 보통은 회신을 받은 뒤 결정합니다.")
 
             opinion = ""  # 동의/수정/반대 의견은 11/22에 없앰. 칸은 비워 보낸다(이전 사건과 구분용)
-            if stage == "상신":
-                if risk:
-                    quoted = ", ".join(f"‘{ui.esc(x)}’" for x in ui.risk_lines(facts, risk))
-                    st.markdown(f"**직접 판단 필수 ({config.RISK_NOTE_MIN}자 이상)** — 규칙 추천의 {quoted} 때문입니다. "
-                                "<span class='w-small'>G32</span>", unsafe_allow_html=True)
+            if stage == "상신" and risk:  # 11/23: 직접 판단 필수(G32) 폐지 — 위험 조건은 안내만, 영업임원 화면에 그대로 전달
+                quoted = ", ".join(f"‘{ui.esc(x)}’" for x in ui.risk_lines(facts, risk))
+                st.markdown(f"**영업임원이 특히 볼 점** — 규칙 추천의 {quoted}. "
+                            "<span class='w-small'>의견은 선택입니다</span>", unsafe_allow_html=True)
             checked = []
             if stage in ("승인", "결정") and d.get("사실 확인"):
                 st.markdown("**결정 전 핵심 사실 확인** <span class='w-small'>(모두 체크해야 제출됩니다)</span>",
@@ -516,10 +515,7 @@ elif page == PAGES[1]:
                 "반려", "보류", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
                 "회수협의", "추가확인요청", "회수결과기록"}
             if stage == "상신" and decision == "상신":
-                if risk:
-                    label = f"직접 판단 (필수, {config.RISK_NOTE_MIN}자 이상)"
-                else:
-                    label = "덧붙일 의견 (선택 — 기본 건은 생략 가능)"
+                label = "덧붙일 의견 (선택)"
                 note = st.text_area(label, key=f"note-{wid}", height=90,
                                     placeholder="여기 적은 판단은 영업임원 화면에 '영업지원팀 상신 의견'으로 따로 보입니다.")
                 st.caption(f"{len(note.strip())}자")
@@ -538,14 +534,10 @@ elif page == PAGES[1]:
                                   else "까지 연장하면 이번 회차를 지킬 수 있습니다 (G43)"))
 
             why_blocked = []
-            short_judgment = False
             if not decision:
                 why_blocked.append("결정을 고르세요")
             if differs and not note.strip():
                 why_blocked.append(f"{rec_name}과 다르게 고르면 사유가 필요합니다")
-            if stage == "상신" and decision == "상신":
-                if risk and len(note.strip()) < config.RISK_NOTE_MIN:
-                    short_judgment = True  # 안내는 입력칸 위·이름에 이미 있어 아래에 다시 쓰지 않는다
             if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
                 why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
             if decision and ui.key(decision) == "조건부승인" and not condition:
@@ -554,7 +546,7 @@ elif page == PAGES[1]:
                 why_blocked.append("확인할 내용을 적으세요")
             if why_blocked and decision:
                 st.caption(" · ".join(why_blocked))
-            if st.button("결정 제출", type="primary", disabled=bool(why_blocked) or short_judgment, key=f"go-{wid}"):
+            if st.button("결정 제출", type="primary", disabled=bool(why_blocked), key=f"go-{wid}"):
                 items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
                 if items and decision != "반려":
                     items += ";*=통과"
