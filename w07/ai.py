@@ -37,7 +37,8 @@ def floor_approval(flags: set[str]) -> str:
     """규칙만으로 정한 권고. AI 권고는 이보다 느슨할 수 없다(규칙 바닥선).
     채권 협의는 승인과 동시에 별도 작업(CO)으로 진행되고 끝나기 전에는 지급예정이 되지 않는다(P5 ②③).
     그래서 채권만 걸린 건은 '승인', 관계 정황·정보 변경이 있으면 '조건부승인'(건별 보류 포함)."""
-    return "조건부승인" if flags & {engine.FLAG_DEPOSIT, engine.FLAG_HOLD} else "승인"
+    # G45(11/23): 장려금 대상 아님 건은 승인 불가 → 건별 반려·보류가 들어가는 조건부승인이 바닥선
+    return "조건부승인" if flags & {engine.FLAG_DEPOSIT, engine.FLAG_HOLD, engine.FLAG_INELIGIBLE} else "승인"
 
 
 def floor_reply(text: str, attachments: list[str]) -> str:
@@ -81,6 +82,9 @@ def fake_approval(facts: dict) -> dict:
             parts.append("식별정보 변경 후 소명 전 → 해당 건은 보류 유지")
             rules.append("R9")
             missing.append("정보 변경 사유 증빙")
+        if engine.FLAG_INELIGIBLE in flags:
+            parts.append("장려금 대상이 아닌 대리점 건 → 승인 불가, 해당 건은 반려하거나 대상 여부를 바로잡을 때까지 건별 보류 (G45)")
+            rules.append("G45")
         summary = "; ".join(parts) + "."
         evidence.extend(parts)
     ans = {"recommendation": rec, "summary": summary, "rules": rules, "evidence": evidence,

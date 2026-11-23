@@ -723,6 +723,11 @@ class Processor:
                 raise WorkflowError(f"{rid}: 승인 직전 재검사 실패 — 필요 승인권자 {need}, 이 결재의 승인권자 {final_approver(w)}")
             if any(o["kind"] == WorkKind.소명요청 for o in self.s.open_works_of_claim(rid)):
                 raise WorkflowError(f"{rid}: 소명 중인 건은 통과시킬 수 없습니다. 보류로 두세요 (P5 ②)")
+            if engine.FLAG_INELIGIBLE in self.s.claim_eval(rid)["flags"] and decision != Decision.상신:
+                # G45: 마스터상 장려금 대상이 아닌 대리점 건은 승인으로 지급하지 않는다. 반려하거나, 대상 여부를
+                # 바로잡을 때까지 보류. 상신은 영업임원에게 넘기는 것이라 허용(영업임원도 승인은 불가) (PR #5 남은 문제, 11/23)
+                raise WorkflowError(f"{rid}: 장려금 대상이 아닌 대리점 건은 승인할 수 없습니다. "
+                                    f"반려하거나, 대상 여부를 바로잡을 때까지 보류로 두세요 (G45)")
             if engine.FLAG_HOLD in self.s.claim_eval(rid)["flags"]:
                 if dis.get(rid, {}).get("정보변경"):
                     picked = [x.strip() for x in (condition or "").split(";")]  # 글자 포함이 아니라 목록에서 고른 조건만 (G34·G40)
