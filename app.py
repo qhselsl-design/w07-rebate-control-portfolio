@@ -139,15 +139,15 @@ def show_flash() -> None:
     if kind == "err":
         st.error(f"**거부됨 ({label})** — {body}\n\n세션에 기록하지 않았습니다. 상태는 바뀌지 않았습니다.")
         return
-    compact = page == PAGES[2]  # ③ 사건 입력: 접수 결과는 한 줄로, 이력 상세는 접어 둔다 (11/23)
-    if compact:
-        made = [x.split("] 작업 생성 ", 1)[1] for x in body.works if "] 작업 생성 " in x]
-        recs = [f"AI 1차 추천 ({a['work_id']}): **{a['rec']}** → ② 결재·작업에서 확인" for a in body.ai
-                if a["source"] != "시스템 규칙"]
-        st.success("  \n".join([f"**접수됨: {label}**"] + [f"새 작업: {ui.readable(x)}" for x in made] + recs))
-    with (st.expander(f"처리 내용 자세히 (이력 {body.lines}줄)") if compact else st.container(border=True)):
-        if not compact:
-            st.success(f"**처리됨: {label}** · 이력 {body.lines}줄 추가")
+    # 처리 결과는 요약만 보이고 자세한 이력은 접어 둔다 (11/23 ③ 사건 입력 → 11/24 모든 화면)
+    made =[x.split("] 작업 생성 ", 1)[1] for x in body.works if "] 작업 생성 " in x]
+    recs = [f"AI 1차 추천 ({a['work_id']}): **{a['rec']}** → ② 결재·작업에서 확인" for a in body.ai
+            if a["source"] != "시스템 규칙"]
+    moved = [x.split(" (", 1)[0] for x in body.claims]  # '승인대기 → 지급예정: 16건' (장려금 번호 목록은 접힌 곳에)
+    head_word = "접수됨" if page == PAGES[2] else "처리됨"
+    st.success("  \n".join([f"**{head_word}: {label}**"] + [f"장려금 {x}" for x in moved]
+                           + [f"새 작업: {ui.readable(x).rsplit(' → ', 1)[0]}" for x in made] + recs))
+    with st.expander(f"처리 내용 자세히 (이력 {body.lines}줄)"):
         for a in body.ai:  # 새 1차 검토는 맨 위에 크게: 결과가 다른 화면에만 있으면 반응이 없어 보인다
             if a["source"] == "시스템 규칙":
                 st.info(f"**시스템 규칙 추천 ({a['work_id']}): {a['rec']}**\n\n{a['summary']}\n\n"
