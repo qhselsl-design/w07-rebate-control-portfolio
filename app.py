@@ -383,8 +383,7 @@ elif page == PAGES[1]:
     if d.get("이해충돌") and is_open:  # 사후검토: 상신 부서가 1~5월 전결 부서라는 표시 (G36 보완책 ④)
         st.markdown(f'{ui.chip(config.POST_CONFLICT, "red")}<span class="w-small"> {ui.esc(d["이해충돌"])}</span>',
                     unsafe_allow_html=True)
-    st.markdown(f'<div class="w-small">{wid} · 담당: {w["assignee"]} '
-                f'{ui.due_chip(w["due_date"], today, is_open)}</div>', unsafe_allow_html=True)
+    flow_txt = ""  # 11/24: 담당·기한·결재선·작업번호를 맨 위 한 줄로 (아래 결재선 계산 뒤에 그림)
     if kind == WorkKind.사후검토 and d.get("단계") == "회신 대기" and reply_iq_for(s, wid):  # 11/23 회신 영역 바로가기
         if st.button(f"관계 확인 회신 넣으러 가기 ▸ ({reply_iq_for(s, wid)})", key=f"to-reply-{wid}"):
             go_reply(reply_iq_for(s, wid))
@@ -400,7 +399,11 @@ elif page == PAGES[1]:
         else:
             steps.append(f"{w['assignee']} 전결 " + ("⏳" if is_open else f"✅ {done}"))
         steps.append("지급(회계팀)")
-        st.markdown(f'<div class="w-flow">결재선: {" → ".join(ui.esc(x) for x in steps)}</div>', unsafe_allow_html=True)
+        flow_txt = " → ".join(f'<span style="white-space:nowrap">{ui.esc(x)}</span>' for x in steps)
+    st.markdown(f'<div class="w-flow" style="margin:2px 0 6px">{ui.due_chip(w["due_date"], today, is_open)} '
+                f'<span style="white-space:nowrap">담당 <b>{ui.esc(w["assignee"])}</b></span>'
+                + (f' · 결재선 {flow_txt}' if flow_txt else "")
+                + f' <span style="font-size:0.8em;color:#9a9a95">· {wid}</span></div>', unsafe_allow_html=True)
 
     # ---------- 결정 상자: 질문 + 결과 + AI 추천(원본 브리핑) + 사람 의견 + 결정
     # 대리점 상호 (화면 표시용, 정정 반영한 현재 값). AI에는 보내지 않는다(G35)
