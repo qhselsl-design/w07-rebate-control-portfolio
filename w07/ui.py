@@ -436,6 +436,16 @@ def rule_situation(facts: dict) -> list[str]:
     return out or ["규칙에 걸린 표시 없음"]
 
 
+def evidence_for(line: str) -> str:
+    """규칙 상황 한 줄에 맞는 필요 증빙 (11/24). 소명 질문 유형(config.INQUIRY_QUESTIONS)의 증빙 목록과 같다."""
+    from . import config
+    typ = ("입금계좌" if line.startswith("다른 대리점 계좌로 입금") else
+           "관계" if line.startswith("관련자 그룹") else
+           "과거관계" if line.startswith("1~5월 같은 그룹") else
+           "정보변경" if line.startswith("대리점 정보 변경") else None)
+    return ", ".join(config.INQUIRY_QUESTIONS[typ][1]) if typ else ""
+
+
 def rule_why(facts: dict, rec: str) -> str:
     if rec == "승인" and "채권협의필요" in set(facts.get("flags") or []):
         return "지급을 막는 규칙은 없고, 채권 협의가 끝나면 지급됩니다."
