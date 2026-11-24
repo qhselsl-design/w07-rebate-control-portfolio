@@ -202,6 +202,21 @@ ui.NAMES.clear()
 for a_ in sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a: a.valid_from):
     if a_.valid_from <= today:
         ui.NAMES[a_.agency_id] = a_.name
+# 11/24: 그룹·장려금·입금·작업 번호도 화면에서는 이름으로 (ui.named가 씀)
+ui.GROUPS.clear()
+for g_ in s.q("SELECT group_id, group_members FROM claim_eval WHERE group_id IS NOT NULL ORDER BY run_id"):
+    mem_ = [m.strip() for m in (g_["group_members"] or "").split(",") if m.strip()]
+    if mem_:
+        ui.GROUPS[g_["group_id"]] = ui.NAMES.get(mem_[0], mem_[0]) + (f" 외 {len(mem_) - 1}곳" if len(mem_) > 1 else "")
+ui.REBATES.clear()
+for r_ in s.q("SELECT rebate_id, agency_id, period_ym, amount FROM claim"):
+    ui.REBATES[r_["rebate_id"]] = f'{ui.NAMES.get(r_["agency_id"], r_["agency_id"])} {int(r_["period_ym"][5:])}월분({ui.man(r_["amount"])})'
+ui.DEPOSITS.clear()
+for d_ in session.dataset().deposits:
+    ui.DEPOSITS[d_.deposit_id] = f"{d_.deposit_date.month}/{d_.deposit_date.day} {ui.man(d_.amount)}"
+ui.WORKS.clear()
+for w_ in s.q("SELECT * FROM work_item"):
+    ui.WORKS[w_["work_id"]] = ui.ref_label(w_, ui.NAMES)
 st.session_state.setdefault("page", PAGES[0])
 st.session_state.update(st.session_state.pop("_goto", {}))  # go()로 요청한 이동 반영
 if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work=AP-0003&role=영업임원&scene=S1-3 예외 결재
@@ -248,7 +263,7 @@ with st.sidebar:
     st.divider()
     st.markdown("### 🎬 시연")
     names = [x[0] for x in SCENES]
-    scene = st.selectbox("장면", names, key="scene")
+    scene = st.selectbox("장면", names, key="scene", format_func=lambda x: ui.named(x, ui.NAMES))
     nav = SCENE_NAV[scene]
     c1, c2 = st.columns(2)
     if nav and c1.button("이 장면 화면", width="stretch", help="장면에 맞는 메뉴·역할·작업을 엽니다"):
@@ -310,7 +325,7 @@ if page == PAGES[0]:
             ai_part = (" · AI 추천 " + ui.chip(f"{r['recommendation']} · 확신 {r['rec_conf']}", ui.rec_color(r["recommendation"])))
         with st.container(border=True):
             c1, c2 = st.columns([6, 1], vertical_alignment="center")
-            c1.markdown(f'{ui.due_chip(w["due_date"], today)} <span class="w-title">{ui.esc(ui.headline(w))}</span> <span class="w-small">{wid_}</span>'
+            c1.markdown(f'{ui.due_chip(w["due_date"], today)} <span class="w-title">{ui.esc(ui.headline(w))}</span>'
                         f'<div class="w-sub">할 일: {ui.esc(ui.todo(w))} · {ui.man(amt_)} ({n_}건){ai_part}</div>',
                         unsafe_allow_html=True)
             if c2.button("열기", key=f"open-{wid_}", width="stretch"):
@@ -353,7 +368,7 @@ if page == PAGES[0]:
         if rows:
             st.dataframe(pd.DataFrame(rows).drop(columns="_amt"), hide_index=True, width="stretch")
             pick = st.selectbox("작업 열기", [r["작업"] for r in rows],
-                                format_func=lambda x: next(f"{r['작업']} · {r['제목']}" for r in rows if r["작업"] == x))
+                                format_func=lambda x: next(f"{r['제목']} [{r['상태']}]" for r in rows if r["작업"] == x))
             if st.button("열기 →"):
                 go(PAGES[1], work=pick)
 
@@ -385,7 +400,7 @@ elif page == PAGES[1]:
                     unsafe_allow_html=True)
     flow_txt = ""  # 11/24: 담당·기한·결재선·작업번호를 맨 위 한 줄로 (아래 결재선 계산 뒤에 그림)
     if kind == WorkKind.사후검토 and d.get("단계") == "회신 대기" and reply_iq_for(s, wid):  # 11/23 회신 영역 바로가기
-        if st.button(f"관계 확인 회신 넣으러 가기 ▸ ({reply_iq_for(s, wid)})", key=f"to-reply-{wid}"):
+        if st.button("관계 확인 회신 넣으러 가기 ▸", key=f"to-reply-{wid}"):
             go_reply(reply_iq_for(s, wid))
 
     if kind == WorkKind.승인:  # 결재선은 한 줄로 (C12: 한도 초과 = 영업지원팀 상신 → 영업임원 승인)
@@ -403,7 +418,7 @@ elif page == PAGES[1]:
     st.markdown(f'<div class="w-flow" style="margin:2px 0 6px">{ui.due_chip(w["due_date"], today, is_open)} '
                 f'<span style="white-space:nowrap">담당 <b>{ui.esc(w["assignee"])}</b></span>'
                 + (f' · 결재선 {flow_txt}' if flow_txt else "")
-                + f' <span style="font-size:0.8em;color:#9a9a95">· {wid}</span></div>', unsafe_allow_html=True)
+                + '</div>', unsafe_allow_html=True)
 
     # ---------- 결정 상자: 질문 + 결과 + AI 추천(원본 브리핑) + 사람 의견 + 결정
     # 대리점 상호 (화면 표시용, 정정 반영한 현재 값). AI에는 보내지 않는다(G35)
@@ -603,7 +618,7 @@ elif page == PAGES[1]:
                 st.markdown("**결정 전 핵심 사실 확인** <span class='w-small'>(모두 체크해야 제출됩니다)</span>",
                             unsafe_allow_html=True)
                 for f in d["사실 확인"]:
-                    if st.checkbox(f["text"], key=f"chk-{wid}-{f['id']}"):
+                    if st.checkbox(ui.named(f["text"], ui.NAMES), key=f"chk-{wid}-{f['id']}"):
                         checked.append(f["id"])
 
             # 11/23 G46: AI 최종 추천으로 결정·건별 처리를 미리 채운다 (사람이 바꿀 수 있고, 바꾸면 사유)
@@ -651,8 +666,8 @@ elif page == PAGES[1]:
                         reject = st.multiselect("반려할 건", claim_ids, format_func=lambda x: rid_label.get(x, x), key=f"rej-{wid}")
             ack = True
             if want1 and decision and decision not in ("반려", "보류"):
-                ack = st.checkbox(f"AI 확인 표시 {len(want1)}건을 확인했습니다 ("
-                                  + ", ".join(f"{i['agency']} {i.get('kind') or ''}" for i in want1) + ")", key=f"ack-{wid}")
+                ack = st.checkbox(ui.named(f"AI 확인 표시 {len(want1)}건을 확인했습니다 ("
+                                  + ", ".join(f"{i['agency']} {i.get('kind') or ''}" for i in want1) + ")", ui.NAMES), key=f"ack-{wid}")
             if kind == WorkKind.승인 and decision:  # 고른 결정의 결과 한 줄 (지금 고른 건별 보류·조건·반려를 반영한 숫자)
                 n_all = len(claim_ids)
                 n_hold, n_rej, n_cond = len(hold), len(reject), len([r_ for r_ in item_cond if r_ not in hold])
@@ -1059,7 +1074,7 @@ elif page == PAGES[6]:
                         unsafe_allow_html=True)
             with st.form("bank", border=False):
                 pick = st.multiselect("이체 결과를 넣을 건", [r["rebate_id"] for r in ready],
-                                      format_func=lambda x: next(f"{r['rebate_id']} · {r['agency_id']} · {ui.won(r['amount'])}"
+                                      format_func=lambda x: next(f"{ui.REBATES.get(r['rebate_id'], r['rebate_id'])}"
                                                                  for r in ready if r["rebate_id"] == x))
                 result = st.radio("은행 회신", ["성공", "실패"], horizontal=True)
                 if st.form_submit_button("회신 입력", type="primary"):
@@ -1071,15 +1086,15 @@ elif page == PAGES[3]:
     ids = [r["rebate_id"] for r in s.q("SELECT rebate_id FROM claim WHERE period_ym='2026-06' ORDER BY rebate_id")]
     c_all = {r["rebate_id"]: r for r in s.q("SELECT * FROM claim WHERE period_ym='2026-06'")}
     rid = st.selectbox("장려금 (6월)", ids, index=ids.index("RB-00180"),
-                       format_func=lambda x: f"{x} · {c_all[x]['agency_id']} · {ui.won(c_all[x]['amount'])} · {c_all[x]['status']}")
+                       format_func=lambda x: f"{ui.NAMES.get(c_all[x]['agency_id'], c_all[x]['agency_id'])} · {ui.won(c_all[x]['amount'])} · {c_all[x]['status']}")
     c_ = s.claim(rid)
     e = s.claim_eval(rid)
     with st.container(border=True):
-        st.markdown(f'<div class="w-q">{rid} · {c_["agency_id"]} · {ui.won(c_["amount"])} {ui.status_chip(c_["status"])}</div>'
+        st.markdown(f'<div class="w-q">{c_["agency_id"]} · 6월분 · {ui.won(c_["amount"])} {ui.status_chip(c_["status"])}</div>'
                     f'<div class="w-sub">이 건은 지금 <b>{ui.esc(c_["status"])}</b> — '
                     f'{ui.esc(ui.STATUS_WHY.get(c_["status"], ""))}.</div>', unsafe_allow_html=True)
         cols = st.columns(4)
-        cols[0].markdown(ui.stat("관련자 그룹", e["group_id"] or "없음", e["group_members"]), unsafe_allow_html=True)
+        cols[0].markdown(ui.stat("관련자 그룹", ui.GROUPS.get(e["group_id"], e["group_id"]) if e["group_id"] else "없음", e["group_members"]), unsafe_allow_html=True)
         cols[1].markdown(ui.stat("그룹 월 합산", ui.man(e["group_sum"]), ui.won(e["group_sum"])), unsafe_allow_html=True)
         cols[2].markdown(ui.stat("필요 승인권자", e["required_approver"],
                                  "200만원 초과" if e["required_approver"] == config.TEAM_SALES_EXEC else "200만원 이하"),
@@ -1098,7 +1113,7 @@ elif page == PAGES[3]:
         is_open_ = WorkStatus(x["status"]) in OPEN_WORK
         c1, c2 = st.columns([6, 1], vertical_alignment="center")
         c1.markdown(f'{ui.due_chip(x["due_date"], today, is_open_)} {ui.status_chip(x["status"]) if not is_open_ else ""}'
-                    f'<b>{ui.esc(ui.readable(x["title"]))}</b> <span class="w-small">{x["work_id"]}</span>'
+                    f'<b>{ui.esc(ui.readable(x["title"]))}</b>'
                     + (f' <span class="w-small">건별 결과 {ui.esc(x["result"])}</span>' if x["result"] else ""),
                     unsafe_allow_html=True)
         if c2.button("열기", key=f"rw-{x['work_id']}", width="stretch"):

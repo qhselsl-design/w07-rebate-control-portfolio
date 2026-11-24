@@ -54,6 +54,11 @@ RED = {"반려", "불인정", "미이행", "보류", "관계해소불인정"}
 
 
 NAMES: dict = {}  # 11/24: 화면에 쓰는 대리점 상호 (app.py가 채움). 비어 있으면 번호 그대로
+# 11/24: 다른 번호도 화면에서만 이름으로 (app.py가 채움). 저장값·AI 원문·내려받는 문서·표는 번호 그대로
+GROUPS: dict = {}    # G-01 → "금강상사11 외 2곳"
+REBATES: dict = {}   # RB-00221 → "대륙상사37 5월분(133만원)"
+DEPOSITS: dict = {}  # DP-00013 → "5/12 130만원"
+WORKS: dict = {}     # IQ-0001 → "금강상사11 정보변경 소명"
 
 
 def esc(t) -> str:
@@ -156,28 +161,50 @@ _YM = re.compile(r"\b20\d\d-(\d\d)\b")
 _KIND_WORD = {"AP": "결재", "IQ": "소명", "CO": "채권 협의", "PR": "사후검토", "CD": "조건 확인", "ES": "에스컬레이션"}
 
 
+def glabel(g: str | None, short: bool = False) -> str:
+    """관련자 그룹 이름 (11/24): 번호 대신 첫 구성원 상호 + 몇 곳. 예) 금강상사11 외 2곳 그룹 / 짧게 금강상사11 외2."""
+    if not g:
+        return ""
+    lab = GROUPS.get(g)
+    if not lab:
+        return f"그룹 {int(g.split('-')[1])}" if g.startswith("G-") and g.split("-")[1].isdigit() else f"{g} 그룹"
+    return lab.replace(" 외 ", " 외").replace("곳", "") if short else f"{lab} 그룹"
+
+
 def readable(text: str) -> str:
     """화면용 이름 (11/23): 저장된 제목·번호는 그대로 두고 보여 줄 때만 바꾼다.
-    G-01 → 관련자 그룹 1, 2026-06 → 6월, 제목 앞의 작업 번호 → 무엇의 작업인지."""
-    t = _GID.sub(lambda m: f"관련자 그룹 {int(m.group(1))} ·", named(text or "", NAMES))
+    G-01 → 금강상사11 외 2곳 그룹, 2026-06 → 6월, 제목 앞의 작업 번호 → 무엇의 작업인지."""
+    t = re.sub(r"(G-\d+) 그룹", r"\1", text or "")
+    t = _GID.sub(lambda m: f"{glabel(m.group(0))} ·", t)
     t = _YM.sub(lambda m: f"{int(m.group(1))}월", t)
     t = re.sub(r"^((?:AP|IQ|CO|PR|CD|ES)-\d{4})\s*", lambda m: _KIND_WORD[m.group(1)[:2]] + " ", t)
     t = _WID.sub(lambda m: _KIND_WORD[m.group(0)[:2]], t)
+    t = named(t, NAMES)
     t = re.sub(r"(\d+월)~(\d+월)", lambda m: f"{m.group(1)[:-1]}~{m.group(2)}", t)
     t = re.sub(r"(\S+) \1", r"\1", t).replace("· ·", "·").replace("· (", "(")
     return re.sub(r"\s{2,}", " ", t).strip()
 
 
 def name(w) -> str:
-    """작업 이름 + 작게 붙일 번호 (목록·선택 상자용)."""
-    return f"{readable(w['title'])} · {w['work_id']}"
+    """작업 이름 (목록·선택 상자용). 11/24: 작업 번호는 화면에서 뺐다(이력·표에는 남음)."""
+    return readable(w["title"])
+
+
+def ref_label(w, names: dict | None = None) -> str:
+    """글 속 작업 번호(IQ-0001 등)를 바꿔 넣을 짧은 이름 (11/24)."""
+    d = detail(w)
+    if WorkKind(w["kind"]) == WorkKind.소명요청:
+        who_ = glabel(d.get("group"), short=True) or (names or {}).get(d.get("agency"), d.get("agency", ""))
+        typ = "관계 확인" if d.get("type") == "관계확인" else d.get("type", "")
+        return f"{who_} {typ} 소명".replace("  ", " ").strip()
+    return short_title(w, names)
 
 
 def short_title(w, names: dict | None = None) -> str:
     """사이드바 할 일 버튼용 짧은 이름 (11/24). 잘리지 않게 핵심만: 무엇 · 누구 · 몇 건. 전체 이름은 버튼 도움말에."""
     d = detail(w)
     kind = WorkKind(w["kind"])
-    grp = lambda g: f"그룹 {int(g.split('-')[1])}" if g and g.startswith("G-") else (g or "")
+    grp = lambda g: glabel(g, short=True)
     who = grp(d.get("group")) or (names or {}).get(d.get("agency"), d.get("agency", ""))
     n = re.search(r"\((\d+)건\)", w["title"] or "")
     cnt = f" {n.group(1)}건" if n else ""
@@ -268,8 +295,7 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
         who, typ = d.get("agency", ""), d.get("type", "")
         if d.get("group"):
             g = d["group"]
-            gname = f"관련자 그룹 {int(g.split('-')[1])}" if g.startswith("G-") else f"{g} 그룹"
-            who, typ = f"{gname}({', '.join(d.get('members', []))})", "합본"  # 화면에서 번호 → 상호 (app.py named)
+            who, typ = f"관련자 그룹({', '.join(d.get('members', []))})", "합본"  # 화면에서 번호 → 상호 (app.py named)
         if not replied(d):
             return (f"{who}에 보낸 {typ} 소명 요청 — 회신을 기다리는 중입니다",
                     "회신은 ③ 사건 입력 → 소명 회신 접수에서 받습니다. 기한까지 회신이 없으면 기한경과로 상위자에게 올라가고, "
@@ -371,10 +397,38 @@ LIMIT_WORDS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별
 _AGENCY = re.compile(r"(?<![A-Za-z0-9])D-\d{3}(?![0-9])")  # 대리점 번호 (앞뒤가 글자·숫자가 아닐 때)
 
 
+_GRP_IN = re.compile(r"관련자 그룹 (G-\d+)(?![0-9])")
+_GRP = re.compile(r"(?<![A-Za-z0-9])(G-\d+)(?![0-9])( 그룹)?")
+_RB = re.compile(r"(?:장려금 번호 )?(?<![A-Za-z0-9=])(RB-\d{5})(?![0-9])")
+_DP = re.compile(r"(?<![A-Za-z0-9=])DP-\d{5}(?![0-9])")
+_WREF = re.compile(r"(?<![A-Za-z0-9=#_])((?:AP|IQ|CO|PR|CD|ES)-\d{4})(?![0-9])( (?:사후검토|소명|결재|승인|채권 협의))?")  # 링크 주소(work=AP-0002)는 그대로
+
+
+def _wref(m) -> str:
+    lab = WORKS.get(m.group(1))
+    if not lab:
+        return m.group(0)
+    tail = m.group(2) or ""
+    return lab if tail and tail.strip() in lab else lab + tail  # "PR-0001 사후검토" → 이름에 이미 '사후검토'가 있으면 한 번만
+
+
 def named(text: str, names: dict | None) -> str:
-    """AI 문장 속 대리점 번호를 상호로 바꿔 보여 준다 (11/24). AI 원문·저장값은 그대로(번호), 화면에서만."""
-    if not names or not text:
-        return text or ""
+    """화면 글 속 번호를 이름으로 바꿔 보여 준다 (11/24). AI 원문·저장값은 그대로(번호), 화면에서만.
+    대리점 D-011 → 상호, 그룹 G-01 → 금강상사11 외 2곳 그룹, 장려금 RB- → 상호 월분(금액),
+    입금 DP- → 날짜 금액, 작업 AP-·IQ- 등 → 짧은 작업 이름. 목록에 없는 번호는 그대로 둔다."""
+    if not text:
+        return ""
+    if GROUPS:
+        text = _GRP_IN.sub(lambda m: f"관련자 그룹({GROUPS[m.group(1)]})" if m.group(1) in GROUPS else m.group(0), text)
+        text = _GRP.sub(lambda m: glabel(m.group(1)) if m.group(1) in GROUPS else m.group(0), text)
+    if REBATES:
+        text = _RB.sub(lambda m: REBATES.get(m.group(1), m.group(0)), text)
+    if DEPOSITS:
+        text = _DP.sub(lambda m: DEPOSITS.get(m.group(0), m.group(0)), text)
+    if WORKS:
+        text = _WREF.sub(_wref, text)
+    if not names:
+        return text
     return _AGENCY.sub(lambda m: names.get(m.group(0), m.group(0)), text)
 
 
