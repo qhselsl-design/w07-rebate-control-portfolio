@@ -333,6 +333,16 @@ def emph(text: str) -> str:
 LIMIT_WORDS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별 보류까지"}  # verify.LIMITS와 같게 (G46 처리 상한)
 
 
+_AGENCY = re.compile(r"(?<![A-Za-z0-9])D-\d{3}(?![0-9])")  # 대리점 번호 (앞뒤가 글자·숫자가 아닐 때)
+
+
+def named(text: str, names: dict | None) -> str:
+    """AI 문장 속 대리점 번호를 상호로 바꿔 보여 준다 (11/24). AI 원문·저장값은 그대로(번호), 화면에서만."""
+    if not names or not text:
+        return text or ""
+    return _AGENCY.sub(lambda m: names.get(m.group(0), m.group(0)), text)
+
+
 def who(aid: str, names: dict | None) -> str:
     """대리점 번호 + 상호 (11/23: 확인할 점에서 어떤 거래처인지 보이게). 상호는 화면에만, AI에는 보내지 않음(G35)."""
     nm = (names or {}).get(aid)
@@ -371,11 +381,11 @@ def points_html(row, names: dict | None = None, final: dict | None = None, links
         body = "".join(
             f'<div class="row"><div class="ic">{KIND_ICON.get(f.get("kind"), KIND_ICON["기타"])}</div><div>'
             f'<div class="k">{esc(f.get("kind", "기타"))}{who(f["agency"], names)}</div>'
-            f'<div class="p">{emph(f["point"])}</div>'  # 11/23: 확인 방법도 보여 준다(소명·채권관리팀 확인으로 이어지게)
-            f'<div class="e">근거: {emph(f["evidence"])}</div>'
-            + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(f.get("same_person_why", ""))}</div>'
+            f'<div class="p">{emph(named(f["point"], names))}</div>'  # 11/23: 확인 방법도 보여 준다(소명·채권관리팀 확인으로 이어지게)
+            f'<div class="e">근거: {emph(named(f["evidence"], names))}</div>'
+            + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(named(f.get("same_person_why", ""), names))}</div>'
                if f.get("same_person") else "")
-            + f'<div class="e">확인 필요: {esc(f.get("check", ""))}</div>'
+            + f'<div class="e">확인 필요: {esc(named(f.get("check", ""), names))}</div>'
             + "".join(f'<div class="e">🔗 {x}</div>' for x in (links or {}).get(f["agency"], []))
             + (f'<div class="e">{chip("AI 추천: " + STAGE_WORDS[rec[f["agency"]]["stage"]] + (" — " + rec[f["agency"]]["condition"] if rec[f["agency"]].get("condition") else ""), STAGE_COLOR[rec[f["agency"]]["stage"]])}</div>'
                if f["agency"] in rec else "")
@@ -463,5 +473,5 @@ def final_html(fn: dict, model: str = "", names: dict | None = None) -> str:
            + "".join(f'<div class="w-small">· {esc(a)}</div>' for a in fn["adjust"]) + "</details>") if fn.get("adjust") else ""
     return (f'<div class="w-ai" style="border-left:4px solid #2f6fdf"><b>AI 최종 추천: {esc(fn["decision"])}</b> '
             f'<span class="w-small">규칙 추천 {esc(fn.get("rule", ""))}이 바닥선 · {esc(model)} · 결정은 담당자</span>'
-            + (f'<div style="margin-top:4px">{esc(fn.get("why", ""))}</div>' if fn.get("why") else "")
+            + (f'<div style="margin-top:4px">{esc(named(fn.get("why", ""), names))}</div>' if fn.get("why") else "")
             + f'<div style="margin-top:4px">건별 처리: {summary}</div>' + adj + "</div>")
