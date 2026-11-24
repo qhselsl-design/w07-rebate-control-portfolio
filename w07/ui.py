@@ -341,7 +341,7 @@ def who(aid: str, names: dict | None) -> str:
     return f'<b>{esc(nm)}</b> <span style="font-size:0.75em;color:#9a9a95">{esc(aid)}</span>'  # 번호는 작고 흐리게(11/23)
 
 
-def points_html(row, names: dict | None = None, final: dict | None = None) -> str:
+def points_html(row, names: dict | None = None, final: dict | None = None, links: dict | None = None) -> str:
     """승인 건: AI가 찾은 확인할 점 상자. 참고 정보이며 결정을 막지 않는다. 없을 때도 AI가 본 범위를 밝힌다."""
     head = '<div class="w-pt"><b>AI가 찾은 확인할 점</b> <span class="w-small">참고용 · 결정은 담당자</span>'
     if row is None:
@@ -376,6 +376,7 @@ def points_html(row, names: dict | None = None, final: dict | None = None) -> st
             + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(f.get("same_person_why", ""))}</div>'
                if f.get("same_person") else "")
             + f'<div class="e">확인 필요: {esc(f.get("check", ""))}</div>'
+            + "".join(f'<div class="e">🔗 {x}</div>' for x in (links or {}).get(f["agency"], []))
             + (f'<div class="e">{chip("AI 추천: " + STAGE_WORDS[rec[f["agency"]]["stage"]] + (" — " + rec[f["agency"]]["condition"] if rec[f["agency"]].get("condition") else ""), STAGE_COLOR[rec[f["agency"]]["stage"]])}</div>'
                if f["agency"] in rec else "")
             + '</div></div>' for f in items)

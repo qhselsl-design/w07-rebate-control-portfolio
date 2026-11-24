@@ -430,10 +430,10 @@ elif page == PAGES[1]:
                 if j.get("limits"):
                     st.markdown("**자료 한계**\n" + "\n".join(f"- {t}" for t in j["limits"]))
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 기록 {r['ai_id']}")
-            st.markdown(ui.points_html(pt_row, ag_names, final), unsafe_allow_html=True)
-            # ⑪ 관계 위험의 상대 대리점이 다른 결재에 있으면 그 결재와 상태를 안내 (처리가 엇갈리지 않게)
+            # ⑪ 관계 위험의 상대 대리점이 다른 결재에 있으면, 그 항목 아래 한 줄로 결재와 상태를 안내 (처리가 엇갈리지 않게)
             pt_items = json.loads(pt_row["findings_json"]) if pt_row and pt_row["status"] in ("AI", "저장한 답") else []
             pt_hist = json.loads(pt_row["facts_json"]) if pt_row else {}
+            links, jumps = {}, []
             for f_ in [x for x in pt_items if x.get("kind") == "관계 위험"]:
                 row_ = next((x for x in pt_hist.get("대리점 이력", []) if x["대리점"] == f_["agency"]), {})
                 for pair in row_.get("관계 후보", []):
@@ -451,25 +451,15 @@ elif page == PAGES[1]:
                     held = s.one("SELECT 1 FROM work_claim l JOIN work_item w ON w.work_id=l.work_id WHERE l.rebate_id=? "
                                  "AND w.kind='소명요청'", (oc["rebate_id"],))
                     state = "보류됨(소명 중)" if held else (o["decision"] or "결재 전")
-                    same_ = "·".join({"대표자": "대표자 이름"}.get(x, x) for x in pair.get("같은 항목", [])) or "식별정보 1개"
-                    same_ += "이" if (ord(same_[-1]) - 0xAC00) % 28 else "가"  # 받침 있으면 '이' (대표자 이름이 / 주소가)
-                    st_word = {"채권협의대기": "채권 협의 대기", "승인대기": "결재 대기", "소명대기": "소명 대기",
-                               "지급예정": "지급 예정", "조건이행대기": "조건 확인 대기"}.get(oc["status"], oc["status"])
                     other_nm = ag_names.get(other, other)
-                    st.markdown(
-                        '<div class="w-ai" style="border-left:4px solid #8a6fdf;padding:8px 12px;margin-bottom:6px">'
-                        f'<div><b>🔗 {ui.esc(same_)} 같은 대리점 · 다른 결재</b></div>'
-                        f'<div style="margin:4px 0">{ui.who(f_["agency"], ag_names)} <span class="w-small">(이 결재)</span>'
-                        f' &nbsp;↔&nbsp; {ui.who(other, ag_names)}</div>'
-                        f'<div class="w-small">{ui.esc(other_nm)}은(는) <b>{ui.esc(ui.readable(o["title"]))}</b>에 있습니다'
-                        f' <span style="color:#9a9a95">{ui.esc(o["work_id"])}</span></div>'
-                        f'<div style="margin-top:4px">결재 {ui.chip(state, "yel" if state == "결재 전" else "gry")}'
-                        f'장려금 {ui.chip(st_word, "gry")}</div>'
-                        '<div class="w-small" style="margin-top:4px">두 곳을 같은 기준으로 처리할지 함께 보세요. '
-                        '결정은 결재마다 따로 합니다.</div></div>',
-                        unsafe_allow_html=True)
-                    if st.button(f"{other_nm} 결재 열기 →", key=f"pair-{wid}-{other}"):
-                        go(PAGES[1], work=o["work_id"])
+                    links.setdefault(f_["agency"], []).append(
+                        f'상대 {ui.who(other, ag_names)} → {ui.esc(ui.readable(o["title"]))} '
+                        f'<span style="color:#9a9a95">{ui.esc(o["work_id"])}</span> · {ui.esc(state)}')
+                    jumps.append((other_nm, other, o["work_id"]))
+            st.markdown(ui.points_html(pt_row, ag_names, final, links), unsafe_allow_html=True)
+            for other_nm, other, owid in jumps:
+                if st.button(f"🔗 {other_nm} 결재 열기", key=f"pair-{wid}-{other}", type="tertiary"):
+                    go(PAGES[1], work=owid)
         elif j and j.get("report"):  # C4 사후검토: AI 사후검토 보고서 (원본, 수정 불가)
             rep = j["report"]
             st.markdown(
