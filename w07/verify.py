@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-PROMPT_VERSION = "v8-20261122"  # v6: 증빙 불일치 회차 기준(G44), v7: 사후검토(C4), v8: 미확인 사실 단정 검사  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
+PROMPT_VERSION = "v9-20261124"  # v9: 사후검토 요약체  # v6: 증빙 불일치 회차 기준(G44), v7: 사후검토(C4), v8: 미확인 사실 단정 검사  # 지시문·검사 규칙을 바꾸면 올린다 (같은 입력 저장 답 재사용 키)
 
 # 권고 엄격도 순위: 숫자가 클수록 엄격하다. 규칙 결과(바닥선)보다 느슨한 권고는 받지 않는다.
 RANK = {

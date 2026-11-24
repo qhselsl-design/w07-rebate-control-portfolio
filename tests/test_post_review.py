@@ -78,7 +78,7 @@ class TestCreate(unittest.TestCase):
     def test_ai_report(self):
         r, j = review(self.s)
         self.assertEqual((r["recommendation"], r["verdict"]), ("추가 확인 요청", "통과"))  # 회신 전: 확인 먼저
-        self.assertIn("승인 당시 관련자였는지는 확인할 수 없습니다", j["summary"])
+        self.assertIn("승인 당시 관련자 여부 확인 불가", j["summary"])  # 11/24 요약체
         rep = j["report"]
         self.assertEqual(len(rep["건별·월별"]), 5)
         self.assertIn("영업지원팀 결재", rep["원인 분석"][0])

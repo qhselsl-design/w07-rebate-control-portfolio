@@ -287,7 +287,7 @@ class TestUnknownFacts(unittest.TestCase):
             with self.subTest(wid):
                 self.assertTrue(next(c for c in v["checks"] if c["name"] == self.NAME)["ok"])
         rep = self.PR_GOOD["report"]
-        self.assertIn("확인할 수 없습니다(D3)", " ".join(rep["원인 분석"]))
+        self.assertIn("확인 불가(D3)", " ".join(rep["원인 분석"]))  # 11/24 요약체
         self.assertNotIn("볼 수 없었습니다", " ".join(rep["원인 분석"]))
 
 
