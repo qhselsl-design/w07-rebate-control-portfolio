@@ -385,7 +385,7 @@ def points_html(row, names: dict | None = None, final: dict | None = None, links
             f'<div class="e">근거: {emph(named(f["evidence"], names))}</div>'
             + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(named(f.get("same_person_why", ""), names))}</div>'
                if f.get("same_person") else "")
-            + f'<div class="e">확인 필요: {esc(named(f.get("check", ""), names))}</div>'
+            + f'<div class="e">확인 필요: {esc(re.sub(r"\s*필요\s*$", "", named(f.get("check", ""), names)))}</div>'
             + "".join(f'<div class="e">🔗 {x}</div>' for x in (links or {}).get(f["agency"], []))
             + (f'<div class="e">{chip("AI 추천: " + STAGE_WORDS[rec[f["agency"]]["stage"]] + (" — " + rec[f["agency"]]["condition"] if rec[f["agency"]].get("condition") else ""), STAGE_COLOR[rec[f["agency"]]["stage"]])}</div>'
                if f["agency"] in rec else "")
