@@ -40,6 +40,9 @@ CSS = """
 .w-pt .sum svg, .w-pt .ic svg { width:14px; height:14px; stroke:#5f5e5a; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 .w-pt .row { display:flex; gap:12px; padding:10px 0; border-top:1px solid #e4e2dc; }
 .w-pt .row:first-of-type { border-top:none; }
+.w-pt .row { padding:7px 0; } .w-pt details > summary { cursor:pointer; list-style:none; } .w-pt details > summary::-webkit-details-marker { display:none; }
+.w-pt .more { font-size:0.78rem; color:#8a8a85; margin-left:6px; } .w-pt details[open] .more { display:none; }
+.w-ai details.rb > summary { cursor:pointer; }
 .w-pt .ic { flex:0 0 30px; height:30px; border-radius:6px; background:#e8e6df; display:flex; align-items:center; justify-content:center; }
 .w-pt .ic svg { width:17px; height:17px; }
 .w-pt .k { font-size:0.78rem; color:#6b6a65; letter-spacing:0.02em; }
@@ -468,17 +471,21 @@ def points_html(row, names: dict | None = None, final: dict | None = None, links
                 f'<span class="n">{len(items)}건</span>'
                 + "".join(f'<span class="sum">{KIND_ICON.get(k, KIND_ICON["기타"])}{esc(k)} {n}</span>' for k, n in counts.items())
                 + '<span class="w-small">참고용 · 결정은 담당자</span></div>')
+        # 11/24: 항목마다 한 줄(종류·대리점·AI 추천·핵심 한 문장)만 보이고, 근거·동일인 판단·확인 필요는 눌러서 펼친다.
+        # 관련 결재 링크(🔗)는 처리가 엇갈리지 않게 접지 않는다.
         body = "".join(
-            f'<div class="row"><div class="ic">{KIND_ICON.get(f.get("kind"), KIND_ICON["기타"])}</div><div>'
-            f'<div class="k">{esc(f.get("kind", "기타"))}{who(f["agency"], names)}</div>'
-            f'<div class="p">{emph(named(f["point"], names))}</div>'  # 11/23: 확인 방법도 보여 준다(소명·채권관리팀 확인으로 이어지게)
+            f'<div class="row"><div class="ic">{KIND_ICON.get(f.get("kind"), KIND_ICON["기타"])}</div><div style="flex:1">'
+            f'<details><summary>'
+            f'<div class="k">{esc(f.get("kind", "기타"))}{who(f["agency"], names)} '
+            + (chip("AI 추천: " + STAGE_WORDS[rec[f["agency"]]["stage"]] + (" — " + rec[f["agency"]]["condition"] if rec[f["agency"]].get("condition") else ""), STAGE_COLOR[rec[f["agency"]]["stage"]])
+               if f["agency"] in rec else "")
+            + f'</div><div class="p">{emph(named(f["point"], names))}<span class="more">근거 ▸</span></div></summary>'
             f'<div class="e">근거: {emph(named(f["evidence"], names))}</div>'
             + (f'<div class="e"><b>{esc(f["same_person"])}</b> — {emph(named(f.get("same_person_why", ""), names))}</div>'
                if f.get("same_person") else "")
             + f'<div class="e">확인 필요: {esc(re.sub(r"\s*필요\s*$", "", named(f.get("check", ""), names)))}</div>'
+            + '</details>'
             + "".join(f'<div class="e">🔗 {x}</div>' for x in (links or {}).get(f["agency"], []))
-            + (f'<div class="e">{chip("AI 추천: " + STAGE_WORDS[rec[f["agency"]]["stage"]] + (" — " + rec[f["agency"]]["condition"] if rec[f["agency"]].get("condition") else ""), STAGE_COLOR[rec[f["agency"]]["stage"]])}</div>'
-               if f["agency"] in rec else "")
             + '</div></div>' for f in items)
     else:  # 찾은 점이 없어도 머리 모양은 같게
         head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b><span class="n">0건</span>'
@@ -524,6 +531,19 @@ def rule_situation(facts: dict) -> list[str]:
     if any(g.get("gap_count") for g in facts.get("groups") or []):
         out.append("1~5월 같은 그룹 권한 미달 지급 (현재 마스터 기준, 승인 당시 관계는 확인 불가)")
     return out or ["규칙에 걸린 표시 없음"]
+
+
+def rule_short(line: str) -> str:
+    """규칙 상황 한 줄을 요약 줄용 짧은 말로 (11/24)."""
+    m = re.match(r"관련자 그룹 \S+ 합산 (\S+)", line)
+    if m:
+        return f"관련자 합산 {m.group(1)}"
+    for head, short in (("다른 대리점 계좌로 입금한 정황", "입금 정황"), ("90일 초과 연체 채권", "90일 초과 연체"),
+                        ("1~5월 같은 그룹 권한 미달", "1~5월 권한 미달 지급"), ("대리점 정보 변경 후 소명 전", "정보 변경 소명 전")):
+        if line.startswith(head):
+            return short + line[len(head):] if head.startswith(("다른", "90일")) else short
+    m = re.match(r"소명 불인정 (\d+건)", line)
+    return f"소명 불인정 {m.group(1)}" if m else line
 
 
 def evidence_for(line: str) -> str:

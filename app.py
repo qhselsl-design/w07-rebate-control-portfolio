@@ -483,24 +483,34 @@ elif page == PAGES[1]:
             # 담당자에게는 '어떤 상황이라 이 추천인지'만. 규칙 문장 전체는 아래 접기에
             rec = j["recommendation"]
             marked = set(ui.risk_lines(facts, risk)) if risk else set()  # 상신 단계에서 직접 판단 사유가 되는 줄
+            # 11/24: 한 줄 요약만 보이고, 규칙별 필요 증빙·추천 이유·규칙 판단 근거는 한 번에 접어 둔다 (결정 칸까지 스크롤 줄이기)
+            sit = ui.rule_situation(facts)
+            rule_li = "".join(
+                f"<li>{ui.esc(x)}" + (" <span class=w-small>· 영업임원 확인 사유</span>" if stage == "상신" and x in marked else "")
+                + (f"<div class=w-small>필요 증빙: {ui.esc(ui.evidence_for(x))}</div>" if ui.evidence_for(x) else "") + "</li>"
+                for x in sit)
+            md = lambda s_: ui.esc(s_)
+            basis = ("".join(f"<li>{md(b)}</li>" for b in bullets if b))
+            extra = ""
+            if brief:
+                if brief.get("왜 왔는지"):
+                    extra += f"<div><b>왜 왔는지</b> — {md(brief['왜 왔는지'])}</div>"
+                if brief.get("연결 경로"):
+                    extra += "<div><b>연결 경로</b></div><ul>" + "".join(f"<li>{md(x)}</li>" for x in brief["연결 경로"]) + "</ul>"
+            if j.get("counter"):
+                extra += "<div><b>반대 해석</b></div><ul>" + "".join(f"<li>{md(x)}</li>" for x in j["counter"]) + "</ul>"
+            if j.get("limits"):
+                extra += "<div><b>자료 한계</b></div><ul>" + "".join(f"<li>{md(x)}</li>" for x in j["limits"]) + "</ul>"
+            short = " · ".join(ui.rule_short(x) for x in sit)
             st.markdown(
-                f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>시스템 규칙 추천: {ui.esc(rec)}</b>'
-                f'<ul>{"".join(f"<li>{ui.esc(x)}" + (" <span class=w-small>· 영업임원 확인 사유</span>" if stage == "상신" and x in marked else "") + (f"<details><summary class=w-small>필요 증빙</summary><div class=w-small>{ui.esc(ui.evidence_for(x))}</div></details>" if ui.evidence_for(x) else "") + "</li>" for x in ui.rule_situation(facts))}</ul>'
-                f'<div class="w-small" style="margin-top:4px">{ui.esc(ui.rule_why(facts, rec))}</div></div>',
+                f'<div class="w-ai" style="border-left:4px solid #8a8a85"><details class="rb"><summary>'
+                f'<b>시스템 규칙 추천: {ui.esc(rec)}</b> <span class="w-small">{ui.esc(short)} ▸</span></summary>'
+                f'<ul>{rule_li}</ul>'
+                f'<div class="w-small" style="margin-top:4px">{ui.esc(ui.rule_why(facts, rec))}</div>'
+                f'<div style="margin-top:8px"><b>규칙 판단 근거</b></div><ul>{basis}</ul>{extra}'
+                f'<div class="w-small">근거 규칙 {ui.esc(", ".join(j["rules"]))} · 기록 {ui.esc(r["ai_id"])}</div>'
+                f'</details></div>',
                 unsafe_allow_html=True)
-            # '선택지별 결과'는 화면에서 뺐다(추천 이유 한 줄과 결재 흐름으로 충분)
-            with st.expander("규칙 판단 근거"):
-                st.markdown("\n".join(f"- {b}" for b in bullets if b))
-                if brief:
-                    if brief.get("왜 왔는지"):
-                        st.markdown(f"**왜 왔는지** — {brief['왜 왔는지']}")
-                    if brief.get("연결 경로"):
-                        st.markdown("**연결 경로**\n" + "\n".join(f"- {x}" for x in brief["연결 경로"]))
-                if j.get("counter"):
-                    st.markdown("**반대 해석**\n" + "\n".join(f"- {t}" for t in j["counter"]))
-                if j.get("limits"):
-                    st.markdown("**자료 한계**\n" + "\n".join(f"- {t}" for t in j["limits"]))
-                st.caption(f"근거 규칙 {', '.join(j['rules'])} · 기록 {r['ai_id']}")
             # ⑪ 관계 위험의 상대 대리점이 다른 결재에 있으면, 그 항목 아래 한 줄로 결재와 상태를 안내 (처리가 엇갈리지 않게)
             pt_items = json.loads(pt_row["findings_json"]) if pt_row and pt_row["status"] in ("AI", "저장한 답") else []
             pt_hist = json.loads(pt_row["facts_json"]) if pt_row else {}
@@ -526,8 +536,7 @@ elif page == PAGES[1]:
                     # 11/24: 이동 링크를 항목 안에 (주소 바로가기: ?page=2&work=…&role=… 로 새로 열림)
                     href = f'?page=2&work={o["work_id"]}&role={role}'
                     links.setdefault(f_["agency"], []).append(
-                        f'상대 {ui.who(other, ag_names)} → {ui.esc(ui.readable(o["title"]))} '
-                        f'<span style="color:#9a9a95">{ui.esc(o["work_id"])}</span> · {ui.esc(state)} · '
+                        f'상대 {ui.who(other, ag_names)} → {ui.esc(ui.readable(o["title"]))} · {ui.esc(state)} · '
                         f'<a href="{href}" target="_self">{ui.esc(other_nm)} 결재 열기 →</a>')
             st.markdown(ui.points_html(pt_row, ag_names, final, links), unsafe_allow_html=True)
         elif j and j.get("report"):  # C4 사후검토: AI 사후검토 보고서 (원본, 수정 불가)
