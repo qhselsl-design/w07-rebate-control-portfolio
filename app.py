@@ -415,7 +415,7 @@ elif page == PAGES[1]:
             marked = set(ui.risk_lines(facts, risk)) if risk else set()  # 상신 단계에서 직접 판단 사유가 되는 줄
             st.markdown(
                 f'<div class="w-ai" style="border-left:4px solid #8a8a85"><b>시스템 규칙 추천: {ui.esc(rec)}</b>'
-                f'<ul>{"".join(f"<li>{ui.esc(x)}" + (" <span class=w-small>· 영업임원 확인 사유</span>" if stage == "상신" and x in marked else "") + (f"<div class=w-small>필요 증빙: {ui.esc(ui.evidence_for(x))}</div>" if ui.evidence_for(x) else "") + "</li>" for x in ui.rule_situation(facts))}</ul>'
+                f'<ul>{"".join(f"<li>{ui.esc(x)}" + (" <span class=w-small>· 영업임원 확인 사유</span>" if stage == "상신" and x in marked else "") + (f"<details><summary class=w-small>필요 증빙</summary><div class=w-small>{ui.esc(ui.evidence_for(x))}</div></details>" if ui.evidence_for(x) else "") + "</li>" for x in ui.rule_situation(facts))}</ul>'
                 f'<div class="w-small" style="margin-top:4px">{ui.esc(ui.rule_why(facts, rec))}</div></div>',
                 unsafe_allow_html=True)
             # '선택지별 결과'는 화면에서 뺐다(추천 이유 한 줄과 결재 흐름으로 충분)
