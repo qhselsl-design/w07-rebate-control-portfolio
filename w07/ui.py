@@ -444,13 +444,16 @@ STAGE_COLOR = {1: "gry", 2: "yel", 3: "red"}
 
 
 def final_html(fn: dict, model: str = "", names: dict | None = None) -> str:
-    """AI가 규칙 결과·위험을 읽고 낸 최종 추천. 코드가 바닥선·처리 상한으로 맞춘 뒤의 값이며, 결정은 사람이 한다."""
-    rows = "".join(
-        f'<li>{chip(STAGE_WORDS[i["stage"]] + (": " + i["condition"] if i.get("condition") else ""), STAGE_COLOR[i["stage"]])}'
-        f'{who(i["agency"], names)} <span class="w-small">· {esc(i.get("kind") or "")}</span></li>'
-        for i in fn.get("items", []))
-    adj = ("<div class='w-small'>코드가 맞춘 것: " + esc(" / ".join(fn["adjust"])) + "</div>") if fn.get("adjust") else ""
+    """AI가 규칙 결과·위험을 읽고 낸 최종 추천. 코드가 바닥선·처리 상한으로 맞춘 뒤의 값이며, 결정은 사람이 한다.
+    11/24: 대리점별 처리는 아래 'AI가 찾은 확인할 점'에만 보이고, 여기서는 결정·이유·건별 처리 요약만."""
+    counts: dict[int, int] = {}
+    for i in fn.get("items", []):
+        counts[i["stage"]] = counts.get(i["stage"], 0) + 1
+    summary = (" ".join(chip(f"{STAGE_WORDS[k]} {n}곳", STAGE_COLOR[k]) for k, n in sorted(counts.items(), reverse=True))
+               + '<span class="w-small"> → 아래 확인할 점에서 대리점별로 보기</span>') if counts else         '<span class="w-small">건별로 다르게 처리할 건 없음</span>'
+    adj = (f'<details style="margin-top:4px"><summary class="w-small">코드가 맞춘 것 {len(fn["adjust"])}건</summary>'
+           + "".join(f'<div class="w-small">· {esc(a)}</div>' for a in fn["adjust"]) + "</details>") if fn.get("adjust") else ""
     return (f'<div class="w-ai" style="border-left:4px solid #2f6fdf"><b>AI 최종 추천: {esc(fn["decision"])}</b> '
             f'<span class="w-small">규칙 추천 {esc(fn.get("rule", ""))}이 바닥선 · {esc(model)} · 결정은 담당자</span>'
             + (f'<div style="margin-top:4px">{esc(fn.get("why", ""))}</div>' if fn.get("why") else "")
-            + (f'<ul>{rows}</ul>' if rows else '<div class="w-small">건별로 다르게 처리할 건 없음</div>') + adj + "</div>")
+            + f'<div style="margin-top:4px">건별 처리: {summary}</div>' + adj + "</div>")
