@@ -178,6 +178,30 @@ def show_flash() -> None:
 # ------------------------------------------------------------------ 데이터
 s = session.build()
 today = s.processor.today
+# 11/24: 화면에 쓰는 모든 글(markdown·caption·info·warning·success·error)에서 대리점 번호 → 상호.
+# 저장값·AI 원문·내려받는 문서는 번호 그대로. 상호 옆 작은 번호는 다른 하이픈(‑)이라 바뀌지 않는다.
+from streamlit.delta_generator import DeltaGenerator as _DG
+if not getattr(_DG, "_w07_named", False):
+    import sys as _sys
+
+    def _nm(body):  # 매번 최신 w07.ui를 쓴다 (서버가 ui.py를 다시 읽어도 이름 목록이 맞게)
+        u = _sys.modules.get("w07.ui")
+        return u.named(body, u.NAMES) if (u and isinstance(body, str)) else body
+
+    def _named_out(fn):
+        def wrapped(self, body, *a, **k):
+            return fn(self, _nm(body), *a, **k)
+        return wrapped
+    for _n in ("markdown", "caption", "info", "warning", "success", "error"):
+        setattr(_DG, _n, _named_out(getattr(_DG, _n)))
+        _bound = getattr(st, _n)  # st.markdown 등은 시작 때 묶인 함수라 따로 감싼다
+        setattr(st, _n, (lambda f: (lambda body, *a, **k: f(_nm(body), *a, **k)))(_bound))
+    _DG._w07_named = True
+# 11/24: 화면 글 속 대리점 번호 → 상호 (정정 반영한 현재 이름). ui.esc·ui.readable이 이 목록으로 바꿔 보여 준다
+ui.NAMES.clear()
+for a_ in sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a: a.valid_from):
+    if a_.valid_from <= today:
+        ui.NAMES[a_.agency_id] = a_.name
 st.session_state.setdefault("page", PAGES[0])
 st.session_state.update(st.session_state.pop("_goto", {}))  # go()로 요청한 이동 반영
 if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work=AP-0003&role=영업임원&scene=S1-3 예외 결재
@@ -200,8 +224,10 @@ with st.sidebar:
     role = st.selectbox("역할", ROLES, key="role", label_visibility="collapsed")
     mine = [w for w in s.open_works() if w["assignee"] == role]
     st.caption(f"{role}의 할 일 **{len(mine)}건**")
+    side_names = {a_.agency_id: a_.name for a_ in session.dataset().agencies}
     for w in mine[:6]:
-        if st.button(ui.readable(w['title'])[:24], key=f"mine-{w['work_id']}", width="stretch"):
+        if st.button(ui.short_title(w, side_names), key=f"mine-{w['work_id']}", width="stretch",
+                     help=ui.readable(w["title"])):
             go(PAGES[1], work=w["work_id"])
     st.divider()
     menus = MENU + ROLE_MENU.get(role, [])
@@ -377,7 +403,13 @@ elif page == PAGES[1]:
         st.markdown(f'<div class="w-flow">결재선: {" → ".join(ui.esc(x) for x in steps)}</div>', unsafe_allow_html=True)
 
     # ---------- 결정 상자: 질문 + 결과 + AI 추천(원본 브리핑) + 사람 의견 + 결정
+    # 대리점 상호 (화면 표시용, 정정 반영한 현재 값). AI에는 보내지 않는다(G35)
+    ag_names = {}
+    for a_ in sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a: a.valid_from):
+        if a_.valid_from <= today:
+            ag_names[a_.agency_id] = a_.name
     q, consequence = ui.question(w, n, amt)
+    q = ui.named(q, ag_names)  # 11/24: 질문 속 대리점 번호(D-011 등) → 상호
     r = ai_of(s, wid)
     j = json.loads(r["raw_json"]) if r else None
     v = json.loads(r["verify_json"]) if r else None
@@ -389,11 +421,6 @@ elif page == PAGES[1]:
     # 11/23 G46: AI 최종 추천 (규칙 결과를 읽고 결정·건별 단계 추천, 코드가 바닥선·처리 상한으로 맞춤)
     pt_row = s.one("SELECT * FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))         if kind == WorkKind.승인 else None
     final = (json.loads(pt_row["final_json"] or "{}") if pt_row and pt_row["status"] in ("AI", "저장한 답") else {})
-    # 대리점 상호 (화면 표시용, 정정 반영한 현재 값). AI에는 보내지 않는다(G35)
-    ag_names = {}
-    for a_ in sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a: a.valid_from):
-        if a_.valid_from <= today:
-            ag_names[a_.agency_id] = a_.name
     if final.get("decision"):
         rec_name = "AI 최종 추천"
     with st.container(border=True):
@@ -766,7 +793,7 @@ elif page == PAGES[1]:
                     if prev and getattr(prev, k) != getattr(a, k):
                         st.markdown(f'{nm} <span class="w-old">{ui.esc(getattr(prev, k))}</span><br>'
                                     f'<b>{ui.esc(getattr(a, k))}</b>', unsafe_allow_html=True)
-                st.caption(f"{a.agency_id} · 변경 {ev_row['occurred_at'] if ev_row else '-'} · 적용 {a.valid_from}")
+                st.caption(f"{ui.NAMES.get(a.agency_id, a.agency_id)} ({a.agency_id.replace('-', '‑')}) · 변경 {ev_row['occurred_at'] if ev_row else '-'} · 적용 {a.valid_from}")
         elif "offset" in d:
             st.markdown('<div class="w-small">대리점별 상계 계산 (R7)</div>', unsafe_allow_html=True)
             st.dataframe(pd.DataFrame([{"대리점": k, **{kk: ui.man(vv) for kk, vv in val.items()}}

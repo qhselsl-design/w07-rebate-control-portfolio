@@ -53,8 +53,12 @@ YELLOW = {"조건부승인", "추가자료요청", "관계해소상신"}
 RED = {"반려", "불인정", "미이행", "보류", "관계해소불인정"}
 
 
+NAMES: dict = {}  # 11/24: 화면에 쓰는 대리점 상호 (app.py가 채움). 비어 있으면 번호 그대로
+
+
 def esc(t) -> str:
-    return html.escape(str(t))
+    """화면 표시용 이스케이프. 글 속 대리점 번호(D-011 등)는 상호로 바꿔 보여 준다(저장값·AI 원문은 번호 그대로)."""
+    return html.escape(named(str(t), NAMES))
 
 
 def chip(text, color: str = "gry") -> str:
@@ -155,7 +159,7 @@ _KIND_WORD = {"AP": "결재", "IQ": "소명", "CO": "채권 협의", "PR": "사�
 def readable(text: str) -> str:
     """화면용 이름 (11/23): 저장된 제목·번호는 그대로 두고 보여 줄 때만 바꾼다.
     G-01 → 관련자 그룹 1, 2026-06 → 6월, 제목 앞의 작업 번호 → 무엇의 작업인지."""
-    t = _GID.sub(lambda m: f"관련자 그룹 {int(m.group(1))} ·", text or "")
+    t = _GID.sub(lambda m: f"관련자 그룹 {int(m.group(1))} ·", named(text or "", NAMES))
     t = _YM.sub(lambda m: f"{int(m.group(1))}월", t)
     t = re.sub(r"^((?:AP|IQ|CO|PR|CD|ES)-\d{4})\s*", lambda m: _KIND_WORD[m.group(1)[:2]] + " ", t)
     t = _WID.sub(lambda m: _KIND_WORD[m.group(0)[:2]], t)
@@ -167,6 +171,35 @@ def readable(text: str) -> str:
 def name(w) -> str:
     """작업 이름 + 작게 붙일 번호 (목록·선택 상자용)."""
     return f"{readable(w['title'])} · {w['work_id']}"
+
+
+def short_title(w, names: dict | None = None) -> str:
+    """사이드바 할 일 버튼용 짧은 이름 (11/24). 잘리지 않게 핵심만: 무엇 · 누구 · 몇 건. 전체 이름은 버튼 도움말에."""
+    d = detail(w)
+    kind = WorkKind(w["kind"])
+    grp = lambda g: f"그룹 {int(g.split('-')[1])}" if g and g.startswith("G-") else (g or "")
+    who = grp(d.get("group")) or (names or {}).get(d.get("agency"), d.get("agency", ""))
+    n = re.search(r"\((\d+)건\)", w["title"] or "")
+    cnt = f" {n.group(1)}건" if n else ""
+    month = re.search(r"20\d\d-(\d\d)", w["title"] or "")
+    mon = f"{int(month.group(1))}월 " if month else ""
+    if kind == WorkKind.승인:
+        what = "정상 일괄 승인" if "정상 일괄" in w["title"] else "예외 승인" if "예외" in w["title"] else "임원 승인"
+        if "재승인" in w["title"]:
+            what = what.replace("승인", "재승인")
+        g = re.search(r"G-\d+", w["title"] or "")
+        return f"{grp(g.group(0)) + ' ' if g else ''}{mon}{what}{cnt}".strip()
+    if kind == WorkKind.소명요청:
+        state = "회신 검토" if replied(d) else "회신 대기"
+        return f"{who} 소명 {state}".strip()
+    if kind == WorkKind.사후검토:
+        return f"{grp(d.get('group')) or '지급분'} 사후검토{cnt}".strip()
+    if kind == WorkKind.조건이행:
+        c = (w["condition"] or "").replace("채권관리팀 ", "")
+        return f"조건 확인: {c if len(c) <= 14 else c[:13].rstrip() + '…'}"
+    if kind == WorkKind.채권협의:
+        return f"{mon}채권 협의{cnt}".strip()
+    return f"기한 경과 처리: {who}".strip() if d.get("type") != "관계해소" else f"{who} 관계 해소 확인".strip()
 
 
 def headline(w) -> str:
@@ -234,7 +267,9 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
     if kind == WorkKind.소명요청:
         who, typ = d.get("agency", ""), d.get("type", "")
         if d.get("group"):
-            who, typ = f"{d['group']} 그룹({', '.join(d.get('members', []))})", "합본 소명"
+            g = d["group"]
+            gname = f"관련자 그룹 {int(g.split('-')[1])}" if g.startswith("G-") else f"{g} 그룹"
+            who, typ = f"{gname}({', '.join(d.get('members', []))})", "합본"  # 화면에서 번호 → 상호 (app.py named)
         if not replied(d):
             return (f"{who}에 보낸 {typ} 소명 요청 — 회신을 기다리는 중입니다",
                     "회신은 ③ 사건 입력 → 소명 회신 접수에서 받습니다. 기한까지 회신이 없으면 기한경과로 상위자에게 올라가고, "
@@ -347,8 +382,9 @@ def who(aid: str, names: dict | None) -> str:
     """대리점 번호 + 상호 (11/23: 확인할 점에서 어떤 거래처인지 보이게). 상호는 화면에만, AI에는 보내지 않음(G35)."""
     nm = (names or {}).get(aid)
     if not nm:
-        return f'<b>{esc(aid)}</b>'
-    return f'<b>{esc(nm)}</b> <span style="font-size:0.75em;color:#9a9a95">{esc(aid)}</span>'  # 번호는 작고 흐리게(11/23)
+        return f'<b>{html.escape(aid)}</b>'
+    return (f'<b>{html.escape(nm)}</b> <span style="font-size:0.75em;color:#9a9a95">'
+            f'{html.escape(aid.replace("-", "‑"))}</span>')  # 번호는 작고 흐리게 (‑: 상호로 다시 바뀌지 않게)
 
 
 def points_html(row, names: dict | None = None, final: dict | None = None, links: dict | None = None) -> str:
