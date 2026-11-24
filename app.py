@@ -375,17 +375,42 @@ if page == PAGES[0]:
 # ------------------------------------------------------------------ ② 결재·작업 (시안 2)
 elif page == PAGES[1]:
     works = s.q("SELECT * FROM work_item ORDER BY CASE WHEN status IN ('열림','검토중','기한경과') THEN 0 ELSE 1 END, work_id")
-    ids = [w["work_id"] for w in works]
-    if not ids:
+    all_ids = [w["work_id"] for w in works]
+    if not all_ids:
         st.info("작업이 없습니다.")
         st.stop()
+    # 11/24: 선택 상자에는 지금 부서가 할 일(열린 작업)만. 처리한 일·다른 부서 일은 아래 접힌 칸에서 연다
+    role_now = st.session_state.get("role")
+    ids = [w["work_id"] for w in works if w["assignee"] == role_now and WorkStatus(w["status"]) in OPEN_WORK]
+    cur = st.session_state.get("work")
+    if cur in all_ids and cur not in ids:
+        ids = [cur] + ids  # 링크·접힌 칸에서 연 작업은 맨 위에 함께 보인다
+    if not ids:
+        ids = [all_ids[0]]
     if st.session_state.get("work") not in ids:
         st.session_state.work = ids[0]
+    by_id = {w["work_id"]: w for w in works}
     top = st.columns([1, 4], vertical_alignment="center")
     if top[0].button("← 할 일 목록"):
         go(PAGES[0])
     wid = top[1].selectbox("작업", ids, key="work", label_visibility="collapsed",
-                           format_func=lambda x: next(f"{ui.name(w)} [{w['status']}]" for w in works if w["work_id"] == x))
+                           format_func=lambda x: (ui.name(by_id[x]) + ("" if by_id[x]["assignee"] == role_now and WorkStatus(by_id[x]["status"]) in OPEN_WORK
+                                                                  else f" [{by_id[x]['status']} · {by_id[x]['assignee']}]")))
+    done_mine = [w for w in works if w["assignee"] == role_now and WorkStatus(w["status"]) not in OPEN_WORK]
+    others = [w for w in works if w["assignee"] != role_now]
+    with st.expander(f"다른 작업 보기 — 우리 부서가 처리한 일 {len(done_mine)}건 · 다른 부서 일 {len(others)}건"):
+        t1, t2 = st.tabs([f"처리한 일 ({len(done_mine)})", f"다른 부서 일 · 열람 ({len(others)})"])
+        for tab, rows_, tag in ((t1, done_mine, "done"), (t2, others, "oth")):
+            with tab:
+                if not rows_:
+                    st.caption("없습니다.")
+                for x in rows_:
+                    c1, c2 = st.columns([6, 1], vertical_alignment="center")
+                    c1.markdown(f'{ui.status_chip(x["status"])} {ui.esc(ui.readable(x["title"]))}'
+                                + (f' <span class="w-small">· 담당 {ui.esc(x["assignee"])}</span>' if tag == "oth" else ""),
+                                unsafe_allow_html=True)
+                    if c2.button("열기", key=f"{tag}-{x['work_id']}", width="stretch"):
+                        go(PAGES[1], work=x["work_id"])
     w = s.work(wid)
     d = json.loads(w["detail"])
     kind = WorkKind(w["kind"])
