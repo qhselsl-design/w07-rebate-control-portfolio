@@ -314,7 +314,7 @@ with head[0]:
         st.caption("&nbsp;")
 with head[1]:
     text = SCENE_TEXT[scene]
-    if text:
+    if text and scene != "표지":  # 11/24: 표지 장면 설명 상자는 화면에 띄우지 않는다
         st.info(f"**{scene}**  \n{text}")
 show_flash()
 
