@@ -433,7 +433,7 @@ elif page == PAGES[1]:
             # ⑪ 관계 위험의 상대 대리점이 다른 결재에 있으면, 그 항목 아래 한 줄로 결재와 상태를 안내 (처리가 엇갈리지 않게)
             pt_items = json.loads(pt_row["findings_json"]) if pt_row and pt_row["status"] in ("AI", "저장한 답") else []
             pt_hist = json.loads(pt_row["facts_json"]) if pt_row else {}
-            links, jumps = {}, []
+            links = {}
             for f_ in [x for x in pt_items if x.get("kind") == "관계 위험"]:
                 row_ = next((x for x in pt_hist.get("대리점 이력", []) if x["대리점"] == f_["agency"]), {})
                 for pair in row_.get("관계 후보", []):
@@ -452,14 +452,13 @@ elif page == PAGES[1]:
                                  "AND w.kind='소명요청'", (oc["rebate_id"],))
                     state = "보류됨(소명 중)" if held else (o["decision"] or "결재 전")
                     other_nm = ag_names.get(other, other)
+                    # 11/24: 이동 링크를 항목 안에 (주소 바로가기: ?page=2&work=…&role=… 로 새로 열림)
+                    href = f'?page=2&work={o["work_id"]}&role={role}'
                     links.setdefault(f_["agency"], []).append(
                         f'상대 {ui.who(other, ag_names)} → {ui.esc(ui.readable(o["title"]))} '
-                        f'<span style="color:#9a9a95">{ui.esc(o["work_id"])}</span> · {ui.esc(state)}')
-                    jumps.append((other_nm, other, o["work_id"]))
+                        f'<span style="color:#9a9a95">{ui.esc(o["work_id"])}</span> · {ui.esc(state)} · '
+                        f'<a href="{href}" target="_self">{ui.esc(other_nm)} 결재 열기 →</a>')
             st.markdown(ui.points_html(pt_row, ag_names, final, links), unsafe_allow_html=True)
-            for other_nm, other, owid in jumps:
-                if st.button(f"🔗 {other_nm} 결재 열기", key=f"pair-{wid}-{other}", type="tertiary"):
-                    go(PAGES[1], work=owid)
         elif j and j.get("report"):  # C4 사후검토: AI 사후검토 보고서 (원본, 수정 불가)
             rep = j["report"]
             st.markdown(
