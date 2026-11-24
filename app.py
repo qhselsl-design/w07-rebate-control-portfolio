@@ -477,8 +477,7 @@ elif page == PAGES[1]:
                 bullets = [x.strip() for x in j["summary"].rstrip(".").split(";") if x.strip()]
             bullets += [(f"필요 자료: {x}" if kind == WorkKind.승인 else f"확인할 점: {x}")  # 승인 건은 AI 상자 이름과 겹치지 않게
                         for x in j.get("missing_info", [])]
-        if final.get("decision"):
-            st.markdown(ui.final_html(final, pt_row["model"], ag_names), unsafe_allow_html=True)
+        # 11/24: AI 최종 추천은 따로 상자를 두지 않고 'AI가 찾은 확인할 점' 상자 맨 위에 한 줄로 (ui.points_html)
         if j and kind == WorkKind.승인:
             # 담당자에게는 '어떤 상황이라 이 추천인지'만. 규칙 문장 전체는 아래 접기에
             rec = j["recommendation"]
@@ -507,8 +506,9 @@ elif page == PAGES[1]:
                 f'<b>시스템 규칙 추천: {ui.esc(rec)}</b> <span class="w-small">{ui.esc(short)} ▸</span></summary>'
                 f'<ul>{rule_li}</ul>'
                 f'<div class="w-small" style="margin-top:4px">{ui.esc(ui.rule_why(facts, rec))}</div>'
-                f'<div style="margin-top:8px"><b>규칙 판단 근거</b></div><ul>{basis}</ul>{extra}'
-                f'<div class="w-small">근거 규칙 {ui.esc(", ".join(j["rules"]))} · 기록 {ui.esc(r["ai_id"])}</div>'
+                f'<details style="margin-top:8px"><summary><b>규칙 판단 근거</b> <span class="w-small">▸</span></summary>'
+                f'<ul>{basis}</ul>{extra}'
+                f'<div class="w-small">근거 규칙 {ui.esc(", ".join(j["rules"]))} · 기록 {ui.esc(r["ai_id"])}</div></details>'
                 f'</details></div>',
                 unsafe_allow_html=True)
             # ⑪ 관계 위험의 상대 대리점이 다른 결재에 있으면, 그 항목 아래 한 줄로 결재와 상태를 안내 (처리가 엇갈리지 않게)

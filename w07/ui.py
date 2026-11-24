@@ -491,6 +491,14 @@ def points_html(row, names: dict | None = None, final: dict | None = None, links
         head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b><span class="n">0건</span>'
                 '<span class="w-small">참고용 · 결정은 담당자</span></div>')
         body = "<div>아래 범위에서 AI가 따로 짚을 점을 찾지 못했습니다(문제가 없다는 확인은 아닙니다).</div>"
+    fin = ""
+    if (final or {}).get("decision"):
+        fin = (f'<div style="margin:0 0 10px;padding:6px 10px;background:#fff;border-left:4px solid #2f6fdf;border-radius:6px">'
+               f'<b>AI 최종 추천: {esc(final["decision"])}</b> '
+               f'<span class="w-small">규칙 추천 {esc(final.get("rule", ""))}이 바닥선 · 결정은 담당자</span>'
+               + (f'<div class="w-small" style="margin-top:2px">{esc(named(final.get("why", ""), names))}</div>' if final.get("why") else "")
+               + "</div>")
+    adj = (final or {}).get("adjust") or []
     # 11/24: 본 범위·쓰지 않은 후보·모델·기록은 한 줄 접기로 (펼치면 AI가 고르지 않은 후보가 어느 대리점인지 보임 = 안전망)
     used = {f.get("agency") for f in items}
     left = [c for c in cands if c["대리점"] not in used]
@@ -499,10 +507,11 @@ def points_html(row, names: dict | None = None, final: dict | None = None, links
                  + "".join(f'<li>{esc(c["유형"])} {who(c["대리점"], names)} — {esc(c["근거"])}</li>' for c in left) + "</ul>")
                 if left else "")
              + (f'<div class="w-small">· 숫자·번호 대조에서 뺀 AI 항목 {len(dropped)}개</div>' if dropped else "")
+             + ("".join(f'<div class="w-small">· 코드가 맞춘 것: {esc(a)}</div>' for a in adj))
              + f'<div class="w-small">· {esc(row["model"])} · 기록 {esc(row["finding_id"])}</div>')
     fold = (f'<details style="margin-top:6px"><summary class="w-small">AI가 본 범위'
             + (f' · 쓰지 않은 후보 {len(left)}건' if left else "") + f'</summary>{inner}</details>')
-    return head + body + fold + "</div>"
+    return head.replace('<div class="w-pt">', '<div class="w-pt">' + fin, 1) + body + fold + "</div>"  # 최종 추천이 맨 위
 
 
 REC_WHY = {  # 추천 한 줄 이유 (규칙 결과별 고정 문장)
