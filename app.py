@@ -244,6 +244,21 @@ with st.sidebar:
         if st.button(ui.short_title(w, side_names), key=f"mine-{w['work_id']}", width="stretch",
                      help=ui.readable(w["title"])):
             go(PAGES[1], work=w["work_id"])
+    # 11/24: 주요 기능이 아니라 접어 둔다 — 우리 부서가 처리한 일 / 다른 부서 일(열람)
+    all_w = s.q("SELECT * FROM work_item ORDER BY work_id")
+    done_mine = [w for w in all_w if w["assignee"] == role and WorkStatus(w["status"]) not in OPEN_WORK]
+    others = [w for w in all_w if w["assignee"] != role]
+    with st.expander(f"처리한 일 {len(done_mine)} · 다른 부서 일 {len(others)}"):
+        t1, t2 = st.tabs(["처리한 일", "다른 부서 · 열람"])
+        for tab, rows_, tag in ((t1, done_mine, "done"), (t2, others, "oth")):
+            with tab:
+                if not rows_:
+                    st.caption("없습니다.")
+                for x in rows_:
+                    lab = ui.short_title(x, side_names) + ("" if tag == "done" else f" · {x['assignee']}")
+                    if st.button(lab, key=f"{tag}-{x['work_id']}", width="stretch",
+                                 help=f"{ui.readable(x['title'])} [{x['status']}]"):
+                        go(PAGES[1], work=x["work_id"])
     st.divider()
     menus = MENU + ROLE_MENU.get(role, [])
     if st.session_state.page not in menus:
@@ -396,21 +411,6 @@ elif page == PAGES[1]:
     wid = top[1].selectbox("작업", ids, key="work", label_visibility="collapsed",
                            format_func=lambda x: (ui.name(by_id[x]) + ("" if by_id[x]["assignee"] == role_now and WorkStatus(by_id[x]["status"]) in OPEN_WORK
                                                                   else f" [{by_id[x]['status']} · {by_id[x]['assignee']}]")))
-    done_mine = [w for w in works if w["assignee"] == role_now and WorkStatus(w["status"]) not in OPEN_WORK]
-    others = [w for w in works if w["assignee"] != role_now]
-    with st.expander(f"다른 작업 보기 — 우리 부서가 처리한 일 {len(done_mine)}건 · 다른 부서 일 {len(others)}건"):
-        t1, t2 = st.tabs([f"처리한 일 ({len(done_mine)})", f"다른 부서 일 · 열람 ({len(others)})"])
-        for tab, rows_, tag in ((t1, done_mine, "done"), (t2, others, "oth")):
-            with tab:
-                if not rows_:
-                    st.caption("없습니다.")
-                for x in rows_:
-                    c1, c2 = st.columns([6, 1], vertical_alignment="center")
-                    c1.markdown(f'{ui.status_chip(x["status"])} {ui.esc(ui.readable(x["title"]))}'
-                                + (f' <span class="w-small">· 담당 {ui.esc(x["assignee"])}</span>' if tag == "oth" else ""),
-                                unsafe_allow_html=True)
-                    if c2.button("열기", key=f"{tag}-{x['work_id']}", width="stretch"):
-                        go(PAGES[1], work=x["work_id"])
     w = s.work(wid)
     d = json.loads(w["detail"])
     kind = WorkKind(w["kind"])
