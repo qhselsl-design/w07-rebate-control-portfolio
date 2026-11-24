@@ -16,6 +16,7 @@ from w07 import ai, attachments, config, report, session, ui
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
+from w07.engine import FLAG_AR as engine_flag_ar
 
 st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", layout="wide")
 st.markdown(ui.CSS, unsafe_allow_html=True)
@@ -580,8 +581,9 @@ elif page == PAGES[1]:
             f_dec = ("상신" if stage == "상신" else final.get("decision")) if final.get("decision") else None
             f_idx = next((k for k, c in enumerate(choices) if f_dec and ui.key(c) == ui.key(f_dec)), None)
             decision = st.radio("결정", choices, index=f_idx, horizontal=True, key=f"dec-{wid}")
-            st.caption(consequence)
-            if kind == WorkKind.승인 and "보류" in choices:  # C18 구분 기준
+            if kind != WorkKind.승인:  # 승인 결재는 아래에서 고른 결정의 결과만 한 줄로 (11/24)
+                st.caption(consequence)
+            if kind == WorkKind.승인 and decision in ("보류", "조건부 승인"):  # C18 구분 기준 (해당 결정일 때만)
                 st.caption("보류와 조건부 승인 구분: 확인 결과를 보고 다시 판단해야 하면 **보류**, 있다/없다만 확인하면 **조건부 승인**")
             check = ""
             if decision == "보류":
@@ -618,6 +620,27 @@ elif page == PAGES[1]:
             if want1 and decision and decision not in ("반려", "보류"):
                 ack = st.checkbox(f"AI 확인 표시 {len(want1)}건을 확인했습니다 ("
                                   + ", ".join(f"{i['agency']} {i.get('kind') or ''}" for i in want1) + ")", key=f"ack-{wid}")
+            if kind == WorkKind.승인 and decision:  # 고른 결정의 결과 한 줄 (지금 고른 건별 보류·조건·반려를 반영한 숫자)
+                n_all = len(claim_ids)
+                n_hold, n_rej, n_cond = len(hold), len(reject), len([r_ for r_ in item_cond if r_ not in hold])
+                ar_wait = [r_ for r_ in claim_ids if r_ not in hold and r_ not in reject and r_ not in item_cond
+                           and engine_flag_ar in (evals.get(r_, {})["flags"] or "")]
+                n_now = n_all - n_hold - n_rej - n_cond - len(ar_wait)
+                parts = []
+                if decision == "승인":
+                    parts = ([f"바로 지급예정 {n_now}곳"] if n_now else []) +([f"건별 조건 {n_cond}곳은 조건 확인 뒤 지급"] if n_cond else []) \
+                        + ([f"채권 협의 {len(ar_wait)}곳은 협의 뒤 지급"] if ar_wait else [])
+                elif decision == "조건부 승인":
+                    parts = [f"통과 {n_all - n_hold - n_rej}곳 모두 조건 이행 확인 뒤 지급 (기한 {config.CONDITION_DAYS}영업일)"]
+                elif decision == "보류":
+                    parts = ["모든 건 판단을 미루고 확인할 내용을 소명으로 물은 뒤 다시 결재", "그동안 지급 막힘"]
+                elif decision == "반려":
+                    parts = ["모든 건 지급하지 않음", "사유 필요"]
+                elif decision == "상신":
+                    parts = [f"{final_approver(w)}에게 넘어감"]
+                if decision not in ("보류", "반려"):
+                    parts += ([f"건별 보류 {n_hold}곳은 소명 요청 생성"] if n_hold else []) + ([f"반려 {n_rej}곳"] if n_rej else [])
+                st.caption("결과: " + " · ".join(parts))
             items_differ = bool(final.get("decision")) and decision not in (None, "반려", "보류") and (
                 set(hold) != set(want3) or (stage != "상신" and set(item_cond) != set(want2)))
             differs = differs or items_differ
