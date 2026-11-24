@@ -469,7 +469,10 @@ elif page == PAGES[1]:
                 f'{ui.chip("검증 " + r["verdict"], "grn" if r["verdict"] == "통과" else "yel" if r["verdict"] == "사람 확인" else "red")}'
                 f'<div style="margin-top:4px">{ui.esc(rep.get("요약", ""))}</div>'
                 f'<ul>{"".join(f"<li>{ui.esc(x)}</li>" for x in rep.get("원인 분석", []))}</ul>'
-                f'<div class="w-small">관계 확인: {ui.esc(" / ".join(rep.get("관계 확인", [])))}</div></div>',
+                f'<div class="w-small">관계 확인: {ui.esc(" / ".join(rep.get("관계 확인", [])))}</div>'
+                # 11/24: 관계 확인 요청에 실제로 나가는 증빙 목록 (사후관계확인 질문과 같음)
+                f'<details><summary class="w-small">필요 증빙</summary><div class="w-small">'
+                f'{ui.esc(", ".join(config.INQUIRY_QUESTIONS["사후관계확인"][1]))}</div></details></div>',
                 unsafe_allow_html=True)
             with st.expander(f"AI 사후검토 보고서 전체 (검증 {sum(c['ok'] for c in v['checks'])}/{len(v['checks'])} 통과)"):
                 for k in ("고정 문구", "건별·월별", "경위", "재발 방지", "권고"):

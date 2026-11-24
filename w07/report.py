@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from datetime import date
 
+from . import config
+
 
 # ---------------------------------------------------------------- 소명 요청서 (G39·C16, 대리점 발송용)
 
@@ -68,6 +70,7 @@ def post_review_report(s, wid: str) -> str:
             out.append(f"**{k}**")
             out += [f"- {x}" for x in val] if isinstance(val, list) else [val]
             out.append("")
+    out += ["**필요 증빙 (관계 확인 요청)**"] + [f"- {x}" for x in config.INQUIRY_QUESTIONS["사후관계확인"][1]] + [""]
     if j.get("counter"):
         out += ["**반대 해석**"] + [f"- {x}" for x in j["counter"]] + [""]
     if j.get("limits"):
