@@ -22,7 +22,7 @@ st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", la
 st.markdown(ui.CSS, unsafe_allow_html=True)
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당"]
-PAGES = ["① 처리필요", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
+PAGES = ["① 대기 업무", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
          "⑤ 은행 이체 결과"]
 MENU, EXTRA = PAGES[:4], PAGES[4:6]
 # 소명 질문을 화면에 보일 때 쓰는 열린 문장 (대리점·입금 번호 없이). 대리점 요청서에는 config.INQUIRY_QUESTIONS의 구체 문장이 나간다
@@ -238,7 +238,7 @@ with st.sidebar:
     st.markdown("### 👤 접속 사용자")
     role = st.selectbox("역할", ROLES, key="role", label_visibility="collapsed")
     mine = [w for w in s.open_works() if w["assignee"] == role]
-    st.caption(f"{role}의 할 일 **{len(mine)}건**")
+    st.caption(f"대기 업무 **{len(mine)}건**")
     side_names = {a_.agency_id: a_.name for a_ in session.dataset().agencies}
     for w in mine[:6]:
         if st.button(ui.short_title(w, side_names), key=f"mine-{w['work_id']}", width="stretch",
@@ -248,8 +248,8 @@ with st.sidebar:
     all_w = s.q("SELECT * FROM work_item ORDER BY work_id")
     done_mine = [w for w in all_w if w["assignee"] == role and WorkStatus(w["status"]) not in OPEN_WORK]
     others = [w for w in all_w if w["assignee"] != role]
-    with st.expander(f"처리완료 {len(done_mine)} · 타 부서 열람 {len(others)}"):
-        t1, t2 = st.tabs(["처리완료", "타 부서 열람"])
+    with st.expander(f"완료 업무 {len(done_mine)} · 타 부서 업무 {len(others)}"):
+        t1, t2 = st.tabs(["완료 업무", "타 부서 업무 (열람)"])
         for tab, rows_, tag in ((t1, done_mine, "done"), (t2, others, "oth")):
             with tab:
                 if not rows_:
@@ -323,9 +323,9 @@ if page == PAGES[0]:
     opened = s.open_works()
     mine_sorted = sorted(mine, key=lambda w: (w["due_date"] or "9999", -work_amount(s, w["work_id"])[1]))
     st.markdown(f"**{role}** · {today.month}월 {today.day}일({'월화수목금토일'[today.weekday()]})")
-    st.markdown(f"### 처리필요 {len(mine_sorted)}건")
+    st.markdown(f"### 대기 업무 {len(mine_sorted)}건")
     if not mine_sorted:
-        st.success(f"{role}이(가) 처리할 일이 없습니다. 다른 부서 작업은 아래 '전체 현황 자세히'에서 볼 수 있습니다.")
+        st.success(f"{role}의 대기 업무가 없습니다. 타 부서 업무는 아래 '전체 현황 자세히'에서 볼 수 있습니다.")
     for w in mine_sorted:
         wid_ = w["work_id"]
         n_, amt_ = work_amount(s, wid_)
@@ -341,7 +341,7 @@ if page == PAGES[0]:
         with st.container(border=True):
             c1, c2 = st.columns([6, 1], vertical_alignment="center")
             c1.markdown(f'{ui.due_chip(w["due_date"], today)} <span class="w-title">{ui.esc(ui.headline(w))}</span>'
-                        f'<div class="w-sub">할 일: {ui.esc(ui.todo(w))} · {ui.man(amt_)} ({n_}건){ai_part}</div>',
+                        f'<div class="w-sub">업무: {ui.esc(ui.todo(w))} · {ui.man(amt_)} ({n_}건){ai_part}</div>',
                         unsafe_allow_html=True)
             if c2.button("열기", key=f"open-{wid_}", width="stretch"):
                 go(PAGES[1], work=wid_)
@@ -406,7 +406,7 @@ elif page == PAGES[1]:
         st.session_state.work = ids[0]
     by_id = {w["work_id"]: w for w in works}
     top = st.columns([1, 4], vertical_alignment="center")
-    if top[0].button("← 할 일 목록"):
+    if top[0].button("← 업무 목록"):
         go(PAGES[0])
     wid = top[1].selectbox("작업", ids, key="work", label_visibility="collapsed",
                            format_func=lambda x: (ui.name(by_id[x]) + ("" if by_id[x]["assignee"] == role_now and WorkStatus(by_id[x]["status"]) in OPEN_WORK
