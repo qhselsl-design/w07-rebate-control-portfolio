@@ -154,56 +154,88 @@ s.notes_slide.notes_text_frame.text = (
     "① 가장 큰 문제: 같은 그룹이 5개월 내내 한도를 넘었는데 영업지원팀 전결 → 2,224만원. "
     "② 매출채권과 장려금 연계 부족: 채권 회수 없이 장려금이 나감(상계 미검토, 대손 위험). ③ 흐름에 소명·보류 후속이 없음.")
 
-# ---------------------------------------------------------------- 2. 해결 구조
+# ---------------------------------------------------------------- 2. 해결 구조 (문제 ①②③이 풀리는 지점)
+PERSON = "6A4C93"   # 사람 상자 (문제 ② 주황과 겹치지 않게)
+P1C, P2C, P3C = WARN, HUMAN, NAVY   # 1장 문제 카드 색과 같게
+
+
+def badge(slide, x, y, n, c):
+    o = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(x), Inches(y), Inches(0.34), Inches(0.34))
+    o.name = f"문제 배지 {n}"
+    o.fill.solid()
+    o.fill.fore_color.rgb = rgb(c)
+    o.line.color.rgb = rgb("FFFFFF")
+    o.line.width = Pt(1.5)
+    o.shadow.inherit = False
+    tf = o.text_frame
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    p_ = tf.paragraphs[0]
+    p_.alignment = PP_ALIGN.CENTER
+    r = p_.add_run()
+    r.text = "①②③"[n - 1]
+    r.font.name = FONT
+    r.font.size = Pt(13)
+    r.font.bold = True
+    r.font.color.rgb = rgb("FFFFFF")
+
+
 s = prs.slides.add_slide(BLANK)
-title(s, "정상은 빠르게, 예외는 정확하게",
-      "코드가 판정하고 · AI가 찾고 추천하고 · 결정은 권한 있는 사람이")
-# 범례
-for i, (c, t) in enumerate([(CODE, "코드"), (AI, "AI"), (HUMAN, "사람")]):
-    box(s, 10.35 + i * 0.85, 1.25, 0.75, 0.3, c, t, size=11, bold=True)
-# 흐름 (왼→오)
-box(s, 0.6, 3.05, 1.7, 1.1, BG2, [[("6월 장려금", {"color": GRAY, "size": 12})], [("40건", {"bold": True, "size": 20, "color": INK})],
-                                 [("3,716만원", {"color": GRAY, "size": 12})]], color=INK)
-arrow(s, 2.35, 3.6, 2.8, 3.6)
-box(s, 2.85, 2.65, 2.3, 1.9, CODE, [[("① 규칙 판정", {"bold": True, "size": 16})],
-                                   [("관련자 그룹 찾기", {"size": 12})], [("그룹 합산 · 200만원", {"size": 12})],
-                                   [("연체 · 입금 계좌", {"size": 12})]], name="코드 판정")
-# 위: 정상
-arrow(s, 5.2, 3.1, 5.75, 2.3, color=OK)
-text(s, 4.3, 2.25, 1.35, 0.3, "정상 19건", size=12, color=OK, bold=True, align=PP_ALIGN.RIGHT)
-box(s, 5.8, 1.75, 3.6, 1.1, "E8F3EA", [[("빠르게 · 묶음 승인 1번", {"bold": True, "color": OK, "size": 15})],
-                                       [("1,635만원 · AI가 규칙 근처 위험 5건 표시", {"color": INK, "size": 12})]], name="정상 갈래")
-# 아래: 예외
-arrow(s, 5.2, 4.1, 5.75, 4.75, color=WARN)
-text(s, 4.3, 4.65, 1.35, 0.3, "예외 21건", size=12, color=WARN, bold=True, align=PP_ALIGN.RIGHT)
-box(s, 5.8, 4.15, 2.45, 1.45, AI, [[("② AI", {"bold": True, "size": 16})], [("확인할 점 · 최종 추천", {"size": 12})],
-                                  [("소명 · 사후검토 보고서", {"size": 12})]], name="AI")
-text(s, 5.85, 5.62, 2.4, 0.3, "✓ 코드가 AI 답을 다시 확인", size=10, color=AI, bold=True)
-arrow(s, 8.3, 4.87, 8.75, 4.87)
-box(s, 8.8, 4.15, 2.45, 1.45, HUMAN, [[("③ 사람", {"bold": True, "size": 16})], [("권한 있는 결재자가 결정", {"size": 12})],
-                                     [("예) 389만원 → 영업임원", {"size": 12})]], name="사람")
-# 되돌아오는 화살표 (소명 회신 → 다시 결재)
-arrow(s, 10.0, 5.65, 10.0, 6.0, color=GRAY, width=1.25, dash=True)
-text(s, 8.8, 6.0, 2.5, 0.3, "소명·협의 회신 → 다시 결재", size=10, color=GRAY, align=PP_ALIGN.CENTER)
+title(s, "주요 문제를 이렇게 풉니다", "정상은 빠르게, 예외는 정확하게 — 코드가 판정하고 · AI가 찾고 추천하고 · 결정은 권한 있는 사람이")
+for i, (c, t_) in enumerate([(CODE, "코드"), (AI, "AI"), (PERSON, "사람")]):
+    box(s, 8.95 + i * 0.8, 0.6, 0.72, 0.3, c, t_, size=11, bold=True)
+text(s, 11.4, 0.63, 1.4, 0.3, "①②③ = 1장 문제", size=10, color=GRAY)
+# 입력
+box(s, 0.6, 3.0, 1.45, 1.2, BG2, [[("6월 장려금", {"color": GRAY, "size": 11})], [("40건", {"bold": True, "size": 20, "color": INK})],
+                                 [("3,716만원", {"color": GRAY, "size": 11})]], color=INK)
+arrow(s, 2.1, 3.6, 2.4, 3.6)
+# 코드: 지급 전 판정 (두 칸)
+box(s, 2.45, 1.8, 3.55, 3.65, CODE, "", radius=0.05, name="코드 판정")
+text(s, 2.65, 1.92, 3.2, 0.35, "코드 · 지급 전 규칙 판정", size=14, color="FFFFFF", bold=True)
+box(s, 2.65, 2.4, 3.15, 1.4, "34425F", [[("관련자 그룹 자동 판정", {"bold": True, "size": 13})],
+                                        [("2개 이상 일치 · 전이 연결로 묶음", {"size": 11})],
+                                        [("그룹 합산 200만원 초과 → 영업임원", {"size": 11})]], name="관련자 판정")
+badge(s, 5.55, 2.28, 1, P1C)
+box(s, 2.65, 3.9, 3.15, 1.4, "34425F", [[("매출채권 대조", {"bold": True, "size": 13})],
+                                        [("90일 초과 연체 → 채권관리팀 협의", {"size": 11})],
+                                        [("상계 후 지급 여부를 먼저 결정", {"size": 11})]], name="매출채권 대조")
+badge(s, 5.55, 3.78, 2, P2C)
+# 정상 갈래
+arrow(s, 6.05, 2.6, 6.4, 2.25, color=OK)
+text(s, 6.45, 1.55, 2.0, 0.28, "정상 19건", size=11, color=OK, bold=True)
+box(s, 6.45, 1.85, 4.3, 0.85, "E8F3EA", [[("빠르게 · 묶음 승인 1번 (영업지원팀)", {"bold": True, "color": OK, "size": 13})],
+                                        [("1,635만원 · AI가 규칙 근처 위험 5건 표시", {"color": INK, "size": 11})]], name="정상 갈래")
+# 예외 갈래: AI → 사람
+arrow(s, 6.05, 4.0, 6.4, 3.75, color=WARN)
+text(s, 6.45, 2.98, 2.0, 0.28, "예외 21건", size=11, color=WARN, bold=True)
+box(s, 6.45, 3.28, 2.05, 1.6, AI, [[("AI", {"bold": True, "size": 14})], [("확인할 점 · 최종 추천", {"size": 11})],
+                                  [("90일 직전 연체도 표시", {"size": 11})], [("✓ 코드가 답을 재확인", {"size": 10})]], name="AI")
+badge(s, 8.2, 3.16, 2, P2C)
+arrow(s, 8.55, 4.08, 8.75, 4.08)
+box(s, 8.8, 3.28, 1.95, 1.6, PERSON, [[("사람", {"bold": True, "size": 14})], [("권한 있는 결재자", {"size": 11})],
+                                     [("승인 · 조건부", {"size": 11})], [("건별 보류 · 반려", {"size": 11})]], name="사람")
+badge(s, 10.45, 3.16, 3, P3C)
+# 소명 되돌이
+arrow(s, 9.775, 4.93, 9.775, 5.2, color=GRAY, width=1.25, dash=True)
+text(s, 6.45, 5.22, 4.3, 0.3, "소명 요청 → 회신 → AI 분류 → 사람 확인 → 원래 결재로 복귀", size=10, color=INK, align=PP_ALIGN.RIGHT)
+text(s, 6.45, 5.47, 4.3, 0.3, "기한이 지나면 상위자에게 · 보류 뒤에도 후속 확인 남음", size=10, color=GRAY, align=PP_ALIGN.RIGHT)
+badge(s, 10.85, 5.27, 3, P3C)
 # 결과
-arrow(s, 9.45, 2.3, 11.55, 3.0, color=GRAY)
-arrow(s, 11.3, 4.87, 11.55, 4.3, color=GRAY)
-box(s, 11.5, 2.95, 1.25, 1.4, "FFFFFF", [[("지급예정", {"size": 12})], [("조건부", {"size": 12})], [("소명", {"size": 12})],
-                                         [("채권 협의", {"size": 12})]], color=INK, line=LINE)
-# 사후검토 띠
-box(s, 0.6, 5.0, 4.55, 1.05, "FBEDEA", [[("사후검토 · 정보가 바뀌면 지급한 건도 다시 판정", {"bold": True, "color": WARN, "size": 13})],
-                                        [("1~5월 15건 2,224만원 권한 미달 발견 → AI 보고서", {"color": INK, "size": 12})]],
-    align=PP_ALIGN.LEFT, name="사후검토")
-# 아래 두 줄
-text(s, 0.6, 6.4, 12.1, 0.55,
-     [[("모든 판정·추천·결정은 누가·언제·왜와 함께 이력으로 남음 · AI가 못 하는 것: 승인 확정, 200만원 초과 결정, 부정 단정 (M4·M2·M6)",
-        {"size": 11, "color": INK})],
-      [("보완장치: AI 답의 숫자·번호를 원본과 대조 · 규칙보다 느슨한 추천 금지(바닥선) · AI 처리 수준 상한 · 최종 결정은 사람",
-        {"size": 10, "color": GRAY})]], name="보완장치")
+arrow(s, 10.8, 2.27, 11.05, 2.7, color=GRAY)
+arrow(s, 10.8, 4.08, 11.05, 3.75, color=GRAY)
+box(s, 11.1, 2.45, 1.65, 1.6, "FFFFFF", [[("지급예정", {"size": 11})], [("조건 이행 후 지급", {"size": 11})],
+                                         [("채권 상계 후 지급", {"size": 11})]], color=INK, line=LINE, name="결과")
+# 사후검토
+box(s, 0.6, 5.9, 12.15, 0.6, "FBEDEA", [[("사후검토  ", {"bold": True, "color": WARN, "size": 13}),
+                                          ("정보가 바뀌면 이미 지급한 건도 다시 판정 → 1~5월 15건 2,224만원 권한 미달 발견 → 영업임원 사후 결정",
+                                           {"color": INK, "size": 12})]], align=PP_ALIGN.LEFT, name="사후검토")
+badge(s, 12.3, 5.78, 1, P1C)
+text(s, 0.6, 6.62, 12.1, 0.3,
+     "보완장치: AI 답의 숫자·번호를 원본과 대조 · 규칙보다 느슨한 추천 금지 · AI 처리 수준 상한 · 모든 판정·추천·결정은 이력으로 · 최종 결정은 사람 (M4)",
+     size=10, color=GRAY, name="보완장치")
 page_no(s, 2)
 s.notes_slide.notes_text_frame.text = (
-    "50초. 왼쪽부터: 코드가 규칙으로 판정 → 정상 19건은 묶음 승인 1번, 예외 21건은 AI가 확인할 점·추천 → 권한 있는 사람이 결정. "
-    "아래: 사후검토로 이미 나간 돈도 찾음. 부제(의도 문장)는 직접 다듬어 확정할 것. 보완장치는 각주로 한 문장만.")
+    "50초. 1장 문제 번호가 어디서 풀리는지: ① 관련자 그룹 자동 판정 + 사후검토, ② 매출채권 대조(채권관리팀 협의·상계) + AI가 90일 직전도 표시, "
+    "③ 사람이 네 가지로 결정하고 소명 뒤 원래 결재로 복귀. 정상 19건은 묶음 승인 1번. 부제(의도 문장)는 직접 다듬어 확정할 것.")
 
 # ---------------------------------------------------------------- 3. 시연 영상
 s = prs.slides.add_slide(BLANK)
