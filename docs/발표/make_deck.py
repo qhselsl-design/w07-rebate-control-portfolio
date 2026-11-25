@@ -1,0 +1,279 @@
+"""1차 발표 PPT 초안 만들기 (11/25). 모든 그림은 PowerPoint 도형이라 직접 고칠 수 있다.
+실행: python docs/발표/make_deck.py  →  docs/발표/AuroraHoldings_W07_1차발표_20261125_v1.0.pptx
+숫자는 앱 데이터(data/w07.db, 7/1 초기 상태) 기준."""
+from pathlib import Path
+
+from lxml import etree
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.oxml.ns import qn
+from pptx.util import Inches, Pt
+
+OUT = Path(__file__).with_name("AuroraHoldings_W07_1차발표_20261125_v1.0.pptx")
+FONT = "맑은 고딕"
+NAVY, INK, GRAY, LINE = "1F2A44", "2B2B2B", "6B6F76", "D5D8DE"
+BG2 = "F3F5F8"          # 연한 카드 배경
+CODE, AI, HUMAN = "1F2A44", "0F7C80", "B35C1E"   # 코드=남색, AI=청록, 사람=주황
+OK, WARN = "2E7D32", "C0392B"
+
+prs = Presentation()
+prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+BLANK = prs.slide_layouts[6]
+
+
+def rgb(h):
+    return RGBColor.from_string(h)
+
+
+def text(slide, x, y, w, h, runs, size=16, color=INK, bold=False, align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP, name=None):
+    """runs: 문자열 또는 [(글, {size,color,bold})...] 줄 목록. 줄마다 문단 하나."""
+    tb = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+    if name:
+        tb.name = name
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    tf.vertical_anchor = anchor
+    lines = runs if isinstance(runs, list) else [runs]
+    for i, line in enumerate(lines):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.alignment = align
+        parts = line if isinstance(line, list) else [(line, {})]
+        for t, o in parts:
+            r = p.add_run()
+            r.text = t
+            r.font.name = FONT
+            r.font.size = Pt(o.get("size", size))
+            r.font.bold = o.get("bold", bold)
+            r.font.color.rgb = rgb(o.get("color", color))
+        if i < len(lines) - 1:
+            p.space_after = Pt(4)
+    return tb
+
+
+def box(slide, x, y, w, h, fill, lines, size=14, color="FFFFFF", line=None, bold=False, align=PP_ALIGN.CENTER,
+        shape=MSO_SHAPE.ROUNDED_RECTANGLE, name=None, radius=0.12):
+    s = slide.shapes.add_shape(shape, Inches(x), Inches(y), Inches(w), Inches(h))
+    if name:
+        s.name = name
+    if shape == MSO_SHAPE.ROUNDED_RECTANGLE:
+        s.adjustments[0] = radius
+    s.fill.solid()
+    s.fill.fore_color.rgb = rgb(fill)
+    if line:
+        s.line.color.rgb = rgb(line)
+        s.line.width = Pt(1.25)
+    else:
+        s.line.fill.background()
+    s.shadow.inherit = False
+    tf = s.text_frame
+    tf.word_wrap = True
+    tf.margin_left = tf.margin_right = Inches(0.12)
+    tf.margin_top = tf.margin_bottom = Inches(0.06)
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    ls = lines if isinstance(lines, list) else [lines]
+    for i, line_ in enumerate(ls):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.alignment = align
+        parts = line_ if isinstance(line_, list) else [(line_, {})]
+        for t, o in parts:
+            r = p.add_run()
+            r.text = t
+            r.font.name = FONT
+            r.font.size = Pt(o.get("size", size))
+            r.font.bold = o.get("bold", bold)
+            r.font.color.rgb = rgb(o.get("color", color))
+    return s
+
+
+def arrow(slide, x1, y1, x2, y2, color=GRAY, width=2.0, dash=False):
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y1), Inches(x2), Inches(y2))
+    c.line.color.rgb = rgb(color)
+    c.line.width = Pt(width)
+    ln = c.line._get_or_add_ln()
+    if dash:
+        d = etree.SubElement(ln, qn("a:prstDash"))
+        d.set("val", "dash")
+    tail = etree.SubElement(ln, qn("a:tailEnd"))
+    tail.set("type", "triangle")
+    return c
+
+
+def title(slide, t, sub=None):
+    text(slide, 0.6, 0.45, 12.1, 0.7, t, size=30, color=NAVY, bold=True, name="제목")
+    if sub:
+        text(slide, 0.6, 1.15, 12.1, 0.4, sub, size=15, color=GRAY, name="부제")
+
+
+def page_no(slide, n):
+    text(slide, 12.2, 7.0, 0.6, 0.3, str(n), size=10, color=GRAY, align=PP_ALIGN.RIGHT)
+
+
+def foot(slide, t):
+    text(slide, 0.6, 7.0, 11.4, 0.3, t, size=10, color=GRAY, name="각주")
+
+
+# ---------------------------------------------------------------- 1. 문제 정의
+s = prs.slides.add_slide(BLANK)
+title(s, "관련 대리점 합산이 빠지면, 권한 없는 사람이 승인합니다",
+      "Corevia 판매장려금: 대리점별 월 200만원 이하는 영업지원팀 전결, 초과는 영업임원 승인 (M2)")
+# 왼쪽: 큰 숫자
+text(s, 0.6, 2.0, 5.2, 0.4, "이미 지급된 1~5월, 같은 그룹 15건", size=16, color=GRAY)
+text(s, 0.6, 2.4, 5.2, 1.3, "2,224만원", size=66, color=WARN, bold=True, name="큰 숫자")
+text(s, 0.6, 3.75, 5.2, 1.4,
+     ["영업지원팀 전결로 나갔지만,", "그룹으로 합치면 영업임원 승인 대상",
+      [("(현재 마스터 기준 · 승인 당시 관계는 데이터로 확인 불가)", {"size": 12, "color": GRAY})]],
+     size=16)
+# 오른쪽: 3곳 → 그룹 합산
+ag = [("금강상사11", "137만원"), ("성일상사24", "119만원"), ("대륙상사37", "133만원")]
+for i, (n, a) in enumerate(ag):
+    y = 2.0 + i * 1.05
+    box(s, 6.6, y, 2.5, 0.8, BG2, [[(n, {"bold": True, "color": INK})], [(f"6월 {a} · 단독이면 전결", {"size": 11, "color": GRAY})]],
+        size=14, color=INK)
+    arrow(s, 9.15, y + 0.4, 9.9, 3.45, color=LINE, width=1.5)
+box(s, 9.95, 2.85, 2.8, 1.2, WARN, [[("한 그룹 합산 389만원", {"bold": True, "size": 16})],
+                                    [("200만원 초과 → 영업임원", {"size": 13})]], name="그룹 합산")
+text(s, 6.6, 5.25, 6.4, 0.9,
+     ["대표자·주소·정산계좌 중 2개 이상 같으면 관련자 → 그룹 월 합산 (M3)",
+      "대리점 하나씩만 보면 모두 200만원 이하 → 놓치기 쉬움"], size=13, color=GRAY)
+foot(s, "자료: Corevia 교육용 원본 데이터(04_원본데이터) · 금액은 W07 앱 계산값")
+page_no(s, 1)
+s.notes_slide.notes_text_frame.text = (
+    "40초. 문제 한 문장 → 2,224만원 → 왜 놓치는지(대리점 단위로는 모두 200만원 이하).")
+
+# ---------------------------------------------------------------- 2. 해결 구조
+s = prs.slides.add_slide(BLANK)
+title(s, "정상은 빠르게, 예외는 정확하게",
+      "코드가 판정하고 · AI가 찾고 추천하고 · 결정은 권한 있는 사람이")
+# 범례
+for i, (c, t) in enumerate([(CODE, "코드"), (AI, "AI"), (HUMAN, "사람")]):
+    box(s, 10.35 + i * 0.85, 1.25, 0.75, 0.3, c, t, size=11, bold=True)
+# 흐름 (왼→오)
+box(s, 0.6, 3.05, 1.7, 1.1, BG2, [[("6월 장려금", {"color": GRAY, "size": 12})], [("40건", {"bold": True, "size": 20, "color": INK})],
+                                 [("3,716만원", {"color": GRAY, "size": 12})]], color=INK)
+arrow(s, 2.35, 3.6, 2.8, 3.6)
+box(s, 2.85, 2.65, 2.3, 1.9, CODE, [[("① 규칙 판정", {"bold": True, "size": 16})],
+                                   [("관련자 그룹 찾기", {"size": 12})], [("그룹 합산 · 200만원", {"size": 12})],
+                                   [("연체 · 입금 계좌", {"size": 12})]], name="코드 판정")
+# 위: 정상
+arrow(s, 5.2, 3.1, 5.75, 2.3, color=OK)
+text(s, 4.3, 2.25, 1.35, 0.3, "정상 19건", size=12, color=OK, bold=True, align=PP_ALIGN.RIGHT)
+box(s, 5.8, 1.75, 3.6, 1.1, "E8F3EA", [[("빠르게 · 묶음 승인 1번", {"bold": True, "color": OK, "size": 15})],
+                                       [("1,635만원 · AI가 규칙 근처 위험 5건 표시", {"color": INK, "size": 12})]], name="정상 갈래")
+# 아래: 예외
+arrow(s, 5.2, 4.1, 5.75, 4.75, color=WARN)
+text(s, 4.3, 4.65, 1.35, 0.3, "예외 21건", size=12, color=WARN, bold=True, align=PP_ALIGN.RIGHT)
+box(s, 5.8, 4.15, 2.45, 1.45, AI, [[("② AI", {"bold": True, "size": 16})], [("확인할 점 · 최종 추천", {"size": 12})],
+                                  [("소명 · 사후검토 보고서", {"size": 12})]], name="AI")
+text(s, 5.85, 5.62, 2.4, 0.3, "✓ 코드가 AI 답을 다시 확인", size=10, color=AI, bold=True)
+arrow(s, 8.3, 4.87, 8.75, 4.87)
+box(s, 8.8, 4.15, 2.45, 1.45, HUMAN, [[("③ 사람", {"bold": True, "size": 16})], [("권한 있는 결재자가 결정", {"size": 12})],
+                                     [("예) 389만원 → 영업임원", {"size": 12})]], name="사람")
+# 되돌아오는 화살표 (소명 회신 → 다시 결재)
+arrow(s, 10.0, 5.65, 10.0, 6.0, color=GRAY, width=1.25, dash=True)
+text(s, 8.8, 6.0, 2.5, 0.3, "소명·협의 회신 → 다시 결재", size=10, color=GRAY, align=PP_ALIGN.CENTER)
+# 결과
+arrow(s, 9.45, 2.3, 11.55, 3.0, color=GRAY)
+arrow(s, 11.3, 4.87, 11.55, 4.3, color=GRAY)
+box(s, 11.5, 2.95, 1.25, 1.4, "FFFFFF", [[("지급예정", {"size": 12})], [("조건부", {"size": 12})], [("소명", {"size": 12})],
+                                         [("채권 협의", {"size": 12})]], color=INK, line=LINE)
+# 사후검토 띠
+box(s, 0.6, 5.0, 4.55, 1.05, "FBEDEA", [[("사후검토 · 정보가 바뀌면 지급한 건도 다시 판정", {"bold": True, "color": WARN, "size": 13})],
+                                        [("1~5월 15건 2,224만원 권한 미달 발견 → AI 보고서", {"color": INK, "size": 12})]],
+    align=PP_ALIGN.LEFT, name="사후검토")
+# 아래 두 줄
+text(s, 0.6, 6.4, 12.1, 0.55,
+     [[("모든 판정·추천·결정은 누가·언제·왜와 함께 이력으로 남음 · AI가 못 하는 것: 승인 확정, 200만원 초과 결정, 부정 단정 (M4·M2·M6)",
+        {"size": 11, "color": INK})],
+      [("보완장치: AI 답의 숫자·번호를 원본과 대조 · 규칙보다 느슨한 추천 금지(바닥선) · AI 처리 수준 상한 · 최종 결정은 사람",
+        {"size": 10, "color": GRAY})]], name="보완장치")
+page_no(s, 2)
+s.notes_slide.notes_text_frame.text = (
+    "50초. 왼쪽부터: 코드가 규칙으로 판정 → 정상 19건은 묶음 승인 1번, 예외 21건은 AI가 확인할 점·추천 → 권한 있는 사람이 결정. "
+    "아래: 사후검토로 이미 나간 돈도 찾음. 부제(의도 문장)는 직접 다듬어 확정할 것. 보완장치는 각주로 한 문장만.")
+
+# ---------------------------------------------------------------- 3. 시연 영상
+s = prs.slides.add_slide(BLANK)
+title(s, "시연: 하루 업무를 3분으로", "영업지원팀 → 영업임원 → 사후검토 (화면 위 자막이 장면 설명)")
+box(s, 0.6, 1.75, 8.0, 4.5, "E9ECF1", [[("시연 영상 넣을 자리", {"bold": True, "size": 18, "color": GRAY})],
+                                       [("삽입 → 비디오 → 이 상자 크기에 맞추기 (16:9)", {"size": 12, "color": GRAY})]],
+    color=GRAY, name="영상 자리")
+scenes = [("0:00", "오늘 할 일", "부서별 할 일 · 기한"),
+          ("0:20", "정상 19건 묶음 승인", "AI가 규칙 근처 위험 5건 → 건별 조건 미리 채움"),
+          ("1:00", "관련자 그룹 상신", "3곳 합산 389만원 → 영업임원 (M2·M3)"),
+          ("1:30", "영업임원 결정", "입금 정황 → 조건부 승인 + 소명 (M5·M6)"),
+          ("2:10", "사후검토", "1~5월 15건 2,224만원 → AI 보고서"),
+          ("2:45", "이력", "누가·언제·왜 결정했는지")]
+for i, (t, n, d) in enumerate(scenes):
+    y = 1.75 + i * 0.76
+    box(s, 8.9, y, 0.75, 0.6, NAVY, t, size=11, bold=True)
+    text(s, 9.8, y + 0.02, 3.0, 0.6, [[(n, {"bold": True, "size": 13})], [(d, {"size": 10, "color": GRAY})]], size=13)
+foot(s, "장면 구성은 초안 (6장면 추천안) · 질의응답용으로 앱도 함께 켜 둠")
+page_no(s, 3)
+s.notes_slide.notes_text_frame.text = "2분 50초. 영상은 소리 없이, 장면 전환마다 자막을 읽어 주듯 설명."
+
+# ---------------------------------------------------------------- 4. 돈 낼 이유
+s = prs.slides.add_slide(BLANK)
+title(s, "Corevia가 돈을 낼 이유", "정상 건은 사람 손을 덜고, 예외 건은 놓치지 않고, 모든 판단은 설명할 수 있게")
+cards = [
+    (OK, "빠르게", "19건 → 1번", "정상 1,635만원 묶음 승인",
+     ["건별 검토 대신 한 번에 승인", "AI가 규칙 근처 위험만 골라 표시"]),
+    (WARN, "놓치지 않게", "2,224만원", "권한 미달 지급 발견",
+     ["관련자 합산으로 결재권 자동 판정", "정보가 바뀌면 지급한 건도 다시 판정"]),
+    (NAVY, "설명할 수 있게", "100%", "판정·추천·결정 이력",
+     ["누가·언제·왜 결정했는지 남음", "감사·내부통제 점검에 그대로 사용"]),
+]
+for i, (c, h, num, cap, pts) in enumerate(cards):
+    x = 0.6 + i * 4.1
+    box(s, x, 1.85, 3.8, 4.6, BG2, "", name=f"카드 {h}", radius=0.05)
+    text(s, x + 0.3, 2.1, 3.2, 0.4, h, size=16, color=c, bold=True)
+    text(s, x + 0.3, 2.6, 3.2, 0.9, num, size=36, color=c, bold=True)
+    text(s, x + 0.3, 3.5, 3.2, 0.4, cap, size=14, color=INK, bold=True)
+    text(s, x + 0.3, 4.15, 3.2, 1.6, [[("· " + p, {})] for p in pts], size=14, color=INK)
+foot(s, "'100%'는 앱의 모든 판정·결정이 이력 표에 남는다는 뜻 (처리 시간 절감 수치는 측정 전)")
+page_no(s, 4)
+s.notes_slide.notes_text_frame.text = "50초. 세 카드 순서대로. 숫자는 시연에서 본 것과 같음을 강조."
+
+# ---------------------------------------------------------------- 5. 시행착오 · 한계 · 다음 단계
+s = prs.slides.add_slide(BLANK)
+title(s, "시행착오에서 배운 것, 그리고 다음 단계")
+cols = [
+    (AI, "시행착오", ["AI에게만 위험 찾기를 맡김",
+                    "→ 채권 위험 13건을 모두 놓침",
+                    "→ 코드가 후보를 계산하고 AI가 판단하도록 바꿈"]),
+    (GRAY, "한계", ["승인 당시 관계는 데이터로 확인 불가 (현재 마스터 기준으로 판정)",
+                  "증빙 원본은 회사 자료에 없음 → 모의 증빙",
+                  "은행 회신도 모의 (교육용 가정, M10)"]),
+    (NAVY, "다음 단계 (2차)", ["채권 협의: 회수 계획 확인을 AI가 정리",
+                           "관련자 판정·정보 변경에 AI 역할 확대",
+                           "실제 증빙·은행 자료 연동"]),
+]
+for i, (c, h, pts) in enumerate(cols):
+    x = 0.6 + i * 4.1
+    box(s, x, 1.55, 3.8, 4.0, BG2, "", radius=0.05, name=f"칸 {h}")
+    box(s, x + 0.25, 1.8, 3.3, 0.55, c, h, size=16, bold=True)
+    text(s, x + 0.3, 2.6, 3.2, 2.9, [[(p, {"bold": j == 0 and i == 0})] for j, p in enumerate(pts)], size=15, color=INK)
+box(s, 0.6, 5.85, 12.1, 0.8, AI, [[("교훈  ", {"bold": True, "size": 18}), ("AI는 '계산'이 아니라 '판단'에 쓴다 — 계산은 코드가, 판단은 AI가, 결정은 사람이", {"size": 17})]],
+    name="교훈")
+page_no(s, 5)
+s.notes_slide.notes_text_frame.text = "50초. 시행착오 한 개를 이야기로(문제→원인→극복). 한계는 솔직하게, 다음 단계로 마무리."
+
+# ---------------------------------------------------------------- 부록: 보완장치
+s = prs.slides.add_slide(BLANK)
+title(s, "부록 · AI가 틀리면? 코드가 다시 확인합니다", "질의응답용 (발표 장수에는 넣지 않음)")
+rows = [("숫자·번호 대조", "AI가 쓴 금액·건수·대리점 번호가 원본과 다르면 그 항목을 뺌"),
+        ("규칙 바닥선", "AI 추천이 회사 규칙보다 느슨하면 규칙 쪽으로 올림 (예: 규칙이 조건부면 승인 추천 불가)"),
+        ("처리 수준 상한", "AI가 낼 수 있는 처리: 확인 표시 / 건별 조건 / 건별 보류까지, 전체 지급 중단 불가 (M7)"),
+        ("금지 표현", "'부정' 같은 단정 표현 금지, 정황은 소명·확인 대상 (M6)"),
+        ("사람 확정", "AI 추천은 결정 칸에 미리 채울 뿐, 제출은 권한 있는 사람 · 다르게 고르면 사유 (M1·M4)"),
+        ("이력", "AI 원문·코드가 맞춘 것·사람의 최종 결정을 모두 기록")]
+for i, (k, v) in enumerate(rows):
+    y = 1.75 + i * 0.8
+    box(s, 0.6, y, 2.6, 0.62, AI, k, size=14, bold=True)
+    text(s, 3.45, y + 0.08, 9.3, 0.6, v, size=14, color=INK, anchor=MSO_ANCHOR.MIDDLE)
+page_no(s, 6)
+
+prs.save(OUT)
+print(OUT)
