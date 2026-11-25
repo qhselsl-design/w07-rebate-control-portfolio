@@ -256,8 +256,6 @@ for i, (n, d, ps, tm) in enumerate(feats):
     box(s, x, y, 3.8, 2.4, BG2, "", radius=0.05, name=f"기능 {i + 1}")
     text(s, x + 0.25, y + 0.22, 0.6, 0.45, f"{i + 1:02d}", size=20, color="A0A7B4", bold=True)
     text(s, x + 0.85, y + 0.26, 2.8, 0.45, n, size=17, color=NAVY, bold=True)
-    if n.startswith("AI 부서"):
-        box(s, x + 2.55, y + 1.87, 1.0, 0.32, "FFFFFF", "2차 구현", size=11, bold=True, color=GRAY, line=LINE, name="2차 구현")
     text(s, x + 0.25, y + 0.9, 3.3, 1.0, d, size=13, color=INK)
     for j, pn in enumerate(ps):
         badge(s, x + 0.25 + j * 0.42, y + 1.85, pn, (P1C, P2C, P3C)[pn - 1])
@@ -295,8 +293,7 @@ title(s, "한계와 다음 단계")
 cols = [
     (GRAY, "한계", ["판매실적-주문 불일치는 자동으로 못 찾음 (실적 근거 요구·증빙 후 지급은 가능)",
                   "소명 증빙·은행 회신 등 관련 증빙은 모의 (교육용 가정, M10)"]),
-    (NAVY, "다음 단계 (2차)", ["AI 부서 신호 종합 판단 (채권·마스터·영업)",
-                           "판매실적-주문-수금 자동 대사",
+    (NAVY, "다음 단계 (2차)", ["판매실적-주문-수금 자동 대사",
                            "채권 협의: 회수 계획 확인을 AI가 정리",
                            "관련자 판정·정보 변경에 AI 역할 확대"]),
 ]
