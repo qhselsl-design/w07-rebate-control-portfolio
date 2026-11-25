@@ -139,7 +139,7 @@ for i, (col, h, n, amt, cap) in enumerate(tiles):
 # ---------------------------------------------------------------- 카드 2: AI가 찾은 확인할 점
 rect(38, 536, 1004, 780, CARD, line=LINE, r=0.025, name="AI가 찾은 확인할 점")
 txt(66, 560, 500, 30, "AI가 찾은 확인할 점 5건", size=19, bold=True, color=NAVY)
-txt(600, 562, 414, 30, "규칙은 통과했지만 규칙 근처에 있는 위험", size=14, color=GRAY, align=PP_ALIGN.RIGHT)
+pill(846, 554, 168, 42, "결재 화면 →", BLUE, "FFFFFF", size=16)
 rect(66, 606, 948, 44, "EEF1F6")
 for x, w, t, al in [(80, 220, "대리점", PP_ALIGN.LEFT), (300, 110, "금액", PP_ALIGN.RIGHT), (430, 420, "AI 확인할 점", PP_ALIGN.LEFT),
                     (870, 130, "AI 추천", PP_ALIGN.CENTER)]:
@@ -193,11 +193,10 @@ for i, (no, h, act, nxt, col, fill) in enumerate(br):
 
 # ---------------------------------------------------------------- 아래 띠: 기록 · 다음 버튼
 rect(38, 1768, 1004, 88, CARD, line=LINE, r=0.12)
-txt(66, 1768, 740, 88, [[("AI ", {"bold": True, "color": "0F7C80"}), ("07-01 09:05 정상 19건 확인 · 확인할 점 5건 · ", {"color": GRAY}),
+txt(66, 1768, 948, 88, [[("AI ", {"bold": True, "color": "0F7C80"}), ("07-01 09:05 정상 19건 확인 · 확인할 점 5건 · ", {"color": GRAY}),
                          ("✓ 숫자 코드 재확인", {"color": GREEN, "bold": True})],
                         [("추천은 결정 칸에 미리 채울 뿐, 확정은 영업지원팀 (M4)", {"color": GRAY})]],
     size=14, anchor=MSO_ANCHOR.MIDDLE)
-pill(830, 1788, 186, 48, "결재 화면 →", BLUE, "FFFFFF", size=17)
 
 prs.save(OUT)
 print(OUT)
