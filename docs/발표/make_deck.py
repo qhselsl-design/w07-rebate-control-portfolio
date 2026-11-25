@@ -200,8 +200,7 @@ for i, (c, t_) in enumerate([(CODE, "코드"), (AI, "AI"), (PERSON, "사람")]):
     box(s, 8.95 + i * 0.8, 0.6, 0.72, 0.3, c, t_, size=11, bold=True)
 text(s, 11.4, 0.63, 1.4, 0.3, "①②③ = 1장 문제", size=10, color=GRAY)
 # 입력
-box(s, 0.6, 3.0, 1.45, 1.2, BG2, [[("6월 장려금", {"color": GRAY, "size": 11})], [("40건", {"bold": True, "size": 20, "color": INK})],
-                                 [("3,716만원", {"color": GRAY, "size": 11})]], color=INK)
+box(s, 0.6, 3.0, 1.45, 1.2, BG2, [[("6월 장려금", {"color": GRAY, "size": 11})], [("40건", {"bold": True, "size": 20, "color": INK})]], color=INK)
 arrow(s, 2.1, 3.6, 2.4, 3.6)
 # 코드: 지급 전 판정 (두 칸)
 box(s, 2.45, 1.8, 3.55, 3.65, CODE, "", radius=0.05, name="코드 판정")
@@ -218,7 +217,7 @@ badge(s, 5.55, 3.78, 2, P2C)
 arrow(s, 6.05, 2.6, 6.4, 2.25, color=OK)
 text(s, 6.45, 1.55, 2.0, 0.28, "정상 19건", size=11, color=OK, bold=True)
 box(s, 6.45, 1.85, 4.3, 0.85, "E8F3EA", [[("빠르게 · 묶음 승인 1번 (영업지원팀)", {"bold": True, "color": OK, "size": 13})],
-                                        [("1,635만원 · AI가 규칙 근처 위험 5건 표시", {"color": INK, "size": 11})]], name="정상 갈래")
+                                        [("AI가 규칙 근처 위험 5건 표시", {"color": INK, "size": 11})]], name="정상 갈래")
 # 예외 갈래: AI → 사람
 arrow(s, 6.05, 4.0, 6.4, 3.75, color=WARN)
 text(s, 6.45, 2.98, 2.0, 0.28, "예외 21건", size=11, color=WARN, bold=True)
@@ -301,7 +300,7 @@ s.notes_slide.notes_text_frame.text = "2분 50초. 영상은 소리 없이, 장�
 s = prs.slides.add_slide(BLANK)
 title(s, "도입 효과", "정상 건은 사람 손을 덜고, 예외 건은 놓치지 않고, 모든 판단은 설명할 수 있게")
 cards = [
-    (OK, "빠르게", "19건 → 1번", "정상 1,635만원 묶음 승인",
+    (OK, "빠르게", "19건 → 1번", "정상 19건을 묶음 승인 1번으로",
      ["건별 검토 대신 한 번에 승인", "AI가 규칙 근처 위험만 골라 표시"]),
     (WARN, "놓치지 않게", "2,224만원", "권한 미달 지급 발견",
      ["관련자 합산으로 결재권 자동 판정", "정보가 바뀌면 지급한 건도 다시 판정"]),
