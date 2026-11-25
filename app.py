@@ -23,8 +23,8 @@ st.markdown(ui.CSS, unsafe_allow_html=True)
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당"]
 PAGES = ["① 대기 업무", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
-         "⑤ 은행 이체 결과"]
-MENU, EXTRA = PAGES[:4], PAGES[4:6]
+         "⑤ 은행 이체 결과", "⓪ 장려금 적재·판정"]
+MENU, EXTRA = [PAGES[7]] + PAGES[:4], PAGES[4:6]  # 11/25: 적재·판정 화면을 맨 앞에
 # 소명 질문을 화면에 보일 때 쓰는 열린 문장 (대리점·입금 번호 없이). 대리점 요청서에는 config.INQUIRY_QUESTIONS의 구체 문장이 나간다
 GENERIC_Q = {"관계": "대표자·주소·정산계좌 등 정보를 함께 쓰는 사유",
              "입금계좌": "입금이 다른 대리점 정산계좌에서 이루어진 사유",
@@ -1095,6 +1095,10 @@ elif page == PAGES[2]:
         else:
             st.caption(f"소명 회신은 {config.TEAM_SALES_SUPPORT}이 접수합니다.")
 # ------------------------------------------------------------------ ⑤ 은행 이체 결과 (회계팀 전용)
+elif page == PAGES[7]:  # 11/25 시연 영상 1번 화면을 실제 화면으로 (판정·AI 결과를 모아 보여 줌)
+    from w07 import intake_view
+    intake_view.render(st, s, ui.NAMES, lambda: go(PAGES[0]))
+
 elif page == PAGES[6]:
     ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
     with st.container(border=True):
