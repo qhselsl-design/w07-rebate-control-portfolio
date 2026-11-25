@@ -22,7 +22,7 @@ st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", la
 st.markdown(ui.CSS, unsafe_allow_html=True)
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당"]
-PAGES = ["① 오늘 할 일", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
+PAGES = ["① 처리필요", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
          "⑤ 은행 이체 결과"]
 MENU, EXTRA = PAGES[:4], PAGES[4:6]
 # 소명 질문을 화면에 보일 때 쓰는 열린 문장 (대리점·입금 번호 없이). 대리점 요청서에는 config.INQUIRY_QUESTIONS의 구체 문장이 나간다
@@ -248,8 +248,8 @@ with st.sidebar:
     all_w = s.q("SELECT * FROM work_item ORDER BY work_id")
     done_mine = [w for w in all_w if w["assignee"] == role and WorkStatus(w["status"]) not in OPEN_WORK]
     others = [w for w in all_w if w["assignee"] != role]
-    with st.expander(f"처리한 일 {len(done_mine)} · 다른 부서 일 {len(others)}"):
-        t1, t2 = st.tabs(["처리한 일", "다른 부서 · 열람"])
+    with st.expander(f"처리완료 {len(done_mine)} · 타 부서 열람 {len(others)}"):
+        t1, t2 = st.tabs(["처리완료", "타 부서 열람"])
         for tab, rows_, tag in ((t1, done_mine, "done"), (t2, others, "oth")):
             with tab:
                 if not rows_:
@@ -323,7 +323,7 @@ if page == PAGES[0]:
     opened = s.open_works()
     mine_sorted = sorted(mine, key=lambda w: (w["due_date"] or "9999", -work_amount(s, w["work_id"])[1]))
     st.markdown(f"**{role}** · {today.month}월 {today.day}일({'월화수목금토일'[today.weekday()]})")
-    st.markdown(f"### 오늘 할 일 {len(mine_sorted)}건")
+    st.markdown(f"### 처리필요 {len(mine_sorted)}건")
     if not mine_sorted:
         st.success(f"{role}이(가) 처리할 일이 없습니다. 다른 부서 작업은 아래 '전체 현황 자세히'에서 볼 수 있습니다.")
     for w in mine_sorted:
