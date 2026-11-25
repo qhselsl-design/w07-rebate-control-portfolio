@@ -259,9 +259,6 @@ for i, (n, d, ps, tm) in enumerate(feats):
     text(s, x + 0.25, y + 0.9, 3.3, 1.0, d, size=13, color=INK)
     for j, pn in enumerate(ps):
         badge(s, x + 0.25 + j * 0.42, y + 1.85, pn, (P1C, P2C, P3C)[pn - 1])
-    if tm:
-        text(s, x + 1.9, y + 1.9, 1.65, 0.3, "영상 " + tm, size=11, color=GRAY, align=PP_ALIGN.RIGHT)
-foot(s, "①②③ = 주요 문제 정의의 문제 번호 · '영상'은 시연 영상에서 그 기능이 나오는 시각")
 page_no(s, 4)
 s.notes_slide.notes_text_frame.text = "40초. 기능 6가지를 문제 번호와 함께. 자세한 모습은 바로 다음 영상에서."
 
@@ -294,10 +291,9 @@ s.notes_slide.notes_text_frame.text = ("50초. 통제·리스크·효율 순서�
 s = prs.slides.add_slide(BLANK)
 title(s, "한계와 다음 단계")
 cols = [
-    (GRAY, "한계", ["승인 당시 관계는 데이터로 확인 불가 (현재 마스터 기준으로 판정)",
+    (GRAY, "한계", ["판매실적-주문 불일치는 자동으로 못 찾음 (실적 근거 요구·증빙 후 지급은 가능)",
                   "증빙 원본은 회사 자료에 없음 → 모의 증빙",
-                  "은행 회신도 모의 (교육용 가정, M10)",
-                  "판매실적-주문 불일치는 자동으로 못 찾음 (실적 근거 요구·증빙 후 지급은 가능)"]),
+                  "은행 회신도 모의 (교육용 가정, M10)"]),
     (NAVY, "다음 단계 (2차)", ["판매실적-주문-수금 자동 대사",
                            "채권 협의: 회수 계획 확인을 AI가 정리",
                            "관련자 판정·정보 변경에 AI 역할 확대",
@@ -309,7 +305,7 @@ for i, (c, h, pts) in enumerate(cols):
     box(s, x + 0.3, 1.8, 5.3, 0.55, c, h, size=16, bold=True)
     text(s, x + 0.35, 2.65, 5.2, 3.3, [[(p, {})] for p in pts], size=16, color=INK)
 page_no(s, 6)
-s.notes_slide.notes_text_frame.text = "40초. 한계는 솔직하게, 다음 단계로 마무리."
+s.notes_slide.notes_text_frame.text = "40초. 한계는 솔직하게, 다음 단계로 마무리. (질문 대비: 사후검토는 현재 마스터 기준이라 승인 당시 관계는 데이터로 확인 불가 → 소명으로 확인)"
 
 prs.save(OUT)
 print(OUT)
