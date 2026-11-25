@@ -124,7 +124,7 @@ bg.fill.fore_color.rgb = rgb(NAVY)
 bg.line.fill.background()
 bg.shadow.inherit = False
 text(s, 0.9, 1.3, 11.5, 0.4, "AX 과제 W07 · 1차 발표", size=16, color="AFC3E0")
-text(s, 0.9, 1.9, 11.5, 1.8, ["관련 대리점·판매장려금", "지급통제 시스템"], size=44, color="FFFFFF", bold=True, name="프로그램 이름")
+text(s, 0.9, 1.9, 11.5, 1.8, ["판매장려금", "지급통제 시스템"], size=44, color="FFFFFF", bold=True, name="프로그램 이름")
 text(s, 0.9, 4.0, 11.0, 1.0,
      "판매장려금을 지급하기 전에 코드가 관련자·채권 위험을 판정하고, AI가 확인할 점을 찾아 추천하면, 권한 있는 사람이 결정하는 지급통제 업무 앱",
      size=18, color="DCE6F2", name="한 줄 설명")
