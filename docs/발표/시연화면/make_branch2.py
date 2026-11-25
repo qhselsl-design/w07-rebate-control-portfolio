@@ -137,7 +137,7 @@ for i, (col, h, n, amt, cap) in enumerate(tiles):
     txt(x + 18, 430, 200, 24, cap, size=14, color=GRAY)
 
 # ---------------------------------------------------------------- 카드 2: AI가 찾은 확인할 점
-rect(38, 536, 1004, 780, CARD, line=LINE, r=0.025, name="AI가 찾은 확인할 점")
+rect(38, 536, 1004, 1010, CARD, line=LINE, r=0.025, name="AI가 찾은 확인할 점")
 txt(66, 560, 500, 30, "AI가 찾은 확인할 점 5건", size=19, bold=True, color=NAVY)
 pill(846, 554, 168, 42, "결재 화면 →", BLUE, "FFFFFF", size=16)
 rect(66, 606, 948, 44, "EEF1F6")
@@ -152,48 +152,32 @@ rows = [
     ("동양상사22(D-022)", "922,015", "규모 위험", "미회수 채권이 장려금의 17.6배, 회수율 60%", "90일 이하 연체 · 회수 계획 확인", "확인 표시"),
 ]
 for i, (ag, amt, kind, pt, sub, lvl) in enumerate(rows):
-    y = 650 + i * 104
+    y = 650 + i * 150
     if i:
         rect(66, y, 948, 1, LINE)
-    txt(80, y, 220, 104, ag, size=16, anchor=MSO_ANCHOR.MIDDLE)
-    txt(300, y, 110, 104, amt, size=16, align=PP_ALIGN.RIGHT, anchor=MSO_ANCHOR.MIDDLE)
+    txt(80, y, 220, 150, ag, size=16, anchor=MSO_ANCHOR.MIDDLE)
+    txt(300, y, 110, 150, amt, size=16, align=PP_ALIGN.RIGHT, anchor=MSO_ANCHOR.MIDDLE)
     kf, kc = KIND[kind]
-    pill(430, y + 18, 96, 28, kind, kf, kc, size=13)
-    txt(536, y + 18, 320, 28, pt, size=15, color=kc, anchor=MSO_ANCHOR.MIDDLE)
-    txt(430, y + 56, 430, 28, "확인 필요: " + sub, size=13, color=GRAY, anchor=MSO_ANCHOR.MIDDLE)
+    pill(430, y + 41, 96, 28, kind, kf, kc, size=13)
+    txt(536, y + 41, 320, 28, pt, size=15, color=kc, anchor=MSO_ANCHOR.MIDDLE)
+    txt(430, y + 79, 430, 28, "확인 필요: " + sub, size=13, color=GRAY, anchor=MSO_ANCHOR.MIDDLE)
     lc = AI_LVL[lvl]
-    pill(880, y + 34, 112, 36, "● " + lvl, "FFFFFF", lc, size=14, line=lc)
-rect(66, 1172, 948, 1, LINE)
-txt(80, 1188, 920, 110,
+    pill(880, y + 57, 112, 36, "● " + lvl, "FFFFFF", lc, size=14, line=lc)
+rect(66, 1402, 948, 1, LINE)
+txt(80, 1418, 920, 110,
     [[("확인할 점 없음 14곳  ", {"bold": True, "color": GREEN}),
       ("한라인상사3 · 대륙상사8 · 미래상사13 · 신원상사14 · 신원상사16 · 대성상사19 · 한라인상사21 · 신원상사23 · "
        "태평상사27 · 우성상사29 · 태평상사33 · 태평상사39 · 태평상사43 · 한라인상사49", {"color": GRAY})]],
     size=14)
-txt(80, 1262, 920, 30, [[("AI  ", {"bold": True, "color": "0F7C80"}),
+txt(80, 1492, 920, 30, [[("AI  ", {"bold": True, "color": "0F7C80"}),
                          ("●", {"color": AI_LVL["확인 표시"]}), (" 확인 표시   ", {}),
                          ("●", {"color": AI_LVL["건별 조건"]}), (" 건별 조건   ", {}),
                          ("●", {"color": AI_LVL["건별 보류"]}), (" 건별 보류      ", {}),
                          ("AI 처리는 건별 보류까지 · 전체 지급 중단 불가 (M7)", {"color": GRAY})]], size=13)
 
-# ---------------------------------------------------------------- 카드 3: 건별 화면으로 갈라짐
-rect(38, 1340, 1004, 404, CARD, line=LINE, r=0.04, name="갈라지는 길")
-txt(66, 1364, 500, 30, "다음 화면 · 경우별로 갈라짐", size=19, bold=True, color=NAVY)
-br = [("①", "확인할 점 없음 14곳", "묶음 승인 1번", "영업지원팀 일괄 승인 → 지급예정", GREEN, "EAF6EE"),
-      ("②", "시점 위험 · 삼정상사31", "건별 조건: 회수 계획 확인", "승인 → 채권관리팀 이행 → 지급예정", "C2410C", "FFF1E6"),
-      ("③", "관계 위험 · 금강상사41", "확인 체크 후 승인", "더 무겁게 보면: 건별 보류 → 대표자 확인 소명", "6D4BB0", "F3EEFC")]
-for i, (no, h, act, nxt, col, fill) in enumerate(br):
-    x = 66 + i * 320
-    rect(x, 1412, 300, 300, fill, line=col, r=0.06)
-    o = rect(x + 20, 1432, 40, 40, col, shape=MSO_SHAPE.OVAL)
-    txt(0, 0, 0, 0, no, size=18, color="FFFFFF", bold=True, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, shp=o)
-    txt(x + 72, 1432, 220, 40, h, size=15, color=col, bold=True, anchor=MSO_ANCHOR.MIDDLE)
-    txt(x + 20, 1496, 264, 70, act, size=21, bold=True, color=INK)
-    rect(x + 20, 1592, 260, 1, LINE)
-    txt(x + 20, 1608, 264, 90, nxt, size=14, color=GRAY)
-
 # ---------------------------------------------------------------- 아래 띠: 기록 · 다음 버튼
-rect(38, 1768, 1004, 88, CARD, line=LINE, r=0.12)
-txt(66, 1768, 948, 88, [[("AI ", {"bold": True, "color": "0F7C80"}), ("07-01 09:05 정상 19건 확인 · 확인할 점 5건 · ", {"color": GRAY}),
+rect(38, 1570, 1004, 88, CARD, line=LINE, r=0.12)
+txt(66, 1570, 948, 88, [[("AI ", {"bold": True, "color": "0F7C80"}), ("07-01 09:05 정상 19건 확인 · 확인할 점 5건 · ", {"color": GRAY}),
                          ("✓ 숫자 코드 재확인", {"color": GREEN, "bold": True})],
                         [("추천은 결정 칸에 미리 채울 뿐, 확정은 영업지원팀 (M4)", {"color": GRAY})]],
     size=14, anchor=MSO_ANCHOR.MIDDLE)
