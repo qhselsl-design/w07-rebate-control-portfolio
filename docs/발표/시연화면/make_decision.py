@@ -7,7 +7,7 @@ from pathlib import Path
 from _base import (AI_LVL, BLUE, C, CARD, GRAY, GREEN, INK, KIND, LINE, MID, NAVY, R, RED, TEAL, Screen)
 
 sc = Screen()
-sc.frame("결재·작업 › 정상 일괄 결재 › 결재", "정상 19건 결재", step=3)
+sc.frame("결재 › 정상 일괄 결재 › 결재", "정상 19건 결재", step=3)
 
 # ---------------------------------------------------------------- 카드 1: 무엇을 결재하나
 sc.card(212, 250, "결재 요약", "결재자 영업지원팀 · 기한 7/8 (수)")

@@ -92,8 +92,8 @@ class Screen:
         self.rect(0, 0, W, 88, NAVY, name="메뉴 띠")
         self.rect(32, 26, 36, 36, "3B82F6", r=0.25)
         self.txt(80, 24, 260, 40, "판매장려금 지급통제", size=22, color="FFFFFF", bold=True, anchor=MID)
-        for m, mx, w in [("오늘 할 일", 330, 92), ("장려금 적재", 446, 100), ("결재·작업", 570, 96), ("이력", 690, 40)]:
-            if m == "결재·작업":
+        for m, mx, w in [("업무 요약", 326, 80), ("결재", 432, 38), ("소명", 496, 38), ("채권 협의", 560, 80), ("사후검토", 666, 70), ("이력", 762, 38)]:
+            if m == "결재":
                 self.pill(mx - 12, 22, w + 24, 44, m, BLUE, "FFFFFF", size=17)
             else:
                 self.txt(mx, 22, w, 44, m, size=17, color="C7D2FE", anchor=MID)
