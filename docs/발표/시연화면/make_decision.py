@@ -37,7 +37,7 @@ for i, (ag, amt, kind, lvl, dec, note, chk) in enumerate(rows):
     y = 592 + i * 150
     if i:
         sc.rect(66, y, 948, 1, LINE)
-    sc.txt(80, y, 210, 150, ag, size=16, anchor=MID)
+    sc.txt(80, y, 210, 150, [(ag.split("(")[0], {}), ("  " + ag.split("(")[1].rstrip(")"), {"size": 12, "color": GRAY})], size=16, anchor=MID)
     sc.txt(290, y, 110, 150, amt, size=16, align=R, anchor=MID)
     kf, kc = KIND[kind]
     sc.pill(420, y + 40, 96, 28, kind, kf, kc, size=13)

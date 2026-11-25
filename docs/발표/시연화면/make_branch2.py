@@ -155,7 +155,7 @@ for i, (ag, amt, kind, pt, sub, lvl) in enumerate(rows):
     y = 650 + i * 150
     if i:
         rect(66, y, 948, 1, LINE)
-    txt(80, y, 220, 150, ag, size=16, anchor=MSO_ANCHOR.MIDDLE)
+    txt(80, y, 220, 150, [(ag.split("(")[0], {}), ("  " + ag.split("(")[1].rstrip(")"), {"size": 12, "color": GRAY})], size=16, anchor=MSO_ANCHOR.MIDDLE)
     txt(300, y, 110, 150, amt, size=16, align=PP_ALIGN.RIGHT, anchor=MSO_ANCHOR.MIDDLE)
     kf, kc = KIND[kind]
     pill(430, y + 41, 96, 28, kind, kf, kc, size=13)
