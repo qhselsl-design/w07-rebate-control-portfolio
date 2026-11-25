@@ -19,7 +19,8 @@ sc.txt(122, 212, 640, 84, [[("결정을 제출했습니다", {"bold": True, "siz
 sc.txt(760, 212, 260, 84, "결정 바꾸기는 이력에 남음", size=13, color=GRAY, align=R, anchor=MID)
 
 # ---------------------------------------------------------------- 카드 1: 19건이 어디로 갔나
-sc.card(320, 300, "19건의 상태", "미지급 19건 → 두 갈래 · 보류 0건")
+sc.card(320, 300, "상태")
+sc.pill(846, 334, 168, 36, "업무 요약으로 →", BLUE, "FFFFFF", size=15)
 cols = [(GREEN, "지급예정", "16건", "13,597,248원", "8/4 이체 회차로 (회계팀)"),
         (ORANGE, "조건 확인 대기", "3건", "2,755,794원", "조건 이행 확인 뒤 지급예정")]
 for i, (col, h, n, amt, cap) in enumerate(cols):
@@ -60,26 +61,15 @@ for i, (menu, mf, mc, what, ags, who, due, nxt) in enumerate(tasks):
         sc.txt(904, y + 18, 100, 50, "알림 보냄", size=13, color=TEAL, anchor=MID)
 sc.txt(80, 1034, 940, 30, "멈춘 건 없음 · 조건부 3건은 기한 안에 이행되지 않으면 상위자에게", size=13, color=GRAY, anchor=MID)
 
-# ---------------------------------------------------------------- 카드 3: 이력
-sc.card(1098, 430, "이력에 남은 것", "누가 · 언제 · 무엇을")
-logs = [("07-01 09:02", "시스템", "4B5563", "규칙 판정 40건 → 정상 19건 일괄 결재 생성"),
-        ("07-01 09:05", "AI", TEAL, "확인할 점 5건 · 추천 미리 채움 · 숫자 코드 재확인 ✓"),
-        ("07-01 10:12", "영업지원팀", BLUE, "결정 제출: 승인 16 · 조건부 3 · 확인 체크 2건"),
-        ("07-01 10:12", "시스템", "4B5563", "상태 변경 · 채권 협의(조건 확인) 1건 생성")]
-for i, (tm, who, col, what) in enumerate(logs):
-    y = 1160 + i * 86
-    sc.rect(96, y + 14, 14, 14, col, shape=__import__("pptx.enum.shapes", fromlist=["MSO_SHAPE"]).MSO_SHAPE.OVAL)
-    if i < len(logs) - 1:
-        sc.rect(102, y + 30, 2, 70, LINE)
-    sc.txt(128, y + 4, 140, 30, tm, size=14, color=GRAY, anchor=MID)
-    sc.pill(270, y + 4, 110, 30, who, "FFFFFF", col, size=13, line=col)
-    sc.txt(396, y + 4, 620, 30, what, size=15, anchor=MID)
-sc.txt(128, 1492, 880, 24, "AI는 추천만 · 결정은 권한 있는 사람 (M4) · 모든 판정·추천·결정 기록", size=13, color=GRAY)
+# ---------------------------------------------------------------- 이력 (접힘)
+sc.rect(38, 1098, 1004, 76, CARD, line=LINE, r=0.15, name="이력 (접힘)")
+sc.txt(66, 1098, 200, 76, "이력", size=19, bold=True, color=NAVY, anchor=MID)
+sc.txt(150, 1098, 600, 76, "4건 · 규칙 판정 → AI 확인 → 영업지원팀 결정 → 상태 변경", size=14, color=GRAY, anchor=MID)
+sc.txt(930, 1098, 84, 76, "펼치기 ▸", size=14, color=BLUE, align=R, anchor=MID)
 
 # ---------------------------------------------------------------- 아래 띠
-sc.rect(38, 1552, 1004, 88, CARD, line=LINE, r=0.12)
-sc.txt(66, 1552, 640, 88, [[("다음 ", {"bold": True, "color": NAVY}), ("8/4 이체 회차 · 회계팀이 이체 결과를 넣으면 지급완료", {"color": INK})]],
+sc.rect(38, 1198, 1004, 76, CARD, line=LINE, r=0.15)
+sc.txt(66, 1198, 940, 76, [[("다음 ", {"bold": True, "color": NAVY}), ("8/4 이체 회차 · 회계팀이 이체 결과를 넣으면 지급완료", {"color": INK})]],
        size=15, anchor=MID)
-sc.pill(826, 1572, 190, 48, "업무 요약으로 →", BLUE, "FFFFFF", size=16)
 
 sc.save(Path(__file__).with_name("결재_제출완료.pptx"))
