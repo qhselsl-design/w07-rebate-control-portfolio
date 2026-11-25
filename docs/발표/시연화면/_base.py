@@ -86,21 +86,23 @@ class Screen:
         o = self.rect(x, y, d, d, fill, shape=MSO_SHAPE.OVAL)
         self.txt(0, 0, 0, 0, t, size=size, color=color, bold=True, align=C, anchor=MID, shp=o)
 
-    def frame(self, crumb, title, step):
-        """배경 · 위쪽 메뉴 · 제목 · 단계(1 규칙 판정, 2 AI 확인, 3 결재 중 step까지 완료/진행)."""
+    def frame(self, crumb, title, step=None, menu="결재", date="07-01 (수)", role="영업지원팀"):
+        """배경 · 위쪽 메뉴(menu가 켜짐) · 날짜·접속 부서 · 제목 · 단계(step 없으면 안 그림)."""
         self.rect(0, 0, W, H, BG, name="배경")
         self.rect(0, 0, W, 88, NAVY, name="메뉴 띠")
         self.rect(32, 26, 36, 36, "3B82F6", r=0.25)
         for m, mx, w in [("업무 요약", 100, 80), ("결재", 251, 38), ("소명", 360, 38), ("채권 협의", 469, 80), ("사후검토", 620, 70), ("이력", 761, 38)]:
-            if m == "결재":
+            if m == menu:
                 self.pill(mx - 12, 22, w + 24, 44, m, BLUE, "FFFFFF", size=17)
             else:
                 self.txt(mx, 22, w, 44, m, size=17, color="C7D2FE", anchor=MID)
-        self.txt(830, 22, 110, 44, "07-01 (수)", size=15, color="DBEAFE", anchor=MID)
-        self.circle(952, 24, 40, "93C5FD", "영", color=NAVY)
-        self.txt(1000, 22, 80, 44, "영업지원팀", size=14, color="FFFFFF", anchor=MID)
+        self.txt(830, 22, 110, 44, date, size=15, color="DBEAFE", anchor=MID)
+        self.circle(952, 24, 40, "93C5FD", {"영업임원": "임"}.get(role, role[0]), color=NAVY)
+        self.txt(1000, 22, 80, 44, role, size=14 if len(role) < 6 else 11, color="FFFFFF", anchor=MID)
         self.txt(38, 116, 500, 24, crumb, size=14, color=GRAY)
         self.txt(38, 142, 560, 50, title, size=34, bold=True)
+        if step is None:
+            return
         sx = 640
         for i, lb in enumerate(["규칙 판정", "AI 확인", "결재"]):
             n = i + 1
@@ -117,6 +119,36 @@ class Screen:
         self.txt(66, y + 24, 600, 30, title, size=19, bold=True, color=NAVY)
         if right:
             self.txt(560, y + 26, 454, 30, right, size=14, color=GRAY, align=R)
+
+    def banner(self, y, title, sub, right="", tone="ok"):
+        fill, line, ic, tc = {"ok": ("EAF6EE", "BFE3CA", GREEN, "166534"), "info": ("EEF4FF", "C7D7FB", BLUE, NAVY),
+                              "warn": ("FFF6E8", "F5D7A8", "D97706", "92400E"), "bad": ("FDECEC", "F3B4B4", RED, "991B1B")}[tone]
+        self.rect(38, y, 1004, 84, fill, line=line, r=0.15)
+        self.circle(64, y + 22, 40, ic, {"ok": "✓", "info": "✓", "warn": "!", "bad": "!"}[tone], size=18)
+        self.txt(122, y, 660, 84, [[(title, {"bold": True, "size": 19, "color": tc})], [(sub, {"color": GRAY})]], size=14, anchor=MID)
+        if right:
+            self.txt(780, y, 240, 84, right, size=13, color=GRAY, align=R, anchor=MID)
+
+    def tile(self, x, y, w, h, col, label, num, amt="", cap="", top=True, num_size=36):
+        self.rect(x, y, w, h, "FBFCFE", line=LINE, r=0.06)
+        if top:
+            self.rect(x, y, w, 6, col)
+        self.txt(x + 20, y + 22, w - 30, 24, label, size=14, color=col if top else GRAY, bold=top)
+        self.txt(x + 20, y + 50, w - 30, 52, num, size=num_size, bold=True, color=col)
+        if amt:
+            self.txt(x + 20, y + 108, w - 30, 24, amt, size=15, color=INK)
+        if cap:
+            self.txt(x + 20, y + 138, w - 30, 44, cap, size=13, color=GRAY)
+
+    def head(self, y, cols):
+        """표 머리줄: cols = [(x, w, 글자), ...]"""
+        self.rect(66, y, 948, 40, "EEF1F6")
+        for x, w, t in cols:
+            self.txt(x, y, w, 40, t, size=14, bold=True, anchor=MID)
+
+    def ag(self, x, y, w, h, name, code, size=16, anchor=MID):
+        """대리점 이름 + 작은 회색 번호"""
+        self.txt(x, y, w, h, [(name, {}), ("  " + code, {"size": 12, "color": GRAY})], size=size, anchor=anchor)
 
     def save(self, path):
         self.prs.save(path)
