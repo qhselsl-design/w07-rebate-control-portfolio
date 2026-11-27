@@ -475,10 +475,12 @@ class Processor:
                 raise WorkflowError(f"{rid}: 지급 직전 재검사 실패 — 현재 판정에 대한 승인이 없습니다")
             acct = engine.master_as_of(list(self.ds.agencies) + self.corrections, self.today)[c["agency_id"]].bank_account
             pid = self.s.next_id("PM", "payment", "payment_id")
+            off = self._offset_of(rid)  # 11/27: 채권 협의에서 정한 상계액을 빼고 보낸다 (빈틈 ①)
             self.s.x("INSERT INTO payment VALUES (?,?,?,?,?,?,?)",
-                     (pid, rid, c["amount"], acct, result, ev.event_id, self.today.isoformat()))
+                     (pid, rid, c["amount"] - off, acct, result, ev.event_id, self.today.isoformat()))
             new = ClaimStatus.지급완료 if result == "성공" else ClaimStatus.지급실패
-            self.s.set_claim_status(rid, new, Actor.사람, "회계팀", "P5 ③", f"{pid} 은행회신 {result} · 계좌 {acct}")
+            self.s.set_claim_status(rid, new, Actor.사람, "회계팀", "P5 ③", f"{pid} 은행회신 {result} · 계좌 {acct}"
+                                    + (f" · 장려금 {c['amount']:,}원 중 상계 {off:,}원, 송금 {c['amount'] - off:,}원" if off else ""))
             if result == "실패":
                 self._open_inquiry(c["agency_id"], "계좌확인", [rid], f"지급 실패({pid}) — 정산계좌 확인 요청")
 
@@ -525,8 +527,12 @@ class Processor:
         condition = p.get("condition", "").strip() or None
         lines = self.s.active_lines(wid)
         results: dict[str, ItemResult] = {}
+        ar_plan = None
+        if kind == WorkKind.채권협의:  # 11/27 대리점별 결정: 건별 결과(통과/보류)는 대리점별 선택에서 나온다
+            ar_plan, results = self._parse_ar_plan(wid, p, [l["rebate_id"] for l in lines], decision)
         if kind in (WorkKind.승인, WorkKind.채권협의):
-            results = self._parse_items(wid, p.get("items", ""), [l["rebate_id"] for l in lines], decision)
+            if kind == WorkKind.승인:
+                results = self._parse_items(wid, p.get("items", ""), [l["rebate_id"] for l in lines], decision)
             vals = set(results.values())
             if kind == WorkKind.채권협의 and ItemResult.반려 in vals:
                 raise WorkflowError(f"{wid}: 채권협의는 장려금을 반려할 수 없습니다(통과/보류만). 반려는 승인권자가 합니다")
@@ -568,6 +574,11 @@ class Processor:
             self._hold(w, by, note, (p.get("check") or "").strip())
             return
 
+        if ar_plan is not None:
+            self.s.update_work_detail(wid, 상계결정=ar_plan)
+            for key, u in sorted(ar_plan.items()):
+                self.s.audit(Actor.사람, by, "채권 협의 대리점별 결정", "대리점", key, None, u["선택"], "R7",
+                             f"{wid} 상계 {u['상계액']:,}원 · 지급 {u['지급액']:,}원" + (f" · {note}" if u["사유 필요"] and note else ""))
         self.s.record_decision(wid, decision.value, by, condition, note, results)
         if kind == WorkKind.승인 and self.pending_c19:
             self.s.audit(Actor.사람, by, "C19 결재 기록", "작업", wid, None, self.pending_c19["일치"], "C19",
@@ -835,6 +846,106 @@ class Processor:
             else:
                 raise WorkflowError(f"{wid}: {rid}의 결과가 없습니다 (P6 검사 ①, 나머지는 '*=결과')")
         return out
+
+    AR_CHOICES = ("전액 상계", "일부 상계", "그대로 지급", "보류")
+
+    def _parse_ar_plan(self, wid: str, p: dict, rids: list[str], decision: Decision) -> tuple[dict, dict[str, ItemResult]]:
+        """채권 협의 대리점별 결정 (11/27). 관련자 그룹은 그룹 단위로 한 번 정한다.
+
+        - '대리점별 결정': agency_plan = "G-01=전액 상계;D-028=일부 상계 500000;D-036=보류;*=전액 상계"
+        - '상계 후 지급'(전체 전액 상계) / '그대로 지급'(전체): 예전 방식. items의 보류 건은 보류로.
+        상계액은 채권 파일의 90일 초과 연체와 장려금 중 작은 값(상계가능)을 넘을 수 없다.
+        코드 기본안(상계가능이 있으면 전액 상계)과 다르게 고르면 사유(note)가 필요하다.
+        결과: ({판단단위: {선택, 대리점, 상계액, 지급액, 건별 상계, 사유 필요}}, {장려금: 통과/보류})"""
+        offset = self.s.detail(wid)["offset"]
+        by_agency = defaultdict(list)
+        for rid in rids:
+            by_agency[self.s.claim(rid)["agency_id"]].append(rid)
+        unit_of = {aid: (self.s.claim_eval(r)["group_id"] or aid) for aid, rs in by_agency.items() for r in rs[:1]}
+        units = defaultdict(list)
+        for aid, key in unit_of.items():
+            units[key].append(aid)
+        raw: dict[str, str] = {}
+        if decision == Decision.대리점별:
+            text = (p.get("agency_plan") or "").strip()
+            if not text:
+                raise WorkflowError(f"{wid}: 대리점별 결정에는 agency_plan이 필요합니다 (예: G-01=전액 상계;*=전액 상계)")
+            for part in [x.strip() for x in text.split(";") if x.strip()]:
+                key, _, val = part.partition("=")
+                raw[key.strip()] = val.strip()
+        else:
+            legacy = self._parse_items(wid, p.get("items", ""), rids, decision)
+            if ItemResult.반려 in legacy.values():
+                raise WorkflowError(f"{wid}: 채권협의는 장려금을 반려할 수 없습니다(통과/보류만). 반려는 승인권자가 합니다")
+            base = "전액 상계" if decision == Decision.상계후지급 else "그대로 지급"
+            for key, aids in units.items():
+                held = any(legacy[r] == ItemResult.보류 for a in aids for r in by_agency[a])
+                raw[key] = "보류" if held else base
+        default = raw.pop("*", None)
+        choice: dict[str, str] = {}
+        for key, val in raw.items():
+            if key in units:
+                choice[key] = val
+            elif key in unit_of:
+                g = unit_of[key]
+                if g != key:  # 그룹 구성원을 따로 적은 경우: 구성원끼리 같은 선택이어야 한다
+                    if choice.get(g, val) != val:
+                        raise WorkflowError(f"{wid}: 관련자 그룹 {g}는 한 번에 정합니다 ({key}만 다르게 고를 수 없음)")
+                choice[g] = val
+            else:
+                raise WorkflowError(f"{wid}: '{key}'는 이 채권 협의의 대리점·그룹이 아닙니다")
+        plan, results = {}, {}
+        for key, aids in sorted(units.items()):
+            val = choice.get(key, default)
+            if not val:
+                raise WorkflowError(f"{wid}: {key}의 결정이 없습니다 (*=… 로 나머지를 한 번에 정할 수 있습니다)")
+            sel, amt_txt = (val, "") if val in self.AR_CHOICES else \
+                ("일부 상계", val[len("일부 상계"):].strip()) if val.startswith("일부 상계") else (val, "")
+            if sel not in self.AR_CHOICES:
+                raise WorkflowError(f"{wid}: {key} 결정 '{val}'을 알 수 없습니다 (가능: {' / '.join(self.AR_CHOICES)})")
+            can = sum(offset[a]["상계가능"] for a in aids)
+            reb = sum(offset[a]["장려금"] for a in aids)
+            if sel == "전액 상계":
+                amount = can
+            elif sel == "일부 상계":
+                try:
+                    amount = int(amt_txt.replace(",", ""))
+                except ValueError:
+                    raise WorkflowError(f"{wid}: {key} 일부 상계는 금액이 필요합니다 (예: {key}=일부 상계 500000)") from None
+                if not 0 < amount < can:
+                    raise WorkflowError(f"{wid}: {key} 일부 상계액 {amount:,}원은 0원보다 크고 상계가능 {can:,}원보다 작아야 합니다"
+                                        " (채권 파일 90일 초과 연체·장려금 기준)")
+            else:
+                amount = 0
+            per_claim, left = {}, amount  # 대리점 번호 순서로 각자 상계가능까지 나눠 담는다
+            for a in sorted(aids):
+                take = min(left, offset[a]["상계가능"])
+                left -= take
+                for r in sorted(by_agency[a]):
+                    amt = self.s.claim(r)["amount"]
+                    per_claim[r] = min(take, amt)
+                    take -= per_claim[r]
+                    results[r] = ItemResult.보류 if sel == "보류" else ItemResult.통과
+            plan[key] = {"선택": sel, "대리점": sorted(aids), "상계가능": can, "상계액": amount,
+                         "지급액": 0 if sel == "보류" else reb - amount, "건별 상계": per_claim,
+                         "사유 필요": sel == "보류" or (sel != "전액 상계" and can > 0)}
+        # 예전 방식(전체 '그대로 지급')은 지금 화면이 그대로 쓰므로 막지 않는다. 대리점별 결정에서만 사유를 받는다(화면 작업 때 통일)
+        if decision == Decision.대리점별 and any(u["사유 필요"] for u in plan.values()) and not (p.get("note") or "").strip():
+            odd = [k for k, u in plan.items() if u["사유 필요"]]
+            raise WorkflowError(f"{wid}: 기본안(전액 상계)과 다르게 고른 곳({', '.join(odd)})이 있으면 사유(note)가 필요합니다")
+        return plan, results
+
+    def _offset_of(self, rid: str) -> int:
+        """이 장려금에서 뺄 상계액: 결정된 채권 협의 중 가장 마지막 것의 '건별 상계' (통과 건만)."""
+        row = self.s.one("SELECT w.detail FROM work_claim l JOIN work_item w ON w.work_id=l.work_id "
+                         "WHERE l.rebate_id=? AND w.kind=? AND w.decision IS NOT NULL AND l.result=? "
+                         "ORDER BY w.work_id DESC LIMIT 1", (rid, str(WorkKind.채권협의), str(ItemResult.통과)))
+        if not row:
+            return 0
+        for u in json.loads(row["detail"]).get("상계결정", {}).values():
+            if rid in u.get("건별 상계", {}):
+                return int(u["건별 상계"][rid])
+        return 0
 
     def _recheck_before_approval(self, w, passed: list[str], decision: Optional[Decision] = None,
                                  condition: Optional[str] = None) -> None:

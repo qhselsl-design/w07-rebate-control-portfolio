@@ -116,6 +116,8 @@ class Decision(KoEnum):
     # 채권 협의 (S1 시나리오: 상계 후 지급 / 그대로 지급 / 보류는 건별 결과)
     상계후지급 = "상계 후 지급"
     그대로지급 = "그대로 지급"
+    # 11/27: 대리점(관련자 그룹은 그룹)마다 전액 상계 / 일부 상계 / 그대로 지급 / 보류를 따로 정함 (payload agency_plan)
+    대리점별 = "대리점별 결정"
     # 조건 이행
     이행 = "이행"
     미이행 = "미이행"
@@ -131,7 +133,7 @@ class Decision(KoEnum):
 DECISIONS_BY_KIND = {  # 순서 = 터미널에 보이는 번호 순서
     WorkKind.승인: (Decision.승인, Decision.조건부승인, Decision.보류, Decision.반려),
     WorkKind.소명요청: (Decision.인정, Decision.추가자료요청, Decision.불인정, Decision.관계해소상신),
-    WorkKind.채권협의: (Decision.상계후지급, Decision.그대로지급),
+    WorkKind.채권협의: (Decision.대리점별, Decision.상계후지급, Decision.그대로지급),
     WorkKind.조건이행: (Decision.이행, Decision.미이행),
     WorkKind.사후검토: (Decision.확인,),
     WorkKind.에스컬레이션: (Decision.확인,),

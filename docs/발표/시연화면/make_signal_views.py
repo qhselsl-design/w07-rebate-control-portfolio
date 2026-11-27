@@ -123,40 +123,48 @@ for i, (nm, code, lv, task, why, src) in enumerate(items):
     sc.txt(88, y + 46, 760, 30, [("→  ", {"color": BLUE, "bold": True}), (task, {"bold": True})], size=15, anchor=MID)
     sc.txt(88, y + 78, 900, 28, f"{why} · 출처 {src}", size=13, color=GRAY, anchor=MID)
 
-# 대리점별 상계
+# 대리점별 상계 (11/27 코드: 대리점·그룹마다 전액 상계 / 일부 상계 / 그대로 지급 / 보류, 상계액은 송금에서 빠짐)
 y1 = 922
-sc.card(y1, 800, "대리점별 상계", "AI 확인할 점 있는 곳 먼저")
+sc.card(y1, 800, "대리점별 결정", "관련자 그룹은 한 번에 · 기본안 = 전액 상계")
 sc.rect(66, y1 + 66, 948, 42, "EEF1F6")
-for x, w, t, al in [(80, 300, "대리점", None), (380, 170, "90일 초과 연체", R), (560, 150, "6월 장려금", R), (740, 260, "결정", None)]:
-    sc.txt(x, y1 + 66, w, 42, t, size=14, bold=True, align=al or 1, anchor=MID)
-rows = [("D-011", 11_163_920, 1_373_515, "G-01", "높음"), ("D-024", 10_681_902, 1_189_046, "G-01", "높음"),
-        ("D-037", 7_357_018, 1_325_536, "G-01", "높음"), ("D-034", 9_038_360, 1_353_657, "", "주의"),
-        ("D-046", 7_686_719, 948_711, "", "주의"), ("D-028", 18_222_022, 1_042_743, "", ""),
-        ("D-036", 14_129_633, 981_715, "", "")]
-for i, (aid, over, reb, grp, lv) in enumerate(rows):
-    y = y1 + 108 + i * 70
+for x, w, t_, al in [(80, 250, "대리점", 1), (330, 150, "90일 초과", R), (490, 130, "6월 장려금", R), (650, 200, "결정", 1),
+                     (860, 140, "송금", R)]:
+    sc.txt(x, y1 + 66, w, 42, t_, size=14, bold=True, align=al, anchor=MID)
+rows = [("G-01 관련자 그룹", "D-011·D-024·D-037", 29_202_840, 3_888_097, "높음", "전액 상계", 0),
+        (NAME["D-034"], "D-034", 9_038_360, 1_353_657, "주의", "전액 상계", 0),
+        (NAME["D-046"], "D-046", 7_686_719, 948_711, "주의", "전액 상계", 0),
+        (NAME["D-028"], "D-028", 18_222_022, 1_042_743, "", "일부 상계", 542_743),
+        (NAME["D-036"], "D-036", 14_129_633, 981_715, "", "전액 상계", 0)]
+DEC = {"전액 상계": ("FFF4E5", ORG), "일부 상계": ("EEF4FF", BLUE)}
+for i, (nm, code, over, reb, lv, dec, sent) in enumerate(rows):
+    y = y1 + 108 + i * 84
     if i:
         sc.rect(66, y, 948, 1, LINE)
     if lv:
-        sc.rect(66, y + 14, 5, 42, HIGH if lv == "높음" else MIDC)
-    sc.ag(84, y, 230, 70, NAME[aid], aid, size=15)
-    if grp:
-        sc.pill(300, y + 22, 58, 26, grp, "FDECEC", HIGH, size=11)
-    sc.txt(380, y, 170, 70, f"{over:,}", size=15, align=R, anchor=MID)
-    sc.txt(560, y, 150, 70, f"{reb:,}", size=15, align=R, anchor=MID)
-    b = sc.rect(740, y + 14, 200, 42, "FFF4E5", line=ORG, r=0.15)
-    sc.txt(0, 0, 0, 0, [[("상계 후 지급", {"bold": True, "color": ORG}), ("  ▾", {"color": ORG})]], size=15, align=C, anchor=MID, shp=b)
-rest_over = 150_501_639 - sum(r[1] for r in rows)
-rest_reb = 20_806_770 - sum(r[2] for r in rows)
-y = y1 + 108 + len(rows) * 70
+        sc.rect(66, y + 18, 5, 48, HIGH if lv == "높음" else MIDC)
+    sc.txt(84, y + 14, 240, 30, nm, size=15, bold=bool(code.count("·")), anchor=MID)
+    sc.txt(84, y + 44, 240, 26, code, size=12, color=GRAY, anchor=MID)
+    sc.txt(330, y, 150, 84, f"{over:,}", size=15, align=R, anchor=MID)
+    sc.txt(490, y, 130, 84, f"{reb:,}", size=15, align=R, anchor=MID)
+    f_, c_ = DEC[dec]
+    b = sc.rect(650, y + 20, 190, 42, f_, line=c_, r=0.15)
+    sc.txt(0, 0, 0, 0, [[(dec, {"bold": True, "color": c_}), ("  ▾", {"color": c_})]], size=15, align=C, anchor=MID, shp=b)
+    sc.txt(860, y, 140, 84, f"{sent:,}", size=15, bold=True, align=R, anchor=MID)
+    if dec == "일부 상계":
+        sc.txt(650, y + 62, 360, 22, "상계 500,000원 · 기본안과 달라 사유 필요", size=11, color=BLUE)
+rest_over = 150_501_639 - sum(r[2] for r in rows)
+rest_reb = 20_806_770 - sum(r[3] for r in rows)
+y = y1 + 108 + len(rows) * 84
 sc.rect(66, y, 948, 1, LINE)
 sc.rect(66, y + 12, 948, 70, "F6F7F9", line=LINE, r=0.15)
-sc.txt(84, y + 12, 290, 70, [[("나머지 14곳", {"bold": True})], [("확인할 점 없음", {"size": 13, "color": GRAY})]], size=15, anchor=MID)
-sc.txt(380, y + 12, 170, 70, f"{rest_over:,}", size=15, align=R, anchor=MID)
-sc.txt(560, y + 12, 150, 70, f"{rest_reb:,}", size=15, align=R, anchor=MID)
-b = sc.rect(740, y + 26, 200, 42, "FFF4E5", line=ORG, r=0.15)
-sc.txt(0, 0, 0, 0, [[("상계 후 지급 (묶음)", {"bold": True, "color": ORG})]], size=14, align=C, anchor=MID, shp=b)
-sc.txt(66, y + 96, 948, 40, "선택지: 상계 후 지급 / 그대로 지급 · 상계액은 채권 파일 잔액을 넘을 수 없음", size=13, color=GRAY, anchor=MID)
+sc.txt(84, y + 12, 240, 70, [[("나머지 14곳", {"bold": True})], [("확인할 점 없음", {"size": 13, "color": GRAY})]], size=15, anchor=MID)
+sc.txt(330, y + 12, 150, 70, f"{rest_over:,}", size=15, align=R, anchor=MID)
+sc.txt(490, y + 12, 130, 70, f"{rest_reb:,}", size=15, align=R, anchor=MID)
+b = sc.rect(650, y + 26, 190, 42, "FFF4E5", line=ORG, r=0.15)
+sc.txt(0, 0, 0, 0, [[("전액 상계 (묶음)", {"bold": True, "color": ORG})]], size=14, align=C, anchor=MID, shp=b)
+sc.txt(860, y + 12, 140, 70, "0", size=15, bold=True, align=R, anchor=MID)
+sc.txt(66, y + 96, 948, 40, "선택지: 전액 상계 / 일부 상계(금액) / 그대로 지급 / 보류 · 상계액은 90일 초과 연체·장려금 중 작은 값까지 · 송금액에서 빠짐",
+       size=13, color=GRAY, anchor=MID)
 
 sc.txt(38, 1752, 740, 60, "AI 확인할 점은 참고 · 상계 여부·금액은 채권관리팀이 결정 · 결과는 이력에 남음 (M4)", size=13, color=GRAY, anchor=MID)
 sc.pill(800, 1748, 242, 60, "협의 결과 제출 →", BLUE, "FFFFFF", size=17)
