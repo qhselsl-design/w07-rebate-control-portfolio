@@ -14,9 +14,14 @@ BEFORE = [decide(2, "AP-0001", "승인", "영업지원팀"), decide(3, "AP-0002"
 PLAN = "G-01=전액 상계;D-028=일부 상계 500,000;D-036=그대로 지급;D-046=보류;*=전액 상계"
 
 
-def co(seq, plan=PLAN, note="D-028 회수 계획 받아 일부만, D-036 신규 담보, D-046 금액 다툼"):
-    return ev(seq, "작업결정", {"work_id": "CO-0001", "decision": "대리점별 결정", "decided_by": "채권관리팀", "items": "",
-                              "condition": "", "note": note, "checked": "", "opinion": "", "agency_plan": plan})
+HOLDS = "D-046=금액 다툼:대리점 잔액 확인서 회신"
+
+
+def co(seq, plan=PLAN, note="D-028 회수 계획 받아 일부만, D-036 신규 담보, D-046 금액 다툼", holds=HOLDS, work="CO-0001",
+       received=None):
+    payload = {"work_id": work, "decision": "대리점별 결정", "decided_by": "채권관리팀", "items": "",
+               "condition": "", "note": note, "checked": "", "opinion": "", "agency_plan": plan, "holds": holds}
+    return ev(seq, "작업결정", payload) if received is None else ev(seq, "작업결정", payload, received=received)
 
 
 def rid_of(s, aid):

@@ -64,7 +64,9 @@ def allowed_decisions(work) -> tuple:
     if kind == WorkKind.승인 and detail.get("단계") == "상신":
         return SUBMIT_DECISIONS  # C12: 영업지원팀은 검토 후 상신(또는 반려)만, 승인은 영업임원
     if kind == WorkKind.승인 and detail.get("단계") == "보류":
-        return ()  # C18: 보류 중에는 소명 회신을 기다린다 (끝나면 같은 결재자에게 돌아옴)
+        return ()
+    if kind == WorkKind.채권협의 and detail.get("단계") == "확인 대기":
+        return (Decision.확인완료,)  # G49 ⑤: 확인 대기 중에는 해제 조건 충족 기록만 (기한이 되면 자동으로 재검토)  # C18: 보류 중에는 소명 회신을 기다린다 (끝나면 같은 결재자에게 돌아옴)
     if kind == WorkKind.사후검토 and detail.get("type") == "권한미달":
         # C4·G36: 영업지원팀은 상신만('확인 불필요' 선택 없음, 보완책 ①), 회신 대기 중엔 결정 없음, 결정은 영업임원만(②)
         return {"상신": (Decision.상신,), "결정": POST_DECISIONS}.get(detail.get("단계"), ())
@@ -415,6 +417,11 @@ class Processor:
         self.deposits.append(d)
         self.s.audit(Actor.시스템, "시스템", "입금 반영", "대리점", d.agency_id, None, None, "R3",
                      f"{d.deposit_id} {d.amount:,}원 계좌 {d.bank_account}")
+        for w in self.s.open_works():  # G49 ⑤: '입금 확인 중' 보류는 그 대리점 입금이 들어오면 재검토로
+            dt = json.loads(w["detail"])
+            if w["kind"] == WorkKind.채권협의 and dt.get("단계") == "확인 대기" and any(
+                    h["유형"] == "입금 확인 중" and d.agency_id in h["대리점"] for h in dt.get("보류", {}).values()):
+                self._ar_ready(w["work_id"], "시스템", f"입금 {d.deposit_id} {d.amount:,}원 들어옴 ({d.agency_id})")
         self._apply_changes(self._evaluate(ev))
 
     def _reply(self, ev: Event) -> None:
@@ -487,6 +494,10 @@ class Processor:
     def _advance(self, ev: Event) -> None:
         """그날 아침 기한 경과를 먼저 점검한다(P2 ③). 기한경과도 열린 작업이며 지급 보류는 유지된다(P5 ⑤)."""
         for w in self.s.open_works():
+            if (w["kind"] == WorkKind.채권협의 and json.loads(w["detail"]).get("단계") == "확인 대기" and w["due_date"]
+                    and date.fromisoformat(w["due_date"]) <= self.today):
+                self._ar_ready(w["work_id"], "시스템", "기한 도래 · 해제 조건 확인 안 됨")  # G49 ⑤: 재검토로 넘김
+                continue
             if w["due_date"] and date.fromisoformat(w["due_date"]) < self.today and w["status"] != WorkStatus.기한경과:
                 self.s.set_work_status(w["work_id"], WorkStatus.기한경과, Actor.시스템, "시스템", "J6",
                                        f"기한 {w['due_date']} 경과")
@@ -525,6 +536,11 @@ class Processor:
             raise WorkflowError(f"{wid}: 결정자 '{by}'는 담당 '{w['assignee']}'와 다릅니다 (권한 확인)")
         note = p.get("note", "").strip() or None
         condition = p.get("condition", "").strip() or None
+        if decision == Decision.확인완료:
+            if not note:
+                raise WorkflowError(f"{wid}: 확인 완료에는 무엇을 확인했는지(note)가 필요합니다 (G49 ⑤)")
+            self._ar_ready(wid, by, f"확인 완료: {note}")
+            return
         lines = self.s.active_lines(wid)
         results: dict[str, ItemResult] = {}
         ar_plan = None
@@ -647,10 +663,22 @@ class Processor:
                 self._rehome_post_questions(wid)
         elif kind == WorkKind.채권협의:
             held = [(l["rebate_id"], l["run_id"]) for l in lines if results.get(l["rebate_id"]) == ItemResult.보류]
-            if held:
-                self.s.create_work(WorkKind.채권협의, f"{wid} 보류 건 재협의", config.TEAM_AR, held,
-                                   due_date=add_bdays(self.today, config.AR_DAYS), parent_work_id=wid,
-                                   detail={"offset": self.s.detail(wid)["offset"], "reason": note}, rule="R7")
+            if held:  # G49 ⑤: 보류 → 확인 대기(해제 조건 충족 또는 기한) → 재검토(보류 불가)
+                holds = {k: u["보류"] for k, u in (ar_plan or {}).items() if u.get("보류")}
+                due = min((date.fromisoformat(h["기한"]) for h in holds.values()), default=add_bdays(self.today, config.AR_DAYS))
+                self.s.create_work(WorkKind.채권협의, f"{wid} 보류 건 확인 대기", config.TEAM_AR, held,
+                                   due_date=due, parent_work_id=wid,
+                                   detail={"offset": self.s.detail(wid)["offset"], "reason": note, "단계": "확인 대기",
+                                           "보류": holds}, rule="R7·G49")
+            plan_ls = [(l["rebate_id"], l["run_id"]) for l in lines
+                       if any(l["rebate_id"] in u["건별 상계"] and u["선택"] == "회수 계획 확인 후 지급"
+                              for u in (ar_plan or {}).values())]
+            if plan_ls:  # G49 ③: 상계 없이 회수 계획(금액·날짜)을 확인한 뒤 지급 → 채권관리팀 조건 이행 확인
+                self.s.create_work(WorkKind.조건이행, f"{wid} 회수 계획 확인 후 지급", config.TEAM_AR, plan_ls,
+                                   due_date=add_bdays(self.today, config.CONDITION_DAYS), parent_work_id=wid,
+                                   condition=config.AR_PLAN_CHECK,
+                                   detail={"reason": f"{wid} 회수 계획 확인 후 지급 ({', '.join(r for r, _ in plan_ls)})",
+                                           "건별 조건": True}, rule="G49")
         elif kind == WorkKind.에스컬레이션 and decision in RELEASE_DECISIONS:
             d = self.s.detail(wid)
             events = set(d["correction_events"])
@@ -847,7 +875,15 @@ class Processor:
                 raise WorkflowError(f"{wid}: {rid}의 결과가 없습니다 (P6 검사 ①, 나머지는 '*=결과')")
         return out
 
-    AR_CHOICES = ("전액 상계", "일부 상계", "그대로 지급", "보류")
+    AR_CHOICES = ("전액 상계", "일부 상계", "그대로 지급", "회수 계획 확인 후 지급", "보류")
+    HOLD_TYPES = ("회수 계획 대기", "입금 확인 중", "금액 다툼", "기타")
+
+    def _ar_ready(self, wid: str, by: str, why: str) -> None:
+        """확인 대기 → 재검토 (G49 ⑤). 재검토 기한은 다시 채권 검토 기한(5영업일), 재검토에서는 보류할 수 없다."""
+        self.s.update_work_detail(wid, 단계="재검토", **{"확인 결과": why})
+        self.s.set_due(wid, add_bdays(self.today, config.AR_DAYS), "보류 확인 뒤 재검토 (G49 ⑤)")
+        self.s.audit(Actor.사람 if by != "시스템" else Actor.시스템, by, "채권 검토 재검토로", "작업", wid,
+                     "확인 대기", "재검토", "G49", why)
 
     def _parse_ar_plan(self, wid: str, p: dict, rids: list[str], decision: Decision) -> tuple[dict, dict[str, ItemResult]]:
         """채권 협의 대리점별 결정 (11/27). 관련자 그룹은 그룹 단위로 한 번 정한다.
@@ -883,6 +919,12 @@ class Processor:
                 raw[key] = "보류" if held else base
         default = raw.pop("*", None)
         recs = self._ar_recommendation(wid)
+        stage = self.s.detail(wid).get("단계")
+        holds_in: dict[str, tuple[str, str]] = {}  # G49 ⑤ 보류 사유: holds = "D-046=입금 확인 중:DP 입금 확인;G-01=금액 다툼:…"
+        for part in [x.strip() for x in (p.get("holds") or "").split(";") if x.strip()]:
+            k, _, v = part.partition("=")
+            typ, _, cond = v.partition(":")
+            holds_in[unit_of.get(k.strip(), k.strip())] = (typ.strip(), cond.strip())
         choice: dict[str, str] = {}
         for key, val in raw.items():
             if key in units:
@@ -904,6 +946,17 @@ class Processor:
                 ("일부 상계", val[len("일부 상계"):].strip()) if val.startswith("일부 상계") else (val, "")
             if sel not in self.AR_CHOICES:
                 raise WorkflowError(f"{wid}: {key} 결정 '{val}'을 알 수 없습니다 (가능: {' / '.join(self.AR_CHOICES)})")
+            if sel == "보류" and stage == "재검토":
+                raise WorkflowError(f"{wid}: 재검토에서는 보류할 수 없습니다. 전액·일부 상계, 그대로 지급, 회수 계획 확인 후 지급 중에서 "
+                                    f"고르세요 (금액이 확실하지 않으면 확실한 금액만 일부 상계, G49 ⑤)")
+            hold = None
+            if sel == "보류":
+                typ, cond = holds_in.get(key) or (("기타", (p.get("note") or "").strip()) if decision != Decision.대리점별 else ("", ""))
+                if typ not in self.HOLD_TYPES or not cond:
+                    raise WorkflowError(f"{wid}: {key} 보류에는 사유 유형({' / '.join(self.HOLD_TYPES)})과 해제 조건이 필요합니다 "
+                                        f"(holds 예: {key}=입금 확인 중:미입금 채권 입금 여부 확인, G49 ⑤)")
+                hold = {"유형": typ, "해제 조건": cond, "기한": add_bdays(self.today, config.AR_DAYS).isoformat(),
+                        "대리점": sorted(aids)}
             can = sum(offset[a]["상계가능"] for a in aids)
             reb = sum(offset[a]["장려금"] for a in aids)
             if sel == "전액 상계":
@@ -937,6 +990,8 @@ class Processor:
             plan[key] = {"선택": sel, "대리점": sorted(aids), "상계가능": can, "상계액": amount,
                          "지급액": 0 if sel == "보류" else reb - amount, "건별 상계": per_claim, "상계 내역": lines_,
                          "추천": rec["추천"], "사유 필요": sel == "보류" or differs}
+            if hold:
+                plan[key]["보류"] = hold
         # 예전 방식(전체 '그대로 지급')은 지금 화면이 그대로 쓰므로 막지 않는다. 대리점별 결정에서만 사유를 받는다(화면 작업 때 통일)
         if decision == Decision.대리점별 and any(u["사유 필요"] for u in plan.values()) and not (p.get("note") or "").strip():
             odd = [k for k, u in plan.items() if u["사유 필요"]]
