@@ -590,6 +590,10 @@ class Processor:
             self._hold(w, by, note, (p.get("check") or "").strip())
             return
 
+        if kind == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK and decision == Decision.이행:
+            rp = self._recovery_plan(wid, (p.get("recovery_plan") or "").strip())  # ⑤ 회수 계획 금액·날짜 (이행 추적용)
+            if rp:
+                self.s.update_work_detail(wid, 회수계획=rp)
         if ar_plan is not None:
             self.s.update_work_detail(wid, 상계결정=ar_plan)
             for key, u in sorted(ar_plan.items()):
@@ -878,6 +882,20 @@ class Processor:
     AR_CHOICES = ("전액 상계", "일부 상계", "그대로 지급", "회수 계획 확인 후 지급", "보류")
     HOLD_TYPES = ("회수 계획 대기", "입금 확인 중", "금액 다툼", "기타")
 
+    def _recovery_plan(self, wid: str, text: str) -> Optional[dict]:
+        """회수 계획 '금액@YYYY-MM-DD' (예: 3000000@2026-08-31). 없으면 None (화면 작업 때 필수로, 11/27)."""
+        if not text:
+            return None
+        amt, _, day = text.partition("@")
+        try:
+            amount, until = int(amt.replace(",", "").strip()), date.fromisoformat(day.strip())
+        except ValueError:
+            raise WorkflowError(f"{wid}: 회수 계획은 '금액@날짜' 형식입니다 (예: 3000000@2026-08-31)") from None
+        if amount <= 0 or until < self.today:
+            raise WorkflowError(f"{wid}: 회수 계획 금액은 0보다 크고 날짜는 오늘({self.today}) 이후여야 합니다")
+        aids = sorted({self.s.claim(l["rebate_id"])["agency_id"] for l in self.s.active_lines(wid)})
+        return {"대리점": aids, "금액": amount, "날짜": until.isoformat(), "결정일": self.today.isoformat(), "업무": wid}
+
     def _ar_ready(self, wid: str, by: str, why: str) -> None:
         """확인 대기 → 재검토 (G49 ⑤). 재검토 기한은 다시 채권 검토 기한(5영업일), 재검토에서는 보류할 수 없다."""
         self.s.update_work_detail(wid, 단계="재검토", **{"확인 결과": why})
@@ -919,6 +937,7 @@ class Processor:
                 raw[key] = "보류" if held else base
         default = raw.pop("*", None)
         recs = self._ar_recommendation(wid)
+        est_ars = arcard.estimate(self.ds.receivables, self.deposits)[0]
         stage = self.s.detail(wid).get("단계")
         holds_in: dict[str, tuple[str, str]] = {}  # G49 ⑤ 보류 사유: holds = "D-046=입금 확인 중:DP 입금 확인;G-01=금액 다툼:…"
         for part in [x.strip() for x in (p.get("holds") or "").split(";") if x.strip()]:
@@ -984,9 +1003,8 @@ class Processor:
             rec = recs.get(key) or {"추천": "전액 상계" if can > 0 else "그대로 지급", "금액": can}
             differs = sel != rec["추천"] or (sel == "일부 상계" and amount != rec.get("금액"))
             # A11 상계 처리 내역: 대리점마다 그 대리점의 90일 초과 채권에 만기 오래된 순으로 (G49 ④ [가정])
-            lines_ = [x for r, v in sorted(per_claim.items()) if v
-                      for x in arcard.allocate(v, r, [a for a in self.ds.receivables
-                                                     if a.agency_id == self.s.claim(r)["agency_id"]])]
+            lines_ = [x for r, v in sorted(per_claim.items()) if v  # ⑥ 7/1 이후 입금을 반영한 추정 잔액 기준
+                      for x in arcard.allocate(v, r, [a for a in est_ars if a.agency_id == self.s.claim(r)["agency_id"]])]
             plan[key] = {"선택": sel, "대리점": sorted(aids), "상계가능": can, "상계액": amount,
                          "지급액": 0 if sel == "보류" else reb - amount, "건별 상계": per_claim, "상계 내역": lines_,
                          "추천": rec["추천"], "사유 필요": sel == "보류" or differs}
@@ -1614,15 +1632,26 @@ class Processor:
                             "GROUP BY work_id) x ON s.signal_id = x.m"):
             for u in json.loads(row["result_json"]):
                 levels[u["unit"]] = u["level"]
+        plans = []  # ⑤ 결정된 '채권관리팀 회수 계획 확인' 조건 이행의 회수 계획 (금액·날짜)
+        for w in self.s.q("SELECT work_id, detail FROM work_item WHERE kind=? AND condition=? AND decision=?",
+                          (str(WorkKind.조건이행), config.AR_PLAN_CHECK, str(Decision.이행))):
+            rp = json.loads(w["detail"]).get("회수계획")
+            if rp:
+                plans.append(rp)
+        d = self.s.detail(wid)
         cards = []
         for key, aids in self._ar_units(wid).items():
             ph = ",".join("?" * len(aids))
             hist = [{"월": r["period_ym"], "장려금": r["amt"], "원본 상태": r["st"]} for r in self.s.q(
                 f"SELECT period_ym, SUM(amount) amt, GROUP_CONCAT(DISTINCT orig_status) st FROM claim "
                 f"WHERE agency_id IN ({ph}) GROUP BY period_ym ORDER BY period_ym", aids)]
+            hold = None
+            if d.get("단계") in ("확인 대기", "재검토") and key in d.get("보류", {}):  # ⑧ 보류 정리
+                hold = dict(d["보류"][key], 보류일=self.s.work(wid)["created_at"], **{"확인 결과": d.get("확인 결과")})
             cards.append(arcard.card(key, aids, sum(offset[a]["장려금"] for a in aids if a in offset),
                                      sum(offset[a]["상계가능"] for a in aids if a in offset), self.ds.receivables,
-                                     self.deposits, pay, hist, levels.get(key)))
+                                     self.deposits, pay, hist, levels.get(key),
+                                     plans=[pl for pl in plans if set(pl["대리점"]) & set(aids)], hold=hold, today=self.today))
         return cards
 
     def _refresh_arcards(self) -> None:

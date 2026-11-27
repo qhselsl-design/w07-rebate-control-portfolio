@@ -20,12 +20,14 @@ from typing import Callable, Optional
 
 from . import config, verify
 
-PROMPT_VERSION = "c1-20261127"
+PROMPT_VERSION = "c2-20261127"  # c2: 7/1 이후 입금 추정·회수 계획·보류 정리·원인 분류
 BASE_DATE = date(2026, 6, 30)   # X3: aging_days 기준일
 RECENT_DAYS = 30                # [가정] 기준일 전 30일 안 입금 = 최근 입금
 LOW_LONG_PCT = 30               # [가정] 장기연체율이 이 값 이하면 '장기연체 비중 낮음' 예외 (대부분 정상 회수 중)
 BUCKETS = [("만기 전", 0, 0), ("1~30", 1, 30), ("31~60", 31, 60), ("61~90", 61, 90), ("90 초과", 91, 10 ** 9)]
-CHOICES = ["전액 상계", "일부 상계", "그대로 지급", "보류"]
+CHOICES = ["전액 상계", "일부 상계", "그대로 지급", "회수 계획 확인 후 지급", "보류"]
+CAUSES = ["입금 기록 누락", "부분 입금 기록", "선입금(청구 전 입금)", "연결 오류", "상계 처리분", "원인 불명"]
+RULE_CAUSE = {"입금 기록 없음": "입금 기록 누락", "입금이 더 적음": "부분 입금 기록", "입금이 더 많음": "연결 오류"}
 AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?%")
 
 
@@ -54,10 +56,39 @@ def recon(receivables, deposits) -> tuple[dict, list]:
         kind = ("입금 기록 없음" if got > 0 and not deps else
                 None if not deps or dep == got else "입금이 더 적음" if dep < got else "입금이 더 많음")
         out[r.ar_id] = {"회수액": got, "입금 합": dep, "차이": got - dep, "유형": kind, "입금": [d.deposit_id for d in deps]}
-    x4 = [{"입금": d.deposit_id, "대리점": d.agency_id, "입금일": d.deposit_date.isoformat(), "채권": d.matched_ar_id,
-           "청구일": ar_map[d.matched_ar_id].invoice_date.isoformat()}
-          for d in deposits if d.matched_ar_id in ar_map and d.deposit_date < ar_map[d.matched_ar_id].invoice_date]
+    x4 = []
+    for d in deposits:
+        if d.matched_ar_id in ar_map and d.deposit_date < ar_map[d.matched_ar_id].invoice_date:
+            # A1 (코드): 같은 대리점, 입금일 이전 청구, 회수가 있는 채권 중 입금액과 회수액이 가까운 순으로 후보 2개
+            cand = sorted((r for r in receivables if r.agency_id == d.agency_id and r.invoice_date <= d.deposit_date
+                           and r.amount > r.outstanding), key=lambda r: (abs((r.amount - r.outstanding) - d.amount), r.ar_id))[:2]
+            x4.append({"입금": d.deposit_id, "대리점": d.agency_id, "입금일": d.deposit_date.isoformat(), "채권": d.matched_ar_id,
+                       "청구일": ar_map[d.matched_ar_id].invoice_date.isoformat(), "후보 채권": [r.ar_id for r in cand],
+                       "원인 후보": "선입금(청구 전 입금)" if not cand else "연결 오류"})
     return out, x4
+
+
+def estimate(receivables, deposits) -> tuple[list, list[dict]]:
+    """7/1 이후 입금 반영 (G49 ⑥ [가정]): 연결 채권이 맞으면 그 채권, 아니면 그 대리점의 만기 오래된 미회수 채권부터 갚은 것으로 추정.
+    원본은 고치지 않고 추정 잔액만 만든다. 결과 (추정 잔액을 넣은 채권 목록, 반영 내역)."""
+    from dataclasses import replace
+    left = {r.ar_id: r.outstanding for r in receivables}
+    byid = {r.ar_id: r for r in receivables}
+    applied = []
+    for d in sorted((d for d in deposits if d.deposit_date > BASE_DATE), key=lambda d: (d.deposit_date, d.deposit_id)):
+        rest, parts = d.amount, []
+        own = [r for r in sorted(receivables, key=lambda r: (r.due_date, r.ar_id)) if r.agency_id == d.agency_id]
+        m = byid.get(d.matched_ar_id)
+        order = ([m] if m and m.agency_id == d.agency_id and m.invoice_date <= d.deposit_date else []) + own
+        for r in order:
+            n = min(rest, left[r.ar_id])
+            if n > 0:
+                left[r.ar_id] -= n
+                rest -= n
+                parts.append({"채권": r.ar_id, "금액": n})
+        applied.append({"입금": d.deposit_id, "대리점": d.agency_id, "입금일": d.deposit_date.isoformat(), "금액": d.amount,
+                        "반영": parts, "남은 금액": rest})
+    return [replace(r, outstanding=left[r.ar_id]) for r in receivables], applied
 
 
 def recon_by_agency(receivables, deposits) -> dict[str, dict]:
@@ -77,7 +108,8 @@ def recon_by_agency(receivables, deposits) -> dict[str, dict]:
 # ---------------------------------------------------------------- 카드
 
 def card(unit: str, members: list[str], rebate: int, can_offset: int, receivables, deposits, pay_date: date,
-         rebate_hist: list[dict], signal_level: Optional[str] = None) -> dict:
+         rebate_hist: list[dict], signal_level: Optional[str] = None, plans: Optional[list[dict]] = None,
+         hold: Optional[dict] = None, today: Optional[date] = None) -> dict:
     """한 판단 단위의 채권 카드. 숫자는 모두 원본(채권·입금·장려금) 값에서 계산한다. 계좌번호·이름은 넣지 않는다(G35)."""
     mem = set(members)
     ars = sorted((r for r in receivables if r.agency_id in mem), key=lambda r: (r.due_date, r.ar_id))
@@ -106,7 +138,8 @@ def card(unit: str, members: list[str], rebate: int, can_offset: int, receivable
                      "연결 채권": d.matched_ar_id or "-"} for d in deps],
          "입금 안내": "입금 파일 기준 · 일부 기록 (X5)",
          "대사 차이": {"건수": len(gaps), "입금 기록 없음": sum(x["대사"] == "입금 기록 없음" for x in gaps),
-                     "상위": [{"채권": x["채권"], "유형": x["대사"], "차이": x["대사 차이"]} for x in gaps[:3]],
+                     "상위": [{"채권": x["채권"], "유형": x["대사"], "차이": x["대사 차이"],
+                              "원인 후보": RULE_CAUSE[x["대사"]]} for x in gaps[:3]],
                      "날짜 안 맞는 입금": x4},
          "장려금 이력": rebate_hist, "상계 처리 내역": "원본 기록 없음 (이번 결정부터 쌓임)",
          "부서 신호 종합": signal_level}
@@ -123,24 +156,62 @@ def card(unit: str, members: list[str], rebate: int, can_offset: int, receivable
     if more:
         ex.append(("잔액 과대 가능", f"90일 초과 채권 {', '.join(x['채권'] for x in more)}에 회수액보다 입금이 "
                                 f"{sum(-x['대사 차이'] for x in more):,}원 많음 → 상계 전 잔액 확인 필요"))
+    # ⑥ 7/1 이후 입금 반영 (추정, 확정은 채권관리팀)
+    post = [d for d in deps if d.deposit_date > BASE_DATE]
+    if post:
+        est, applied = estimate(ars, post)
+        est_long = sum(r.outstanding for r in est if r.aging_days > config.OVERDUE_DAYS)
+        c.update({"7/1 이후 입금": applied, "추정 잔액": sum(r.outstanding for r in est), "추정 90일 초과 잔액": est_long,
+                  "추정 안내": "7/1 이후 입금은 만기 오래된 채권부터 갚은 것으로 추정 · 확정은 채권관리팀 (G49 ⑥)"})
+        ex.append(("7/1 이후 입금", f"7/1 이후 입금 {len(post)}건 {sum(d.amount for d in post):,}원 → 90일 초과 추정 잔액 "
+                                  f"{est_long:,}원" + (" (상계가능보다 작음)" if est_long < can_offset else "")))
+    # ⑤ 회수 계획 이행 추적 (A10)
+    tracked = []
+    for pl in plans or []:
+        got = sum(d.amount for d in deps if d.agency_id in pl["대리점"] and pl["결정일"] <= d.deposit_date.isoformat() <= pl["날짜"])
+        due_passed = today is not None and today.isoformat() > pl["날짜"]
+        st = ("이행" if got >= pl["금액"] else "진행 중" if not due_passed else "일부 이행" if got else "미이행")
+        tracked.append(dict(pl, **{"입금 합": got, "상태": st}))
+        if st in ("일부 이행", "미이행"):
+            ex.append(("회수 계획 " + st, f"회수 계획 {pl['금액']:,}원({pl['날짜']}까지) 중 입금 {got:,}원 · {pl['업무']}"))
+    if tracked:
+        c["회수 계획"] = tracked
+    # ⑧ 보류 정리 (A9): 보류 사유 → 그동안 들어온 입금 → 확인 결과
+    if hold:
+        since = [d for d in deps if d.deposit_date.isoformat() >= hold["보류일"]]
+        c["보류 정리"] = {"유형": hold["유형"], "해제 조건": hold["해제 조건"], "기한": hold["기한"],
+                       "그동안 들어온 입금": [{"입금": d.deposit_id, "입금일": d.deposit_date.isoformat(), "금액": d.amount}
+                                       for d in since], "확인 결과": hold.get("확인 결과") or "확인 대기 중"}
     c["예외"] = [{"id": f"{unit}-E{i}", "종류": k, "사실": v} for i, (k, v) in enumerate(ex, 1)]
     return c
 
 
-def baseline(c: dict) -> str:
-    """코드 기본안: 상계가능이 있으면 전액 상계, 없으면 그대로 지급."""
-    return "전액 상계" if c["상계가능"] > 0 else "그대로 지급"
+def baseline(c: dict) -> tuple[str, int]:
+    """코드 기본안 (선택, 상계액): 상계가능이 있으면 전액 상계. 7/1 이후 입금으로 90일 초과 추정 잔액이 상계가능보다 작으면
+    그 금액만 일부 상계(0이면 그대로 지급) — 실제 빚보다 많이 상계하지 않게 (G49 ⑥)."""
+    can, est = c["상계가능"], c.get("추정 90일 초과 잔액")
+    if est is not None and est < can:
+        return ("일부 상계", est) if est > 0 else ("그대로 지급", 0)
+    return ("전액 상계", can) if can > 0 else ("그대로 지급", 0)
+
+
+def rule_causes(c: dict) -> list[dict]:
+    """대사 차이 원인 후보 (규칙, A2 대체): 유형별 기본 원인 + 날짜 안 맞는 입금은 후보 채권."""
+    out = [{"채권": x["채권"], "원인": x["원인 후보"], "근거": f"{x['유형']} {x['차이']:,}원"} for x in c["대사 차이"]["상위"]]
+    out += [{"채권": x["채권"], "원인": x["원인 후보"], "근거": f"{x['입금']} 입금일 {x['입금일']} < 청구일 {x['청구일']}"
+             + (f" · 후보 {', '.join(x['후보 채권'])}" if x["후보 채권"] else "")} for x in c["대사 차이"]["날짜 안 맞는 입금"]]
+    return out
 
 
 # ---------------------------------------------------------------- 규칙 문장 (AI 미연결·실패 대체)
 
 def fake(c: dict) -> dict:
-    b = baseline(c)
+    b, bamt = baseline(c)
     lines = [f"미회수 {c['미회수 잔액']:,}원 · 장기연체율 {c['장기연체율%']}% · 회수율 {c['회수율%']}%",
              f"90일 초과 {c['90일 초과 잔액']:,}원 · 장려금 {c['장려금']:,}원 → 상계가능 {c['상계가능']:,}원",
              ("예외: " + " / ".join(e["사실"] for e in c["예외"])) if c["예외"] else "예외 없음 → 기본안"]
-    return {"단위": c["단위"], "추천": b, "금액": c["상계가능"] if b == "전액 상계" else 0, "브리핑": lines,
-            "예외 인용": [], "출처": "규칙 문장"}
+    return {"단위": c["단위"], "추천": b, "금액": bamt, "브리핑": lines, "예외 인용": [], "원인": rule_causes(c),
+            "출처": "규칙 문장"}
 
 
 # ---------------------------------------------------------------- AI (Gemini)
@@ -152,7 +223,11 @@ SYSTEM = """당신은 대리점 판매장려금 지급 전 '채권 검토'를 �
 - 브리핑: 단위마다 요약체 3줄(명사형 끝맺음). 채권관리팀이 상계를 정하는 데 필요한 사실만.
 - 추천: 전액 상계 / 일부 상계 / 그대로 지급 / 보류 중 하나. 기본안과 다르게 추천하려면 반드시 예외 목록의 id를 인용합니다.
   예외가 없으면 기본안을 추천합니다. 일부 상계면 금액(원)을 정수로 적고, 상계가능보다 작아야 합니다.
-- 보류는 대사 차이가 커서 금액 근거를 먼저 확인해야 할 때만 권합니다.
+- 보류는 대사 차이가 커서 금액 근거를 먼저 확인해야 할 때만 권합니다. 재검토(보류 정리가 있는 카드)에서는 보류를 권하지 않습니다.
+- '7/1 이후 입금'이 있으면 추정 잔액(만기 오래된 채권부터 갚은 것으로 추정)을 보고, 실제 빚보다 많이 상계하지 않게 합니다.
+- '회수 계획'이 미이행·일부 이행이면 그 사실을 브리핑에 넣습니다. '보류 정리'가 있으면 그동안 들어온 것과 확인 결과를 한 줄로 씁니다.
+- causes: 대사 차이 상위와 날짜 안 맞는 입금의 채권마다 원인 후보(목록에서)와 근거 한 줄. 후보 채권이 있으면 근거에 적습니다.
+  원인은 '가능성'일 뿐이며 확정하지 않습니다.
 [쓰는 법]
 - 카드에 있는 숫자·번호(D-, G-, AR-, DP-, RB-)만 씁니다. 새 숫자를 계산하지 않습니다.
 - '부정', '횡령', '사기', '과다 지급', '불법' 같은 단정 표현을 쓰지 않습니다. 입금 파일은 일부 기록이라는 점을 단정하지 않습니다.
@@ -163,7 +238,10 @@ def schema(units: list[str]) -> dict:
     return {"type": "object", "properties": {"cards": {"type": "array", "items": {"type": "object", "properties": {
         "unit": {"type": "string", "enum": units}, "brief": {"type": "array", "items": {"type": "string"}},
         "choice": {"type": "string", "enum": CHOICES}, "amount": {"type": "integer"},
-        "cite": {"type": "array", "items": {"type": "string"}}},
+        "cite": {"type": "array", "items": {"type": "string"}},
+        "causes": {"type": "array", "items": {"type": "object", "properties": {
+            "ar": {"type": "string"}, "cause": {"type": "string", "enum": CAUSES}, "why": {"type": "string"}},
+            "required": ["ar", "cause", "why"]}}},
         "required": ["unit", "brief", "choice", "cite"]}}}, "required": ["cards"]}
 
 
@@ -198,7 +276,7 @@ def check(cards: list[dict], got) -> tuple[list[dict], list[dict]]:
                 dropped.append({"단위": key, "why": "AI 답에 없는 단위 → 규칙 문장"})
             out.append(fb)
             continue
-        choice, b = a.get("choice"), baseline(c)
+        choice, (b, bamt) = a.get("choice"), baseline(c)
         ex_ids = {e["id"] for e in c["예외"]}
         cite = [x for x in a.get("cite") or [] if x in ex_ids]
         amount = int(a.get("amount") or 0)
@@ -207,16 +285,35 @@ def check(cards: list[dict], got) -> tuple[list[dict], list[dict]]:
         if choice != b and not cite:
             dropped.append({"단위": key, "why": f"예외 인용 없이 기본안과 다른 추천({choice}) → 기본안"})
             choice = b
-        if choice == "일부 상계" and not 0 < amount < c["상계가능"]:
+        est = c.get("추정 90일 초과 잔액")
+        cap = c["상계가능"] if est is None else min(c["상계가능"], est)
+        if choice == "일부 상계" and not (0 < amount < c["상계가능"] and amount <= cap):
             dropped.append({"단위": key, "why": f"일부 상계 금액 {amount:,}원이 한도 밖 → 기본안"})
+            choice = b
+        if choice == "보류" and c.get("보류 정리"):
+            dropped.append({"단위": key, "why": "재검토에서는 보류 불가 → 기본안"})
+            choice = b
+        if choice == "전액 상계" and c["상계가능"] > cap:
+            dropped.append({"단위": key, "why": "추정 잔액보다 큰 전액 상계 → 기본안"})
             choice = b
         brief = [str(x) for x in a.get("brief") or []][:3]
         if not brief or any(_bad(x) or not _nums_ok(x, c) for x in brief):
             dropped.append({"단위": key, "why": "브리핑에 단정 표현 또는 카드에 없는 숫자 → 규칙 문장 브리핑"})
             brief = fb["브리핑"]
-        out.append({"단위": key, "추천": choice,
-                    "금액": c["상계가능"] if choice == "전액 상계" else amount if choice == "일부 상계" else 0,
-                    "브리핑": brief, "예외 인용": cite, "출처": "AI"})
+        ars = {x["채권"] for x in c["대사 차이"]["상위"]} | {x["채권"] for x in c["대사 차이"]["날짜 안 맞는 입금"]}
+        causes = [{"채권": x.get("ar"), "원인": x.get("cause"), "근거": str(x.get("why") or "")}
+                  for x in a.get("causes") or [] if isinstance(x, dict)]
+        bad_c = [x for x in causes if x["채권"] not in ars or x["원인"] not in CAUSES or _bad(x["근거"]) or not _nums_ok(x["근거"], c)]
+        if bad_c:
+            dropped.append({"단위": key, "why": f"원인 후보 {len(bad_c)}개 제외(카드에 없는 채권·숫자 또는 단정 표현)"})
+        causes = [x for x in causes if x not in bad_c] or fb["원인"]
+        if choice == "전액 상계":
+            amt = c["상계가능"]
+        elif choice == "일부 상계":
+            amt = amount if a.get("choice") == "일부 상계" and amount else bamt
+        else:
+            amt = 0
+        out.append({"단위": key, "추천": choice, "금액": amt, "브리핑": brief, "예외 인용": cite, "원인": causes, "출처": "AI"})
     return out, dropped
 
 
@@ -280,6 +377,27 @@ def offset_letter(name: str, aid: str, rebate: int, lines: list[dict], pay_date:
 {rows}
 
 상계 금액이나 대상 채권에 이견이 있으시면 지급일 전까지 회신해 주시기 바랍니다.
+
+- 대리점: {name} ({aid})
+- 이 문서는 시스템이 만든 초안이며, 발송 전 담당자가 확인합니다. (모의 문서)
+"""
+
+
+def hold_letter(name: str, aid: str, rebate: int, hold: dict, period: str) -> str:
+    """대리점 지급 일정 안내문 초안(.md, 모의, ⑨). 대외 문서라 내부 판단·규칙 이름을 쓰지 않는다(report.letter_hits로 검사)."""
+    need = {"회수 계획 대기": "미수 대금의 회수 일정(금액·날짜)", "입금 확인 중": "최근 입금 내역(입금일·금액·입금 계좌)",
+            "금액 다툼": "귀사가 확인한 외상 매출 잔액 자료", "기타": hold["해제 조건"]}[hold["유형"]]
+    return f"""# 판매장려금 지급 일정 안내 (초안)
+
+{name} 대표님께
+
+{period} 판매장려금 {rebate:,}원은 외상 매출 대금 확인을 위해 지급 일정을 잠시 미루고 있습니다.
+아래 자료를 {hold['기한']}까지 보내 주시면 확인 후 바로 지급 절차를 진행하겠습니다.
+
+- 요청 자료: {need}
+- 회신 기한: {hold['기한']}
+
+기한까지 회신이 없더라도 확인 가능한 범위에서 지급 여부를 정해 안내드립니다.
 
 - 대리점: {name} ({aid})
 - 이 문서는 시스템이 만든 초안이며, 발송 전 담당자가 확인합니다. (모의 문서)

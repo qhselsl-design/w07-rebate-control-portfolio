@@ -1,0 +1,3 @@
+event_id|event_type|occurred_at|received_at|effective_from|source|original_ref|reason|deposit_id|agency_id|deposit_date|amount_krw|bank_account_no|matched_ar_id
+EV-20260701-901|입금|2026-07-01|2026-07-01|2026-07-01|모의|fin_collection_history_cv.csv#합성|채권 검토 시연(11/27): 7/1 이후 입금 반영 — D-018 일부 회수로 90일 초과 추정 잔액이 상계가능보다 작아져 추천이 일부 상계로 바뀌는지. 금액·계좌는 합성값|DP-M0001|D-018|2026-07-01|2000000|모의 000-00-000018|
+EV-20260703-901|입금|2026-07-03|2026-07-03|2026-07-03|모의|fin_collection_history_cv.csv#합성|채권 검토 시연(11/27): D-046 보류(입금 확인 중) 뒤 입금이 들어오면 자동으로 재검토가 열리는지. 7/3 날짜진행 뒤 입력. 금액·계좌는 합성값|DP-M0002|D-046|2026-07-03|1000000|모의 000-00-000046|
