@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.test_workflow import DS, S2_CORRECT, build, ev
-from w07 import ai, attachments, config, session, verify, workflow
+from w07 import ai, attachments, config, session, signals, verify, workflow
 from w07.enums import EventType
 from w07.workflow import scenario_events
 
@@ -32,6 +32,8 @@ class FakeGemini:
         self.calls.append({"system": system, "body": body, "blobs": blobs or [], "temperature": temperature})
         if system == ai.POINTS_SYSTEM:
             return (self.points or (lambda b: {"findings": []}))(body)
+        if system == signals.SYSTEM:  # 11/27 부서 신호 종합: 빈 답 → 코드가 규칙 문장으로 채움
+            return {"units": []}
         if system == ai.CHECKER:
             return (self.checker or (lambda b: {"items": [{"no": n, "ok": True, "reason": "문제 없음"} for n in range(1, 7)],
                                                 "verdict": "통과"}))(body)

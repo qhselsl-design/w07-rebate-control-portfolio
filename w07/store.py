@@ -74,6 +74,11 @@ CREATE TABLE ai_finding (
     scope TEXT NOT NULL, facts_json TEXT NOT NULL, input_key TEXT NOT NULL,
     final_json TEXT NOT NULL DEFAULT '{}'  -- 11/23 G46 AI 최종 추천 (코드가 바닥선·처리 상한으로 맞춘 것)
 );
+CREATE TABLE ai_signal (  -- 11/27 AI 부서 신호 종합 (판단 단위별 결과, 할 일은 각 부서 업무로 자동 전달)
+    signal_id TEXT PRIMARY KEY, work_id TEXT NOT NULL, event_id TEXT NOT NULL, biz_date TEXT NOT NULL,
+    status TEXT NOT NULL, model TEXT NOT NULL, result_json TEXT NOT NULL, dropped_json TEXT NOT NULL,
+    facts_json TEXT NOT NULL, input_key TEXT NOT NULL
+);
 CREATE TABLE payment (
     payment_id TEXT PRIMARY KEY, rebate_id TEXT NOT NULL, amount INTEGER NOT NULL, account TEXT,
     result TEXT NOT NULL, event_id TEXT NOT NULL, biz_date TEXT NOT NULL
@@ -90,6 +95,8 @@ CREATE TRIGGER ai_no_update BEFORE UPDATE ON ai_review BEGIN SELECT RAISE(ABORT,
 CREATE TRIGGER ai_no_delete BEFORE DELETE ON ai_review BEGIN SELECT RAISE(ABORT, 'AI 원본 검토는 삭제할 수 없습니다(G32)'); END;
 CREATE TRIGGER finding_no_update BEFORE UPDATE ON ai_finding BEGIN SELECT RAISE(ABORT, 'AI가 찾은 확인할 점 원본은 수정할 수 없습니다'); END;
 CREATE TRIGGER finding_no_delete BEFORE DELETE ON ai_finding BEGIN SELECT RAISE(ABORT, 'AI가 찾은 확인할 점 원본은 삭제할 수 없습니다'); END;
+CREATE TRIGGER signal_no_update BEFORE UPDATE ON ai_signal BEGIN SELECT RAISE(ABORT, 'AI 부서 신호 종합 원본은 수정할 수 없습니다'); END;
+CREATE TRIGGER signal_no_delete BEFORE DELETE ON ai_signal BEGIN SELECT RAISE(ABORT, 'AI 부서 신호 종합 원본은 삭제할 수 없습니다'); END;
 CREATE TRIGGER event_no_update BEFORE UPDATE ON event BEGIN SELECT RAISE(ABORT, '사건은 수정할 수 없습니다(취소 사건으로 정정)'); END;
 CREATE TRIGGER event_no_delete BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, '사건은 삭제할 수 없습니다(취소 사건으로 정정)'); END;
 """

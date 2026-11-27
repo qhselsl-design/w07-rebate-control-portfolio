@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import ai, attachments, config, engine
+from . import ai, attachments, config, engine, signals
 from .enums import (
     DECISIONS_BY_KIND,
     OPEN_WORK,
@@ -1419,6 +1419,43 @@ class Processor:
                 continue
             evals = [dict(self.s.claim_eval(rid)) | {"amount": self.s.claim(rid)["amount"]} for rid in now]
             self._ai(w["work_id"], "승인", self._approval_facts(w["title"], evals))
+        self._refresh_signals()
+
+    def _refresh_signals(self) -> None:
+        """11/27 AI 부서 신호 종합: 결정 전 결재마다 부서 칸을 다시 모으고, 칸이 바뀌었을 때만 다시 판단해 저장한다.
+        할 일은 저장만 하고, 어느 부서 업무에 보일지는 읽을 때 계산한다(signals.deliveries) — 채권 협의가 나중에 생겨도 붙는다."""
+        counts = defaultdict(int)
+        for d in self.deposits:
+            counts[d.agency_id] += 1
+        for w in self.s.open_works():
+            if w["kind"] != WorkKind.승인 or w["decision"] is not None:
+                continue
+            r = self.s.one("SELECT facts_json FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (w["work_id"],))
+            if not r:
+                continue
+            facts = json.loads(r["facts_json"])
+            claims = facts.get("claims", [])
+            if not claims:
+                continue
+            hist = json.loads(json.dumps(self._history_facts(claims), ensure_ascii=False, sort_keys=True, default=str))
+            open_works = lambda rids: sorted({x["work_id"]: x for rid in rids for x in self.s.open_works_of_claim(rid)}.values(),
+                                             key=lambda x: x["work_id"])
+            sf = signals.collect(claims, facts.get("groups", []), facts.get("deposits", []), hist, open_works,
+                                 dict(counts), self.today.isoformat(), w["work_id"])
+            last = self.s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (w["work_id"],))
+            if last and json.loads(last["facts_json"]) == sf:
+                continue
+            res = signals.judge(sf)
+            sid = self.s.next_id("SG", "ai_signal", "signal_id")
+            self.s.x("INSERT INTO ai_signal VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (sid, w["work_id"], self.s.event_id, self.today.isoformat(), res["status"], res["model"],
+                      json.dumps(res["units"], ensure_ascii=False), json.dumps(res["dropped"], ensure_ascii=False),
+                      json.dumps(sf, ensure_ascii=False, sort_keys=True), res["key"]))
+            hi = [u for u in res["units"] if u["level"] != "낮음"]
+            by_ai = res["status"] in ("AI", "저장한 답")
+            self.s.audit(Actor.AI if by_ai else Actor.시스템, res["model"] if by_ai else "시스템", "부서 신호 종합",
+                         "작업", w["work_id"], None, f"주의 이상 {len(hi)}단위", "J12",
+                         " / ".join(f"{u['unit']} {u['level']}" for u in hi)[:200], ai_id=None)
 
     def _approval_facts(self, title: str, evals: list[dict]) -> dict:
         """AI에게 줄 사실 (§4.11). 숫자는 모두 시스템 값이고, 검증(verify.py)은 이 값으로 대조한다."""
