@@ -28,6 +28,11 @@ BUCKETS = [("만기 전", 0, 0), ("1~30", 1, 30), ("31~60", 31, 60), ("61~90", 6
 CHOICES = ["전액 상계", "일부 상계", "그대로 지급", "회수 계획 확인 후 지급", "보류"]
 CAUSES = ["입금 기록 누락", "부분 입금 기록", "선입금(청구 전 입금)", "연결 오류", "상계 처리분", "원인 불명"]
 RULE_CAUSE = {"입금 기록 없음": "입금 기록 누락", "입금이 더 적음": "부분 입금 기록", "입금이 더 많음": "연결 오류"}
+# X4·X5 확인 결과 (11/27, 채권관리팀확장 §3 '해결 = 확인하고 결과를 기록'). 원인 후보 → 결과 미리 채움
+RECON_RESULTS = ["채권 기준 맞음", "입금 기록 누락", "연결 오류", "상계 처리분", "추가 확인"]
+CAUSE_TO_RESULT = {"입금 기록 누락": "입금 기록 누락", "부분 입금 기록": "입금 기록 누락", "연결 오류": "연결 오류",
+                   "상계 처리분": "상계 처리분", "선입금(청구 전 입금)": "추가 확인", "원인 불명": "추가 확인"}
+TOP_N = 3  # 한 번에 확인할 입금·회수 차이 (확인된 것은 빼고 다음 것)
 AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?%")
 
 
@@ -41,12 +46,15 @@ def pct(a: int, b: int) -> Optional[int]:
 
 # ---------------------------------------------------------------- 대사 (X4·X5)
 
-def recon(receivables, deposits) -> tuple[dict, list]:
-    """채권별 대사: 회수액(청구 − 잔액) vs 연결된 입금 합. 결과 ({ar_id: {...}}, X4 목록)."""
+def recon(receivables, deposits, relink: Optional[dict] = None) -> tuple[dict, list]:
+    """채권별 대사: 회수액(청구 − 잔액) vs 연결된 입금 합. 결과 ({ar_id: {...}}, X4 목록).
+    relink: 채권관리팀이 '연결 오류'로 확인한 입금 → 맞는 채권 (확인 결과 반영, 원본 연결은 그대로)."""
+    relink = relink or {}
+    link = {d.deposit_id: relink.get(d.deposit_id, d.matched_ar_id) for d in deposits}
     by_ar = defaultdict(list)
     for d in deposits:
-        if d.matched_ar_id:
-            by_ar[d.matched_ar_id].append(d)
+        if link[d.deposit_id]:
+            by_ar[link[d.deposit_id]].append(d)
     ar_map = {r.ar_id: r for r in receivables}
     out = {}
     for r in receivables:
@@ -58,7 +66,7 @@ def recon(receivables, deposits) -> tuple[dict, list]:
         out[r.ar_id] = {"회수액": got, "입금 합": dep, "차이": got - dep, "유형": kind, "입금": [d.deposit_id for d in deps]}
     x4 = []
     for d in deposits:
-        if d.matched_ar_id in ar_map and d.deposit_date < ar_map[d.matched_ar_id].invoice_date:
+        if link[d.deposit_id] in ar_map and d.deposit_date < ar_map[link[d.deposit_id]].invoice_date:
             # A1 (코드): 같은 대리점, 입금일 이전 청구, 회수가 있는 채권 중 입금액과 회수액이 가까운 순으로 후보 2개
             cand = sorted((r for r in receivables if r.agency_id == d.agency_id and r.invoice_date <= d.deposit_date
                            and r.amount > r.outstanding), key=lambda r: (abs((r.amount - r.outstanding) - d.amount), r.ar_id))[:2]
@@ -109,12 +117,16 @@ def recon_by_agency(receivables, deposits) -> dict[str, dict]:
 
 def card(unit: str, members: list[str], rebate: int, can_offset: int, receivables, deposits, pay_date: date,
          rebate_hist: list[dict], signal_level: Optional[str] = None, plans: Optional[list[dict]] = None,
-         hold: Optional[dict] = None, today: Optional[date] = None) -> dict:
+         hold: Optional[dict] = None, today: Optional[date] = None, checks: Optional[dict] = None) -> dict:
     """한 판단 단위의 채권 카드. 숫자는 모두 원본(채권·입금·장려금) 값에서 계산한다. 계좌번호·이름은 넣지 않는다(G35)."""
     mem = set(members)
     ars = sorted((r for r in receivables if r.agency_id in mem), key=lambda r: (r.due_date, r.ar_id))
     deps = sorted((d for d in deposits if d.agency_id in mem), key=lambda d: (d.deposit_date, d.deposit_id))
-    rc, x4 = recon(ars, deps)
+    checks = checks or {}
+    done = {k for k, v in checks.items() if v["결과"] != "추가 확인"}  # 확인 끝난 차이 (추가 확인은 다시 뜸)
+    relink = {k: v["대상 채권"] for k, v in checks.items() if v["결과"] == "연결 오류" and v.get("대상 채권")}
+    rc, x4 = recon(ars, deps, relink)
+    x4 = [x for x in x4 if x["입금"] not in done]
     gap = (pay_date - BASE_DATE).days
     rows, ages = [], {n: 0 for n, _, _ in BUCKETS}
     for r in ars:
@@ -123,13 +135,15 @@ def card(unit: str, members: list[str], rebate: int, can_offset: int, receivable
         rows.append({"채권": r.ar_id, "대리점": r.agency_id, "청구일": r.invoice_date.isoformat(), "만기일": r.due_date.isoformat(),
                      "청구액": r.amount, "잔액": r.outstanding, "회수액": r.amount - r.outstanding,
                      "연체일": r.aging_days, "지급일 기준 연체일": r.aging_days + gap if r.outstanding > 0 else None,
-                     "구간": bucket(r.aging_days), "대사": rc[r.ar_id]["유형"], "대사 차이": rc[r.ar_id]["차이"]})
+                     "구간": bucket(r.aging_days), "대사": rc[r.ar_id]["유형"], "대사 차이": rc[r.ar_id]["차이"],
+                     "확인 결과": (checks.get(r.ar_id) or {}).get("결과")})
     bal = sum(r.outstanding for r in ars)
     over = sum(r.outstanding for r in ars if r.aging_days > 0)
     long_ = sum(r.outstanding for r in ars if r.aging_days > config.OVERDUE_DAYS)
     billed = sum(r.amount for r in ars)
     collect = pct(billed - bal, billed)
-    gaps = sorted((x for x in rows if x["대사"]), key=lambda x: -abs(x["대사 차이"]))
+    gaps = sorted((x for x in rows if x["대사"] and x["채권"] not in done), key=lambda x: -abs(x["대사 차이"]))
+    confirmed = [x for x in rows if x["대사"] and x["채권"] in done]
     c = {"단위": unit, "대리점": sorted(members), "기준일": BASE_DATE.isoformat(), "맞출 지급일": pay_date.isoformat(),
          "장려금": rebate, "상계가능": can_offset, "90일 초과 잔액": long_, "미회수 잔액": bal, "채권 건수": len(ars),
          "연체율%": pct(over, bal), "장기연체율%": pct(long_, bal), "회수율%": collect,
@@ -139,8 +153,11 @@ def card(unit: str, members: list[str], rebate: int, can_offset: int, receivable
          "입금 안내": "입금 파일 기준 · 일부 기록 (X5)",
          "대사 차이": {"건수": len(gaps), "입금 기록 없음": sum(x["대사"] == "입금 기록 없음" for x in gaps),
                      "상위": [{"채권": x["채권"], "유형": x["대사"], "차이": x["대사 차이"],
-                              "원인 후보": RULE_CAUSE[x["대사"]]} for x in gaps[:3]],
-                     "날짜 안 맞는 입금": x4},
+                              "원인 후보": RULE_CAUSE[x["대사"]]} for x in gaps[:TOP_N]],
+                     "날짜 안 맞는 입금": x4,
+                     "확인됨": [{"채권": x["채권"], "결과": x["확인 결과"]} for x in confirmed] +
+                              [{"입금": k, "결과": "연결 오류", "대상 채권": v} for k, v in sorted(relink.items())
+                               if any(d.deposit_id == k for d in deps)]},
          "장려금 이력": rebate_hist, "상계 처리 내역": "원본 기록 없음 (이번 결정부터 쌓임)",
          "부서 신호 종합": signal_level}
     ex = []
@@ -152,7 +169,7 @@ def card(unit: str, members: list[str], rebate: int, can_offset: int, receivable
         ex.append(("장기연체 비중 낮음", f"장기연체율 {long_pct}% (미회수 {bal:,}원 중 90일 초과 {long_:,}원)"))
     if 0 < long_ < rebate:
         ex.append(("연체 < 장려금", f"90일 초과 {long_:,}원 < 장려금 {rebate:,}원 → 상계 후 {rebate - long_:,}원 지급"))
-    more = [x for x in rows if x["대사"] == "입금이 더 많음" and x["연체일"] > config.OVERDUE_DAYS]
+    more = [x for x in rows if x["대사"] == "입금이 더 많음" and x["연체일"] > config.OVERDUE_DAYS and x["채권"] not in done]
     if more:
         ex.append(("잔액 과대 가능", f"90일 초과 채권 {', '.join(x['채권'] for x in more)}에 회수액보다 입금이 "
                                 f"{sum(-x['대사 차이'] for x in more):,}원 많음 → 상계 전 잔액 확인 필요"))
@@ -183,7 +200,24 @@ def card(unit: str, members: list[str], rebate: int, can_offset: int, receivable
                        "그동안 들어온 입금": [{"입금": d.deposit_id, "입금일": d.deposit_date.isoformat(), "금액": d.amount}
                                        for d in since], "확인 결과": hold.get("확인 결과") or "확인 대기 중"}
     c["예외"] = [{"id": f"{unit}-E{i}", "종류": k, "사실": v} for i, (k, v) in enumerate(ex, 1)]
+    # 이번에 확인할 대사 (X5 상위 + X4): 채권 검토 결정 때 결과를 받는다
+    c["확인할 대사"] = ([{"키": x["채권"], "종류": "입금·회수 차이", "내용": f"{x['유형']} {x['차이']:,}원"} for x in c["대사 차이"]["상위"]]
+                     + [{"키": x["입금"], "종류": "날짜 안 맞는 입금", "내용": f"{x['채권']} 청구 {x['청구일']} > 입금 {x['입금일']}",
+                         "후보 채권": x["후보 채권"]} for x in x4])
     return c
+
+
+def prefill_checks(c: dict, rec: Optional[dict]) -> dict[str, dict]:
+    """확인할 대사의 결과 미리 채움: AI(또는 규칙) 원인 후보 → 결과. 날짜 안 맞는 입금은 후보 채권이 있으면 '연결 오류 + 첫 후보'."""
+    cause = {x["채권"]: x["원인"] for x in (rec or {}).get("원인") or []}
+    out = {}
+    for it in c.get("확인할 대사", []):
+        if it["종류"] == "날짜 안 맞는 입금":
+            out[it["키"]] = ({"결과": "연결 오류", "대상 채권": it["후보 채권"][0]} if it["후보 채권"]
+                            else {"결과": "추가 확인", "대상 채권": ""})
+        else:
+            out[it["키"]] = {"결과": CAUSE_TO_RESULT.get(cause.get(it["키"]), "추가 확인"), "대상 채권": ""}
+    return out
 
 
 def baseline(c: dict) -> tuple[str, int]:

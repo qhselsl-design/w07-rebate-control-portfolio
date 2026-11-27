@@ -596,6 +596,13 @@ class Processor:
                 self.s.update_work_detail(wid, 회수계획=rp)
         if ar_plan is not None:
             self.s.update_work_detail(wid, 상계결정=ar_plan)
+            rc_ = self._parse_recon_checks(wid, p, note)  # X4·X5 확인 결과 (원본은 그대로, 결과만 기록)
+            if rc_:
+                self.s.update_work_detail(wid, 대사확인=rc_)
+                for k, v in sorted(rc_.items()):
+                    self.s.audit(Actor.사람, by, "대사 확인 결과", "채권" if k.startswith("AR-") else "입금", k, None,
+                                 v["결과"] + (f" → {v['대상 채권']}" if v["대상 채권"] else ""), "X4·X5",
+                                 f"{wid} · 추천 {v['추천']}" + (" (다름)" if v["다름"] else ""))
             for key, u in sorted(ar_plan.items()):
                 self.s.audit(Actor.사람, by, "채권 협의 대리점별 결정", "대리점", key, None, u["선택"], "R7",
                              f"{wid} 상계 {u['상계액']:,}원 · 지급 {u['지급액']:,}원" + (f" · {note}" if u["사유 필요"] and note else ""))
@@ -881,6 +888,84 @@ class Processor:
 
     AR_CHOICES = ("전액 상계", "일부 상계", "그대로 지급", "회수 계획 확인 후 지급", "보류")
     HOLD_TYPES = ("회수 계획 대기", "입금 확인 중", "금액 다툼", "기타")
+
+    def _recon_checks_done(self) -> dict[str, dict]:
+        """결정된 채권 검토들의 대사 확인 결과(나중 결정이 앞 결정을 덮음)."""
+        out = {}
+        for w in self.s.q("SELECT detail FROM work_item WHERE kind=? AND decision IS NOT NULL ORDER BY work_id",
+                          (str(WorkKind.채권협의),)):
+            out.update(json.loads(w["detail"]).get("대사확인", {}))
+        return out
+
+    def _latest_cards(self, wid: str) -> tuple[list[dict], dict[str, dict]]:
+        row = self.s.one("SELECT facts_json, result_json FROM ai_arcard WHERE work_id=? ORDER BY card_id DESC LIMIT 1", (wid,))
+        if not row:
+            return [], {}
+        return json.loads(row["facts_json"]), {r["단위"]: r for r in json.loads(row["result_json"])}
+
+    def recon_prefill(self, wid: str) -> dict[str, dict]:
+        """화면(11/30~)이 대사 확인 칸에 넣을 미리 채운 값 {키: {결과, 대상 채권}}."""
+        cards, recs = self._latest_cards(wid)
+        out = {}
+        for c in cards:
+            out.update(arcard.prefill_checks(c, recs.get(c["단위"])))
+        return out
+
+    def _parse_recon_checks(self, wid: str, p: dict, note: Optional[str]) -> dict[str, dict]:
+        """recon_checks = "AR-D00085=입금 기록 누락;DP-00003=연결 오류 AR-D00085;*=추천대로". 없으면 기록 안 함(미확인).
+        미리 채운 값과 다르면 사유(note) 필요. 연결 오류의 대상 채권은 같은 대리점·입금일 이전 청구여야 한다."""
+        text = (p.get("recon_checks") or "").strip()
+        if not text:
+            return {}
+        pre = self.recon_prefill(wid)
+        given = {}
+        for part in [x.strip() for x in text.split(";") if x.strip()]:
+            k, _, v = part.partition("=")
+            given[k.strip()] = v.strip()
+        accept_rest = given.pop("*", None) == "추천대로"
+        ars = {r.ar_id: r for r in self.ds.receivables}
+        deps = {d.deposit_id: d for d in self.deposits}
+        out = {}
+        for k in sorted(set(given) | (set(pre) if accept_rest else set())):
+            if k not in pre:
+                raise WorkflowError(f"{wid}: '{k}'는 이번 채권 검토에서 확인할 대사가 아닙니다")
+            if k in given:
+                v = given[k]
+                res, target = ((v, "") if v in arcard.RECON_RESULTS else
+                               ("연결 오류", v[len("연결 오류"):].strip()) if v.startswith("연결 오류") else (v, ""))
+            else:
+                res, target = pre[k]["결과"], pre[k]["대상 채권"]
+            if res not in arcard.RECON_RESULTS:
+                raise WorkflowError(f"{wid}: {k} 확인 결과 '{res}'를 알 수 없습니다 (가능: {' / '.join(arcard.RECON_RESULTS)})")
+            if res == "연결 오류" and k.startswith("DP-"):
+                d, a = deps.get(k), ars.get(target)
+                if not a or a.agency_id != d.agency_id or a.invoice_date > d.deposit_date:
+                    raise WorkflowError(f"{wid}: {k} 연결 오류의 맞는 채권 '{target}'은 같은 대리점의 입금일 이전 청구 채권이어야 합니다")
+            differs = (res, target if res == "연결 오류" else "") != (pre[k]["결과"], pre[k]["대상 채권"] if pre[k]["결과"] == "연결 오류" else "")
+            out[k] = {"결과": res, "대상 채권": target if res == "연결 오류" else "", "추천": pre[k]["결과"]
+                      + (f" {pre[k]['대상 채권']}" if pre[k]["대상 채권"] else ""), "다름": differs, "확인일": self.today.isoformat()}
+        if any(v["다름"] for v in out.values()) and not note:
+            raise WorkflowError(f"{wid}: 대사 확인 결과가 미리 채운 값과 다르면 사유(note)가 필요합니다")
+        return out
+
+    def ai_agreement(self) -> dict:
+        """A12: AI 추천 vs 채권관리팀 확정 (상계 결정·대사 확인). 발표용 숫자."""
+        plan_same = plan_all = rc_same = rc_all = 0
+        diffs = []
+        for w in self.s.q("SELECT work_id, detail FROM work_item WHERE kind=? AND decision IS NOT NULL ORDER BY work_id",
+                          (str(WorkKind.채권협의),)):
+            d = json.loads(w["detail"])
+            for k, u in d.get("상계결정", {}).items():
+                plan_all += 1
+                plan_same += u.get("추천") == u["선택"]
+                if u.get("추천") != u["선택"]:
+                    diffs.append(f"{w['work_id']} {k}: 추천 {u.get('추천')} → {u['선택']}")
+            for k, v in d.get("대사확인", {}).items():
+                rc_all += 1
+                rc_same += not v["다름"]
+                if v["다름"]:
+                    diffs.append(f"{w['work_id']} {k}: 추천 {v['추천']} → {v['결과']}")
+        return {"상계 결정": {"같음": plan_same, "전체": plan_all}, "대사 확인": {"같음": rc_same, "전체": rc_all}, "다른 곳": diffs}
 
     def _recovery_plan(self, wid: str, text: str) -> Optional[dict]:
         """회수 계획 '금액@YYYY-MM-DD' (예: 3000000@2026-08-31). 없으면 None (화면 작업 때 필수로, 11/27)."""
@@ -1639,6 +1724,7 @@ class Processor:
             if rp:
                 plans.append(rp)
         d = self.s.detail(wid)
+        checks = self._recon_checks_done()
         cards = []
         for key, aids in self._ar_units(wid).items():
             ph = ",".join("?" * len(aids))
@@ -1651,7 +1737,8 @@ class Processor:
             cards.append(arcard.card(key, aids, sum(offset[a]["장려금"] for a in aids if a in offset),
                                      sum(offset[a]["상계가능"] for a in aids if a in offset), self.ds.receivables,
                                      self.deposits, pay, hist, levels.get(key),
-                                     plans=[pl for pl in plans if set(pl["대리점"]) & set(aids)], hold=hold, today=self.today))
+                                     plans=[pl for pl in plans if set(pl["대리점"]) & set(aids)], hold=hold, today=self.today,
+                                     checks=checks))
         return cards
 
     def _refresh_arcards(self) -> None:
