@@ -86,16 +86,17 @@ class Screen:
         o = self.rect(x, y, d, d, fill, shape=MSO_SHAPE.OVAL)
         self.txt(0, 0, 0, 0, t, size=size, color=color, bold=True, align=C, anchor=MID, shp=o)
 
-    def frame(self, crumb, title, step=None, menu="결재", date="07-01 (수)", role="영업지원팀"):
+    def frame(self, crumb, title, step=None, menu="결재", date="07-01 (수)", role="영업지원팀", rename=None):
         """배경 · 위쪽 메뉴(menu가 켜짐) · 날짜·접속 부서 · 제목 · 단계(step 없으면 안 그림)."""
         self.rect(0, 0, W, H, BG, name="배경")
         self.rect(0, 0, W, 88, NAVY, name="메뉴 띠")
         self.rect(32, 26, 36, 36, "3B82F6", r=0.25)
         for m, mx, w in [("업무 요약", 100, 80), ("결재", 251, 38), ("소명", 360, 38), ("채권 협의", 469, 80), ("사후검토", 620, 70), ("이력", 761, 38)]:
+            lb = (rename or {}).get(m, m)  # 11/27: 화면 이름 바꾼 시안용 (예: 채권 협의 → 채권 검토)
             if m == menu:
-                self.pill(mx - 12, 22, w + 24, 44, m, BLUE, "FFFFFF", size=17)
+                self.pill(mx - 12, 22, w + 24, 44, lb, BLUE, "FFFFFF", size=17)
             else:
-                self.txt(mx, 22, w, 44, m, size=17, color="C7D2FE", anchor=MID)
+                self.txt(mx, 22, w, 44, lb, size=17, color="C7D2FE", anchor=MID)
         self.txt(830, 22, 110, 44, date, size=15, color="DBEAFE", anchor=MID)
         self.circle(952, 24, 40, "93C5FD", {"영업임원": "임"}.get(role, role[0]), color=NAVY)
         self.txt(1000, 22, 80, 44, role, size=14 if len(role) < 6 else 11, color="FFFFFF", anchor=MID)

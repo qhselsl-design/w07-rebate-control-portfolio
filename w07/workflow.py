@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import ai, attachments, config, engine, signals
+from . import ai, arcard, attachments, config, engine, signals
 from .enums import (
     DECISIONS_BY_KIND,
     OPEN_WORK,
@@ -882,6 +882,7 @@ class Processor:
                 held = any(legacy[r] == ItemResult.보류 for a in aids for r in by_agency[a])
                 raw[key] = "보류" if held else base
         default = raw.pop("*", None)
+        recs = self._ar_recommendation(wid)
         choice: dict[str, str] = {}
         for key, val in raw.items():
             if key in units:
@@ -926,13 +927,21 @@ class Processor:
                     per_claim[r] = min(take, amt)
                     take -= per_claim[r]
                     results[r] = ItemResult.보류 if sel == "보류" else ItemResult.통과
+            # 미리 채운 값(채권 카드 추천, G49 ②). 없으면 코드 기본안
+            rec = recs.get(key) or {"추천": "전액 상계" if can > 0 else "그대로 지급", "금액": can}
+            differs = sel != rec["추천"] or (sel == "일부 상계" and amount != rec.get("금액"))
+            # A11 상계 처리 내역: 대리점마다 그 대리점의 90일 초과 채권에 만기 오래된 순으로 (G49 ④ [가정])
+            lines_ = [x for r, v in sorted(per_claim.items()) if v
+                      for x in arcard.allocate(v, r, [a for a in self.ds.receivables
+                                                     if a.agency_id == self.s.claim(r)["agency_id"]])]
             plan[key] = {"선택": sel, "대리점": sorted(aids), "상계가능": can, "상계액": amount,
-                         "지급액": 0 if sel == "보류" else reb - amount, "건별 상계": per_claim,
-                         "사유 필요": sel == "보류" or (sel != "전액 상계" and can > 0)}
+                         "지급액": 0 if sel == "보류" else reb - amount, "건별 상계": per_claim, "상계 내역": lines_,
+                         "추천": rec["추천"], "사유 필요": sel == "보류" or differs}
         # 예전 방식(전체 '그대로 지급')은 지금 화면이 그대로 쓰므로 막지 않는다. 대리점별 결정에서만 사유를 받는다(화면 작업 때 통일)
         if decision == Decision.대리점별 and any(u["사유 필요"] for u in plan.values()) and not (p.get("note") or "").strip():
             odd = [k for k, u in plan.items() if u["사유 필요"]]
-            raise WorkflowError(f"{wid}: 기본안(전액 상계)과 다르게 고른 곳({', '.join(odd)})이 있으면 사유(note)가 필요합니다")
+            raise WorkflowError(f"{wid}: 추천(미리 채운 값)과 다르게 고르거나 보류한 곳({', '.join(odd)})이 있으면 "
+                                f"사유(note)가 필요합니다")
         return plan, results
 
     def _offset_of(self, rid: str) -> int:
@@ -1531,6 +1540,68 @@ class Processor:
             evals = [dict(self.s.claim_eval(rid)) | {"amount": self.s.claim(rid)["amount"]} for rid in now]
             self._ai(w["work_id"], "승인", self._approval_facts(w["title"], evals))
         self._refresh_signals()
+        self._refresh_arcards()
+
+    # ------------------------------------------------------------ 채권 카드 (11/27, G48·G49)
+    def _ar_units(self, wid: str) -> dict[str, list[str]]:
+        """채권 검토 업무의 판단 단위: 관련자 그룹은 그룹, 나머지는 대리점. {단위: [대리점]}"""
+        units = defaultdict(set)
+        for l in self.s.active_lines(wid):
+            aid = self.s.claim(l["rebate_id"])["agency_id"]
+            units[self.s.claim_eval(l["rebate_id"])["group_id"] or aid].add(aid)
+        return {k: sorted(v) for k, v in sorted(units.items())}
+
+    def _ar_cards(self, wid: str) -> list[dict]:
+        offset = self.s.detail(wid)["offset"]
+        pay, _ = target_run(self.today)
+        levels = {}
+        for row in self.s.q("SELECT s.result_json FROM ai_signal s JOIN (SELECT work_id, MAX(signal_id) m FROM ai_signal "
+                            "GROUP BY work_id) x ON s.signal_id = x.m"):
+            for u in json.loads(row["result_json"]):
+                levels[u["unit"]] = u["level"]
+        cards = []
+        for key, aids in self._ar_units(wid).items():
+            ph = ",".join("?" * len(aids))
+            hist = [{"월": r["period_ym"], "장려금": r["amt"], "원본 상태": r["st"]} for r in self.s.q(
+                f"SELECT period_ym, SUM(amount) amt, GROUP_CONCAT(DISTINCT orig_status) st FROM claim "
+                f"WHERE agency_id IN ({ph}) GROUP BY period_ym ORDER BY period_ym", aids)]
+            cards.append(arcard.card(key, aids, sum(offset[a]["장려금"] for a in aids if a in offset),
+                                     sum(offset[a]["상계가능"] for a in aids if a in offset), self.ds.receivables,
+                                     self.deposits, pay, hist, levels.get(key)))
+        return cards
+
+    def _refresh_arcards(self) -> None:
+        """결정 전 채권 검토마다 카드를 다시 계산하고, 바뀌었을 때만 AI 추천을 다시 받아 저장한다(원본 보존)."""
+        for w in self.s.open_works():
+            if w["kind"] != WorkKind.채권협의 or w["decision"] is not None:
+                continue
+            cards = json.loads(json.dumps(self._ar_cards(w["work_id"]), ensure_ascii=False, sort_keys=True, default=str))
+            last = self.s.one("SELECT facts_json FROM ai_arcard WHERE work_id=? ORDER BY card_id DESC LIMIT 1", (w["work_id"],))
+            if last and json.loads(last["facts_json"]) == cards:
+                continue
+            res = arcard.judge(cards)
+            cid = self.s.next_id("AC", "ai_arcard", "card_id")
+            self.s.x("INSERT INTO ai_arcard VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (cid, w["work_id"], self.s.event_id, self.today.isoformat(), res["status"], res["model"],
+                      json.dumps(res["recs"], ensure_ascii=False), json.dumps(res["dropped"], ensure_ascii=False),
+                      json.dumps(cards, ensure_ascii=False, sort_keys=True), res["key"]))
+            by_ai = res["status"] in ("AI", "저장한 답")
+            odd = [r for r in res["recs"] if r["추천"] != "전액 상계"]
+            self.s.audit(Actor.AI if by_ai else Actor.시스템, res["model"] if by_ai else "시스템", "채권 카드 추천", "작업",
+                         w["work_id"], None, f"{len(res['recs'])}단위", "G49",
+                         (" / ".join(f"{r['단위']} {r['추천']}" for r in odd) or "모두 기본안(전액 상계)")[:200])
+
+    def _ar_recommendation(self, wid: str) -> dict[str, dict]:
+        """채권 검토 결정 칸을 미리 채우는 값 (최신 채권 카드 추천). 없으면 빈 dict."""
+        row = self.s.one("SELECT result_json FROM ai_arcard WHERE work_id=? ORDER BY card_id DESC LIMIT 1", (wid,))
+        return {r["단위"]: r for r in json.loads(row["result_json"])} if row else {}
+
+    def ar_prefill(self, wid: str) -> str:
+        """화면(11/30~)이 결정 칸에 넣을 agency_plan 문자열."""
+        parts = []
+        for k, r in self._ar_recommendation(wid).items():
+            parts.append(f"{k}={r['추천']}" + (f" {r['금액']}" if r["추천"] == "일부 상계" else ""))
+        return ";".join(parts)
 
     def _refresh_signals(self) -> None:
         """11/27 AI 부서 신호 종합: 결정 전 결재마다 부서 칸을 다시 모으고, 칸이 바뀌었을 때만 다시 판단해 저장한다.
@@ -1552,7 +1623,8 @@ class Processor:
             open_works = lambda rids: sorted({x["work_id"]: x for rid in rids for x in self.s.open_works_of_claim(rid)}.values(),
                                              key=lambda x: x["work_id"])
             sf = signals.collect(claims, facts.get("groups", []), facts.get("deposits", []), hist, open_works,
-                                 dict(counts), self.today.isoformat(), w["work_id"])
+                                 dict(counts), self.today.isoformat(), w["work_id"],
+                                 recon=arcard.recon_by_agency(self.ds.receivables, self.deposits))
             last = self.s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (w["work_id"],))
             if last and json.loads(last["facts_json"]) == sf:
                 continue

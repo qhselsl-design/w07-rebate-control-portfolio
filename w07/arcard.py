@@ -1,0 +1,286 @@
+"""채권 카드 (11/27, 채권관리팀확장 §11 1단계 · 가정목록 G48·G49).
+
+채권 검토(코드 이름 채권협의) 때 채권관리팀이 볼 대리점별(관련자 그룹은 그룹) 카드.
+- 코드: 연체일수·지급일 기준 연체·연령분석·잔액·연체율·장기연체율·회수율·회수 이력·입금 기록·대사 차이(X4·X5)·
+  장려금 이력·상계가능·예외(최근 입금, 장기연체 비중 낮음, 연체 < 장려금, 잔액 과대 가능)를 계산한다.
+  예외는 기본안(전액 상계)을 다시 볼 이유만 고른다. '입금 기록 없음'은 입금 파일이 일부 기록이라 예외로 치지 않고,
+  90일 초과 채권에 '입금이 회수액보다 많음'이 있을 때만 잔액이 실제보다 클 수 있어 예외로 둔다(11/27 조정: 19곳 중 18곳에 붙던 소음 제거).
+- AI: 카드를 읽고 3줄 브리핑과 추천(전액 상계 / 일부 상계 / 그대로 지급 / 보류)을 낸다. 기본안과 다른 추천은 예외 근거가 있어야 한다.
+- 코드 검사: 숫자는 카드에 있는 값만, 선택지·금액 한도, 단정 표현. 실패하면 규칙 문장(기본안).
+- 추천은 결정 칸을 미리 채우는 값이고, 확정은 채권관리팀(추천과 다르면 사유, M4).
+원칙: 원본은 고치지 않는다. 잔액·상계는 채권 파일 기준, 입금 파일은 일부 기록(X5)이라 대사·정황에만 쓴다.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from datetime import date
+from typing import Callable, Optional
+
+from . import config, verify
+
+PROMPT_VERSION = "c1-20261127"
+BASE_DATE = date(2026, 6, 30)   # X3: aging_days 기준일
+RECENT_DAYS = 30                # [가정] 기준일 전 30일 안 입금 = 최근 입금
+LOW_LONG_PCT = 30               # [가정] 장기연체율이 이 값 이하면 '장기연체 비중 낮음' 예외 (대부분 정상 회수 중)
+BUCKETS = [("만기 전", 0, 0), ("1~30", 1, 30), ("31~60", 31, 60), ("61~90", 61, 90), ("90 초과", 91, 10 ** 9)]
+CHOICES = ["전액 상계", "일부 상계", "그대로 지급", "보류"]
+AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?%")
+
+
+def bucket(days: int) -> str:
+    return next(n for n, lo, hi in BUCKETS if lo <= days <= hi)
+
+
+def pct(a: int, b: int) -> Optional[int]:
+    return round(a / b * 100) if b else None
+
+
+# ---------------------------------------------------------------- 대사 (X4·X5)
+
+def recon(receivables, deposits) -> tuple[dict, list]:
+    """채권별 대사: 회수액(청구 − 잔액) vs 연결된 입금 합. 결과 ({ar_id: {...}}, X4 목록)."""
+    by_ar = defaultdict(list)
+    for d in deposits:
+        if d.matched_ar_id:
+            by_ar[d.matched_ar_id].append(d)
+    ar_map = {r.ar_id: r for r in receivables}
+    out = {}
+    for r in receivables:
+        got = r.amount - r.outstanding
+        deps = by_ar.get(r.ar_id, [])
+        dep = sum(d.amount for d in deps)
+        kind = ("입금 기록 없음" if got > 0 and not deps else
+                None if not deps or dep == got else "입금이 더 적음" if dep < got else "입금이 더 많음")
+        out[r.ar_id] = {"회수액": got, "입금 합": dep, "차이": got - dep, "유형": kind, "입금": [d.deposit_id for d in deps]}
+    x4 = [{"입금": d.deposit_id, "대리점": d.agency_id, "입금일": d.deposit_date.isoformat(), "채권": d.matched_ar_id,
+           "청구일": ar_map[d.matched_ar_id].invoice_date.isoformat()}
+          for d in deposits if d.matched_ar_id in ar_map and d.deposit_date < ar_map[d.matched_ar_id].invoice_date]
+    return out, x4
+
+
+def recon_by_agency(receivables, deposits) -> dict[str, dict]:
+    """부서 신호 종합(A6)용 대리점별 대사 요약."""
+    rc, x4 = recon(receivables, deposits)
+    agency = {r.ar_id: r.agency_id for r in receivables}
+    out = defaultdict(lambda: {"차이 건수": 0, "입금 기록 없음": 0, "날짜 안 맞는 입금": 0})
+    for ar_id, v in rc.items():
+        if v["유형"]:
+            out[agency[ar_id]]["차이 건수"] += 1
+            out[agency[ar_id]]["입금 기록 없음"] += v["유형"] == "입금 기록 없음"
+    for x in x4:
+        out[x["대리점"]]["날짜 안 맞는 입금"] += 1
+    return dict(out)
+
+
+# ---------------------------------------------------------------- 카드
+
+def card(unit: str, members: list[str], rebate: int, can_offset: int, receivables, deposits, pay_date: date,
+         rebate_hist: list[dict], signal_level: Optional[str] = None) -> dict:
+    """한 판단 단위의 채권 카드. 숫자는 모두 원본(채권·입금·장려금) 값에서 계산한다. 계좌번호·이름은 넣지 않는다(G35)."""
+    mem = set(members)
+    ars = sorted((r for r in receivables if r.agency_id in mem), key=lambda r: (r.due_date, r.ar_id))
+    deps = sorted((d for d in deposits if d.agency_id in mem), key=lambda d: (d.deposit_date, d.deposit_id))
+    rc, x4 = recon(ars, deps)
+    gap = (pay_date - BASE_DATE).days
+    rows, ages = [], {n: 0 for n, _, _ in BUCKETS}
+    for r in ars:
+        if r.outstanding > 0:
+            ages[bucket(r.aging_days)] += r.outstanding
+        rows.append({"채권": r.ar_id, "대리점": r.agency_id, "청구일": r.invoice_date.isoformat(), "만기일": r.due_date.isoformat(),
+                     "청구액": r.amount, "잔액": r.outstanding, "회수액": r.amount - r.outstanding,
+                     "연체일": r.aging_days, "지급일 기준 연체일": r.aging_days + gap if r.outstanding > 0 else None,
+                     "구간": bucket(r.aging_days), "대사": rc[r.ar_id]["유형"], "대사 차이": rc[r.ar_id]["차이"]})
+    bal = sum(r.outstanding for r in ars)
+    over = sum(r.outstanding for r in ars if r.aging_days > 0)
+    long_ = sum(r.outstanding for r in ars if r.aging_days > config.OVERDUE_DAYS)
+    billed = sum(r.amount for r in ars)
+    collect = pct(billed - bal, billed)
+    gaps = sorted((x for x in rows if x["대사"]), key=lambda x: -abs(x["대사 차이"]))
+    c = {"단위": unit, "대리점": sorted(members), "기준일": BASE_DATE.isoformat(), "맞출 지급일": pay_date.isoformat(),
+         "장려금": rebate, "상계가능": can_offset, "90일 초과 잔액": long_, "미회수 잔액": bal, "채권 건수": len(ars),
+         "연체율%": pct(over, bal), "장기연체율%": pct(long_, bal), "회수율%": collect,
+         "연령분석": ages, "채권": rows,
+         "입금 기록": [{"입금": d.deposit_id, "대리점": d.agency_id, "입금일": d.deposit_date.isoformat(), "금액": d.amount,
+                     "연결 채권": d.matched_ar_id or "-"} for d in deps],
+         "입금 안내": "입금 파일 기준 · 일부 기록 (X5)",
+         "대사 차이": {"건수": len(gaps), "입금 기록 없음": sum(x["대사"] == "입금 기록 없음" for x in gaps),
+                     "상위": [{"채권": x["채권"], "유형": x["대사"], "차이": x["대사 차이"]} for x in gaps[:3]],
+                     "날짜 안 맞는 입금": x4},
+         "장려금 이력": rebate_hist, "상계 처리 내역": "원본 기록 없음 (이번 결정부터 쌓임)",
+         "부서 신호 종합": signal_level}
+    ex = []
+    recent = [d for d in deps if 0 <= (BASE_DATE - d.deposit_date).days <= RECENT_DAYS]
+    if recent:
+        ex.append(("최근 입금", f"기준일 전 {RECENT_DAYS}일 안 입금 {len(recent)}건 {sum(d.amount for d in recent):,}원"))
+    long_pct = pct(long_, bal)
+    if long_pct is not None and long_pct <= LOW_LONG_PCT:
+        ex.append(("장기연체 비중 낮음", f"장기연체율 {long_pct}% (미회수 {bal:,}원 중 90일 초과 {long_:,}원)"))
+    if 0 < long_ < rebate:
+        ex.append(("연체 < 장려금", f"90일 초과 {long_:,}원 < 장려금 {rebate:,}원 → 상계 후 {rebate - long_:,}원 지급"))
+    more = [x for x in rows if x["대사"] == "입금이 더 많음" and x["연체일"] > config.OVERDUE_DAYS]
+    if more:
+        ex.append(("잔액 과대 가능", f"90일 초과 채권 {', '.join(x['채권'] for x in more)}에 회수액보다 입금이 "
+                                f"{sum(-x['대사 차이'] for x in more):,}원 많음 → 상계 전 잔액 확인 필요"))
+    c["예외"] = [{"id": f"{unit}-E{i}", "종류": k, "사실": v} for i, (k, v) in enumerate(ex, 1)]
+    return c
+
+
+def baseline(c: dict) -> str:
+    """코드 기본안: 상계가능이 있으면 전액 상계, 없으면 그대로 지급."""
+    return "전액 상계" if c["상계가능"] > 0 else "그대로 지급"
+
+
+# ---------------------------------------------------------------- 규칙 문장 (AI 미연결·실패 대체)
+
+def fake(c: dict) -> dict:
+    b = baseline(c)
+    lines = [f"미회수 {c['미회수 잔액']:,}원 · 장기연체율 {c['장기연체율%']}% · 회수율 {c['회수율%']}%",
+             f"90일 초과 {c['90일 초과 잔액']:,}원 · 장려금 {c['장려금']:,}원 → 상계가능 {c['상계가능']:,}원",
+             ("예외: " + " / ".join(e["사실"] for e in c["예외"])) if c["예외"] else "예외 없음 → 기본안"]
+    return {"단위": c["단위"], "추천": b, "금액": c["상계가능"] if b == "전액 상계" else 0, "브리핑": lines,
+            "예외 인용": [], "출처": "규칙 문장"}
+
+
+# ---------------------------------------------------------------- AI (Gemini)
+
+SYSTEM = """당신은 대리점 판매장려금 지급 전 '채권 검토'를 돕는 검토자입니다. 채권관리팀이 바로 읽을 한국어로 씁니다.
+[재료] 판단 단위(대리점, 관련자 그룹은 그룹)마다 코드가 계산한 채권 카드: 잔액·연체·연령분석·회수 이력·입금 기록(일부 기록)·대사 차이·
+장려금 이력·상계가능·예외 목록·코드 기본안(상계가능이 있으면 전액 상계).
+[할 일]
+- 브리핑: 단위마다 요약체 3줄(명사형 끝맺음). 채권관리팀이 상계를 정하는 데 필요한 사실만.
+- 추천: 전액 상계 / 일부 상계 / 그대로 지급 / 보류 중 하나. 기본안과 다르게 추천하려면 반드시 예외 목록의 id를 인용합니다.
+  예외가 없으면 기본안을 추천합니다. 일부 상계면 금액(원)을 정수로 적고, 상계가능보다 작아야 합니다.
+- 보류는 대사 차이가 커서 금액 근거를 먼저 확인해야 할 때만 권합니다.
+[쓰는 법]
+- 카드에 있는 숫자·번호(D-, G-, AR-, DP-, RB-)만 씁니다. 새 숫자를 계산하지 않습니다.
+- '부정', '횡령', '사기', '과다 지급', '불법' 같은 단정 표현을 쓰지 않습니다. 입금 파일은 일부 기록이라는 점을 단정하지 않습니다.
+- 결정은 채권관리팀이 합니다. 추천일 뿐입니다."""
+
+
+def schema(units: list[str]) -> dict:
+    return {"type": "object", "properties": {"cards": {"type": "array", "items": {"type": "object", "properties": {
+        "unit": {"type": "string", "enum": units}, "brief": {"type": "array", "items": {"type": "string"}},
+        "choice": {"type": "string", "enum": CHOICES}, "amount": {"type": "integer"},
+        "cite": {"type": "array", "items": {"type": "string"}}},
+        "required": ["unit", "brief", "choice", "cite"]}}}, "required": ["cards"]}
+
+
+def _text(c: dict) -> str:
+    return json.dumps(c, ensure_ascii=False)
+
+
+def _nums_ok(text: str, c: dict) -> bool:
+    allowed = _text(c)
+    raw = {str(v) for v in re.findall(r"\d+", allowed)}
+    for m in AMOUNT.findall(text):
+        if m.endswith("%"):
+            if m[:-1].split(".")[0] not in raw:
+                return False
+        elif m not in allowed and m.replace(",", "") not in raw and f"{int(m.replace(',', '')):,}" not in allowed:
+            return False
+    return True
+
+
+def check(cards: list[dict], got) -> tuple[list[dict], list[dict]]:
+    by = {c["단위"]: c for c in cards}
+    ans = {}
+    for a in (got.get("cards") if isinstance(got, dict) else None) or []:
+        if isinstance(a, dict) and a.get("unit") in by and a["unit"] not in ans:
+            ans[a["unit"]] = a
+    out, dropped = [], []
+    for key, c in by.items():
+        fb = fake(c)
+        a = ans.get(key)
+        if a is None:
+            if got is not None:
+                dropped.append({"단위": key, "why": "AI 답에 없는 단위 → 규칙 문장"})
+            out.append(fb)
+            continue
+        choice, b = a.get("choice"), baseline(c)
+        ex_ids = {e["id"] for e in c["예외"]}
+        cite = [x for x in a.get("cite") or [] if x in ex_ids]
+        amount = int(a.get("amount") or 0)
+        if choice not in CHOICES:
+            choice = b
+        if choice != b and not cite:
+            dropped.append({"단위": key, "why": f"예외 인용 없이 기본안과 다른 추천({choice}) → 기본안"})
+            choice = b
+        if choice == "일부 상계" and not 0 < amount < c["상계가능"]:
+            dropped.append({"단위": key, "why": f"일부 상계 금액 {amount:,}원이 한도 밖 → 기본안"})
+            choice = b
+        brief = [str(x) for x in a.get("brief") or []][:3]
+        if not brief or any(_bad(x) or not _nums_ok(x, c) for x in brief):
+            dropped.append({"단위": key, "why": "브리핑에 단정 표현 또는 카드에 없는 숫자 → 규칙 문장 브리핑"})
+            brief = fb["브리핑"]
+        out.append({"단위": key, "추천": choice,
+                    "금액": c["상계가능"] if choice == "전액 상계" else amount if choice == "일부 상계" else 0,
+                    "브리핑": brief, "예외 인용": cite, "출처": "AI"})
+    return out, dropped
+
+
+def _bad(text: str) -> bool:
+    return any(not verify.NEGATION.search(text[m.end():m.end() + 12]) for m in verify.FORBIDDEN.finditer(text))
+
+
+def judge(cards: list[dict], call: Optional[Callable] = None) -> dict:
+    """결과: {status, model, key, recs, dropped}. AI가 없거나 실패하면 규칙 문장(기본안)."""
+    from . import ai
+    model = f"Gemini {config.GEMINI_MODEL}"
+    key = verify.cache_key("채권 카드", {"cards": cards, "_prompt": PROMPT_VERSION}, model)
+    if config.AI_MODE != "gemini" or not cards:
+        return {"status": "규칙 문장", "model": "-", "key": key, "recs": [fake(c) for c in cards], "dropped": []}
+    path = config.AI_CACHE_DIR / f"{key}.json"
+    if path.exists():
+        got, status = json.loads(path.read_text(encoding="utf-8"))["answer"], "저장한 답"
+    else:
+        try:
+            got = (call or ai._call)(SYSTEM, json.dumps({"채권 카드": cards}, ensure_ascii=False, sort_keys=True),
+                                     schema([c["단위"] for c in cards]))
+        except Exception as e:  # noqa: BLE001 — 실패해도 검토는 그대로 진행
+            return {"status": "실패", "model": model, "key": key, "recs": [fake(c) for c in cards], "dropped": [],
+                    "error": type(e).__name__}
+        status = "AI"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"kind": "채권 카드", "model": model, "prompt": PROMPT_VERSION, "answer": got},
+                                   ensure_ascii=False, indent=1), encoding="utf-8")
+    recs, dropped = check(cards, got)
+    return {"status": status, "model": model, "key": key, "recs": recs, "dropped": dropped}
+
+
+# ---------------------------------------------------------------- 상계 처리 내역 (A11) · 상계 통지서 (A4)
+
+def allocate(take: int, rid: str, ars: list) -> list[dict]:
+    """한 장려금 건의 상계액을 그 대리점의 90일 초과 채권에 만기 오래된 순으로 나눈다 (G49 ④, [가정])."""
+    out = []
+    for r in sorted((r for r in ars if r.aging_days > config.OVERDUE_DAYS and r.outstanding > 0),
+                    key=lambda r: (r.due_date, r.ar_id)):
+        if take <= 0:
+            break
+        n = min(take, r.outstanding)
+        out.append({"장려금": rid, "채권": r.ar_id, "만기일": r.due_date.isoformat(), "금액": n})
+        take -= n
+    return out
+
+
+def offset_letter(name: str, aid: str, rebate: int, lines: list[dict], pay_date: str, period: str) -> str:
+    """대리점 상계 통지서 초안(.md, 모의). 대외 문서라 내부 판단·규칙 이름을 쓰지 않는다(report.letter_hits로 검사)."""
+    off = sum(x["금액"] for x in lines)
+    rows = "\n".join(f"| {x['채권']} | {x['만기일']} | {x['금액']:,}원 |" for x in lines)
+    return f"""# 판매장려금 상계 안내 (초안)
+
+{name} 대표님께
+
+{period} 판매장려금 {rebate:,}원 중 {off:,}원을 귀사의 만기가 지난 외상 매출 대금과 상계하고,
+남은 {rebate - off:,}원을 {pay_date} 지급 회차에 송금할 예정임을 알려 드립니다. (민법 제492조·제493조에 따른 상계 의사 표시)
+
+| 상계 대상 매출채권 | 만기일 | 상계 금액 |
+|---|---|---|
+{rows}
+
+상계 금액이나 대상 채권에 이견이 있으시면 지급일 전까지 회신해 주시기 바랍니다.
+
+- 대리점: {name} ({aid})
+- 이 문서는 시스템이 만든 초안이며, 발송 전 담당자가 확인합니다. (모의 문서)
+"""

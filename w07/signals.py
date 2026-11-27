@@ -82,6 +82,10 @@ def _ar(ctx: dict) -> list[tuple[str, bool]]:
         late = a["90일 초과 규칙"] == "해당" or a["지급일 기준 판정"] == "90일 초과"
         out.append((f"{aid} 미회수 {a['미회수 합계']:,}원 · 최대 연체 {a['최대 연체일']}일 · 지급일 기준 {a['지급일 기준 최대 연체일']}일"
                     f" · 장려금의 {a['이번 장려금 대비 배수']}배 · 회수율 {a['회수율%']}%", late or big))
+        rc = (ctx.get("recon") or {}).get(aid)
+        if rc and (rc["차이 건수"] or rc["날짜 안 맞는 입금"]):  # A6 (11/27): 입금·채권 대사 차이 (X4·X5), 정황만
+            out.append((f"{aid} 입금·채권 대사 차이 {rc['차이 건수']}건 (입금 기록 없는 회수 {rc['입금 기록 없음']}건, "
+                        f"날짜 안 맞는 입금 {rc['날짜 안 맞는 입금']}건) · 입금 파일은 일부 기록", False))
     return out
 
 
@@ -118,7 +122,7 @@ DEPT_CARDS: list[tuple[str, Callable[[dict], list[tuple[str, bool]]]]] = [
 
 
 def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: dict, open_works: Callable[[list[str]], list],
-            deposit_count: dict[str, int], today: str, this_work: str) -> dict:
+            deposit_count: dict[str, int], today: str, this_work: str, recon: Optional[dict] = None) -> dict:
     """판단 단위별 부서 칸. 결과: {"단위": [{unit, members, rebate_ids, floor, cards: {부서: [{id, text, notable}]}}]}"""
     rows = {r["대리점"]: r for r in hist.get("대리점 이력", [])}
     period = max((c["period"] for c in claims), default="")
@@ -139,7 +143,7 @@ def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: 
         flags = {f for c in u["claims"] for f in c["flags"]}
         works = [w for w in open_works(rids) if w["work_id"] != this_work]
         ctx = {"unit": u, "group": gmap.get(key), "rows": rows, "hist": hist, "period": period, "flags": flags,
-               "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today}
+               "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today, "recon": recon}
         cards, n = {}, 0
         for dept, fn in DEPT_CARDS:
             lines = []

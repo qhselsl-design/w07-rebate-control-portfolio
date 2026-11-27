@@ -79,6 +79,11 @@ CREATE TABLE ai_signal (  -- 11/27 AI 부서 신호 종합 (판단 단위별 결
     status TEXT NOT NULL, model TEXT NOT NULL, result_json TEXT NOT NULL, dropped_json TEXT NOT NULL,
     facts_json TEXT NOT NULL, input_key TEXT NOT NULL
 );
+CREATE TABLE ai_arcard (  -- 11/27 채권 카드 + AI 추천·브리핑 (채권 검토 결정 칸을 미리 채우는 값, 확정은 채권관리팀)
+    card_id TEXT PRIMARY KEY, work_id TEXT NOT NULL, event_id TEXT NOT NULL, biz_date TEXT NOT NULL,
+    status TEXT NOT NULL, model TEXT NOT NULL, result_json TEXT NOT NULL, dropped_json TEXT NOT NULL,
+    facts_json TEXT NOT NULL, input_key TEXT NOT NULL
+);
 CREATE TABLE payment (
     payment_id TEXT PRIMARY KEY, rebate_id TEXT NOT NULL, amount INTEGER NOT NULL, account TEXT,
     result TEXT NOT NULL, event_id TEXT NOT NULL, biz_date TEXT NOT NULL
@@ -97,6 +102,8 @@ CREATE TRIGGER finding_no_update BEFORE UPDATE ON ai_finding BEGIN SELECT RAISE(
 CREATE TRIGGER finding_no_delete BEFORE DELETE ON ai_finding BEGIN SELECT RAISE(ABORT, 'AI가 찾은 확인할 점 원본은 삭제할 수 없습니다'); END;
 CREATE TRIGGER signal_no_update BEFORE UPDATE ON ai_signal BEGIN SELECT RAISE(ABORT, 'AI 부서 신호 종합 원본은 수정할 수 없습니다'); END;
 CREATE TRIGGER signal_no_delete BEFORE DELETE ON ai_signal BEGIN SELECT RAISE(ABORT, 'AI 부서 신호 종합 원본은 삭제할 수 없습니다'); END;
+CREATE TRIGGER arcard_no_update BEFORE UPDATE ON ai_arcard BEGIN SELECT RAISE(ABORT, '채권 카드 원본은 수정할 수 없습니다'); END;
+CREATE TRIGGER arcard_no_delete BEFORE DELETE ON ai_arcard BEGIN SELECT RAISE(ABORT, '채권 카드 원본은 삭제할 수 없습니다'); END;
 CREATE TRIGGER event_no_update BEFORE UPDATE ON event BEGIN SELECT RAISE(ABORT, '사건은 수정할 수 없습니다(취소 사건으로 정정)'); END;
 CREATE TRIGGER event_no_delete BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, '사건은 삭제할 수 없습니다(취소 사건으로 정정)'); END;
 """
