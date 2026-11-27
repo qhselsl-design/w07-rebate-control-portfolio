@@ -209,7 +209,7 @@ def card(unit: str, members: list[str], rebate: int, can_offset: int, receivable
 
 def prefill_checks(c: dict, rec: Optional[dict]) -> dict[str, dict]:
     """확인할 대사의 결과 미리 채움: AI(또는 규칙) 원인 후보 → 결과. 날짜 안 맞는 입금은 후보 채권이 있으면 '연결 오류 + 첫 후보'."""
-    cause = {x["채권"]: x["원인"] for x in (rec or {}).get("원인") or []}
+    cause = {x["채권"]: x["원인"] for x in (rec or {}).get("원인") or rule_causes(c)}  # 회수 계획 카드는 규칙 원인 후보
     out = {}
     for it in c.get("확인할 대사", []):
         if it["종류"] == "날짜 안 맞는 입금":
@@ -436,3 +436,77 @@ def hold_letter(name: str, aid: str, rebate: int, hold: dict, period: str) -> st
 - 대리점: {name} ({aid})
 - 이 문서는 시스템이 만든 초안이며, 발송 전 담당자가 확인합니다. (모의 문서)
 """
+
+
+# ---------------------------------------------------------------- 회수 계획 카드 (11/27, 정상 건 중 AI 확인 → 건별 조건 '채권관리팀 회수 계획 확인')
+# 같은 채권 카드를 쓰되 상계는 빼고(정상 건은 상계하지 않음, 대리점법 제9조·만기 전 채권) 회수 계획 추천(금액·날짜)을 넣는다.
+
+PLAN_SYSTEM = """당신은 대리점 판매장려금 지급 전 '회수 계획 확인'을 돕는 검토자입니다. 채권관리팀이 바로 읽을 한국어로 씁니다.
+이 대리점들은 지금은 90일 이내라 상계 대상이 아니지만, 지급일에는 90일을 넘거나 미회수가 큰 곳입니다.
+[할 일] 단위마다 요약체 3줄 브리핑: 왜 회수 계획이 필요한지(지급일 기준 연체, 미회수, 회수율), 코드가 계산한 회수 계획 추천(금액·날짜)의 근거,
+최근 입금·지난 회수 계획 이행 같은 참고 사실. 상계를 권하지 않습니다.
+[쓰는 법] 카드에 있는 숫자·번호만 씁니다. 새 숫자를 계산하지 않습니다. '부정', '횡령', '사기', '불법' 같은 단정 표현을 쓰지 않습니다."""
+
+PLAN_SCHEMA = {"type": "object", "properties": {"cards": {"type": "array", "items": {"type": "object", "properties": {
+    "unit": {"type": "string"}, "brief": {"type": "array", "items": {"type": "string"}}},
+    "required": ["unit", "brief"]}}}, "required": ["cards"]}
+
+
+def plan_card(c: dict, cutoff: date) -> dict:
+    """회수 계획 추천 (코드, [가정] G50): 지급일 기준 90일을 넘게 되는 미회수 채권 합계를 회차 마감일까지.
+    그런 채권이 없으면(규모 위험으로 온 곳) 가장 오래된 미회수 채권 잔액."""
+    c = dict(c, 용도="회수 계획", 상계가능=0)
+    # 상계 판단용 예외는 빼고 회수 판단에 쓰는 것만 남긴다 (정상 건은 상계하지 않음)
+    c["예외"] = [e for e in c["예외"] if e["종류"] not in ("장기연체 비중 낮음", "연체 < 장려금", "잔액 과대 가능")]
+    rows = [r for r in c["채권"] if r["잔액"] > 0]
+    cross = [r for r in rows if (r["지급일 기준 연체일"] or 0) > config.OVERDUE_DAYS]
+    if cross:
+        amt, why = sum(r["잔액"] for r in cross), f"지급일({c['맞출 지급일']}) 기준 90일 넘는 채권 {len(cross)}건"
+    elif rows:
+        cross = rows[:1]
+        amt, why = rows[0]["잔액"], "가장 오래된 미회수 채권 (규모 위험)"
+    else:
+        amt, why = 0, "미회수 채권 없음"
+    c["회수 계획 추천"] = {"금액": amt, "날짜": cutoff.isoformat(), "근거 채권": [r["채권"] for r in cross], "근거": why}
+    return c
+
+
+def plan_fake(c: dict) -> dict:
+    r = c["회수 계획 추천"]
+    lines = [f"미회수 {c['미회수 잔액']:,}원 · {r['근거']} {r['금액']:,}원",
+             f"회수율 {c['회수율%']}% · 장기연체율 {c['장기연체율%']}%",
+             ("참고: " + " / ".join(e["사실"] for e in c["예외"])) if c["예외"] else f"추천: {r['금액']:,}원을 {r['날짜']}까지 회수 계획 확인"]
+    return {"단위": c["단위"], "추천": "이행", "금액": r["금액"], "날짜": r["날짜"], "브리핑": lines, "출처": "규칙 문장"}
+
+
+def plan_judge(cards: list[dict], call: Optional[Callable] = None) -> dict:
+    """회수 계획 카드 브리핑 (AI는 설명만, 금액·날짜는 코드 추천). 실패하면 규칙 문장."""
+    from . import ai
+    model = f"Gemini {config.GEMINI_MODEL}"
+    key = verify.cache_key("회수 계획 카드", {"cards": cards, "_prompt": PROMPT_VERSION}, model)
+    base = [plan_fake(c) for c in cards]
+    if config.AI_MODE != "gemini" or not cards:
+        return {"status": "규칙 문장", "model": "-", "key": key, "recs": base, "dropped": []}
+    path = config.AI_CACHE_DIR / f"{key}.json"
+    if path.exists():
+        got, status = json.loads(path.read_text(encoding="utf-8"))["answer"], "저장한 답"
+    else:
+        try:
+            got = (call or ai._call)(PLAN_SYSTEM, json.dumps({"회수 계획 카드": cards}, ensure_ascii=False, sort_keys=True), PLAN_SCHEMA)
+        except Exception as e:  # noqa: BLE001
+            return {"status": "실패", "model": model, "key": key, "recs": base, "dropped": [], "error": type(e).__name__}
+        status = "AI"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"kind": "회수 계획 카드", "model": model, "prompt": PROMPT_VERSION, "answer": got},
+                                   ensure_ascii=False, indent=1), encoding="utf-8")
+    by = {a.get("unit"): a for a in (got.get("cards") if isinstance(got, dict) else None) or [] if isinstance(a, dict)}
+    recs, dropped = [], []
+    for c, b in zip(cards, base):
+        brief = [str(x) for x in (by.get(c["단위"]) or {}).get("brief") or []][:3]
+        if brief and not any(_bad(x) or not _nums_ok(x, c) or "상계" in x for x in brief):
+            recs.append(dict(b, 브리핑=brief, 출처="AI"))
+        else:
+            if c["단위"] in by:
+                dropped.append({"단위": c["단위"], "why": "브리핑에 카드에 없는 숫자·단정 표현·상계 권유 → 규칙 문장"})
+            recs.append(b)
+    return {"status": status, "model": model, "key": key, "recs": recs, "dropped": dropped}

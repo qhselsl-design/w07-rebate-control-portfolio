@@ -36,6 +36,8 @@ class FakeGemini:
             return {"units": []}
         if system == arcard.SYSTEM:  # 11/27 채권 카드: 빈 답 → 규칙 문장(기본안)
             return {"cards": []}
+        if system == arcard.PLAN_SYSTEM:  # 11/27 회수 계획 카드: 빈 답 → 규칙 문장
+            return {"cards": []}
         if system == ai.CHECKER:
             return (self.checker or (lambda b: {"items": [{"no": n, "ok": True, "reason": "문제 없음"} for n in range(1, 7)],
                                                 "verdict": "통과"}))(body)

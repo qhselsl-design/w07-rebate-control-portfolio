@@ -591,9 +591,13 @@ class Processor:
             return
 
         if kind == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK and decision == Decision.이행:
-            rp = self._recovery_plan(wid, (p.get("recovery_plan") or "").strip())  # ⑤ 회수 계획 금액·날짜 (이행 추적용)
+            rp = self._recovery_plan(wid, (p.get("recovery_plan") or "").strip(), note)  # ⑤ 회수 계획 금액·날짜 (이행 추적용)
             if rp:
                 self.s.update_work_detail(wid, 회수계획=rp)
+        if kind == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK:
+            rc_ = self._parse_recon_checks(wid, p, note)  # 회수 계획 카드의 대사 확인도 같은 방식으로 기록
+            if rc_:
+                self.s.update_work_detail(wid, 대사확인=rc_)
         if ar_plan is not None:
             self.s.update_work_detail(wid, 상계결정=ar_plan)
             rc_ = self._parse_recon_checks(wid, p, note)  # X4·X5 확인 결과 (원본은 그대로, 결과만 기록)
@@ -892,8 +896,8 @@ class Processor:
     def _recon_checks_done(self) -> dict[str, dict]:
         """결정된 채권 검토들의 대사 확인 결과(나중 결정이 앞 결정을 덮음)."""
         out = {}
-        for w in self.s.q("SELECT detail FROM work_item WHERE kind=? AND decision IS NOT NULL ORDER BY work_id",
-                          (str(WorkKind.채권협의),)):
+        for w in self.s.q("SELECT detail FROM work_item WHERE kind IN (?,?) AND decision IS NOT NULL ORDER BY decided_at, work_id",
+                          (str(WorkKind.채권협의), str(WorkKind.조건이행))):
             out.update(json.loads(w["detail"]).get("대사확인", {}))
         return out
 
@@ -960,15 +964,64 @@ class Processor:
                 plan_same += u.get("추천") == u["선택"]
                 if u.get("추천") != u["선택"]:
                     diffs.append(f"{w['work_id']} {k}: 추천 {u.get('추천')} → {u['선택']}")
-            for k, v in d.get("대사확인", {}).items():
+            for k, v in d.get("대사확인", {}).items():  # 채권 검토의 대사 확인 (조건 이행 쪽은 아래)
                 rc_all += 1
                 rc_same += not v["다름"]
                 if v["다름"]:
                     diffs.append(f"{w['work_id']} {k}: 추천 {v['추천']} → {v['결과']}")
-        return {"상계 결정": {"같음": plan_same, "전체": plan_all}, "대사 확인": {"같음": rc_same, "전체": rc_all}, "다른 곳": diffs}
+        rp_same = rp_all = 0
+        for w in self.s.q("SELECT work_id, detail FROM work_item WHERE kind=? AND condition=? AND decision IS NOT NULL ORDER BY work_id",
+                          (str(WorkKind.조건이행), config.AR_PLAN_CHECK)):
+            dd = json.loads(w["detail"])
+            for k, v in dd.get("대사확인", {}).items():
+                rc_all += 1
+                rc_same += not v["다름"]
+            rp = dd.get("회수계획")
+            if rp and rp.get("추천"):
+                rp_all += 1
+                same = rp["추천"] == f"{rp['금액']}@{rp['날짜']}"
+                rp_same += same
+                if not same:
+                    diffs.append(f"{w['work_id']} 회수 계획: 추천 {rp['추천']} → {rp['금액']}@{rp['날짜']}")
+        return {"상계 결정": {"같음": plan_same, "전체": plan_all}, "대사 확인": {"같음": rc_same, "전체": rc_all},
+                "회수 계획": {"같음": rp_same, "전체": rp_all}, "다른 곳": diffs}
 
-    def _recovery_plan(self, wid: str, text: str) -> Optional[dict]:
-        """회수 계획 '금액@YYYY-MM-DD' (예: 3000000@2026-08-31). 없으면 None (화면 작업 때 필수로, 11/27)."""
+    def _plan_cards(self, wid: str) -> list[dict]:
+        """회수 계획 카드: 조건 이행(채권관리팀 회수 계획 확인)의 판단 단위별 채권 카드 + 회수 계획 추천 (상계 없음)."""
+        pay, cutoff = target_run(self.today)
+        plans = [json.loads(w["detail"])["회수계획"] for w in self.s.q(
+            "SELECT detail FROM work_item WHERE kind=? AND condition=? AND decision=?",
+            (str(WorkKind.조건이행), config.AR_PLAN_CHECK, str(Decision.이행))) if json.loads(w["detail"]).get("회수계획")]
+        checks = self._recon_checks_done()
+        units = defaultdict(list)
+        amounts = defaultdict(int)
+        for l in self.s.active_lines(wid):
+            c = self.s.claim(l["rebate_id"])
+            key = self.s.claim_eval(l["rebate_id"])["group_id"] or c["agency_id"]
+            if c["agency_id"] not in units[key]:
+                units[key].append(c["agency_id"])
+            amounts[key] += c["amount"]
+        out = []
+        for key, aids in sorted(units.items()):
+            ph = ",".join("?" * len(aids))
+            hist = [{"월": r["period_ym"], "장려금": r["amt"], "원본 상태": r["st"]} for r in self.s.q(
+                f"SELECT period_ym, SUM(amount) amt, GROUP_CONCAT(DISTINCT orig_status) st FROM claim "
+                f"WHERE agency_id IN ({ph}) GROUP BY period_ym ORDER BY period_ym", aids)]
+            c = arcard.card(key, sorted(aids), amounts[key], 0, self.ds.receivables, self.deposits, pay, hist,
+                            plans=[pl for pl in plans if set(pl["대리점"]) & set(aids)], today=self.today, checks=checks)
+            out.append(arcard.plan_card(c, cutoff))
+        return out
+
+    def plan_prefill(self, wid: str) -> str:
+        """화면(11/30~)이 회수 계획 칸에 넣을 미리 채운 값 '금액@날짜' (단위 합계, 가장 이른 날짜)."""
+        _, recs = self._latest_cards(wid)
+        if not recs:
+            return ""
+        return f"{sum(r['금액'] for r in recs.values())}@{min(r['날짜'] for r in recs.values())}"
+
+    def _recovery_plan(self, wid: str, text: str, note: Optional[str] = None) -> Optional[dict]:
+        """회수 계획 '금액@YYYY-MM-DD' (예: 3000000@2026-08-31). 없으면 None (화면 작업 때 필수로, 11/27).
+        회수 계획 카드의 추천(미리 채운 값)과 다르면 사유(note)가 필요하다."""
         if not text:
             return None
         amt, _, day = text.partition("@")
@@ -979,7 +1032,11 @@ class Processor:
         if amount <= 0 or until < self.today:
             raise WorkflowError(f"{wid}: 회수 계획 금액은 0보다 크고 날짜는 오늘({self.today}) 이후여야 합니다")
         aids = sorted({self.s.claim(l["rebate_id"])["agency_id"] for l in self.s.active_lines(wid)})
-        return {"대리점": aids, "금액": amount, "날짜": until.isoformat(), "결정일": self.today.isoformat(), "업무": wid}
+        pre = self.plan_prefill(wid)
+        if pre and pre != f"{amount}@{until.isoformat()}" and not note:
+            raise WorkflowError(f"{wid}: 회수 계획이 추천({pre})과 다르면 사유(note)가 필요합니다")
+        return {"대리점": aids, "금액": amount, "날짜": until.isoformat(), "결정일": self.today.isoformat(), "업무": wid,
+                "추천": pre}
 
     def _ar_ready(self, wid: str, by: str, why: str) -> None:
         """확인 대기 → 재검토 (G49 ⑤). 재검토 기한은 다시 채권 검토 기한(5영업일), 재검토에서는 보류할 수 없다."""
@@ -1744,13 +1801,17 @@ class Processor:
     def _refresh_arcards(self) -> None:
         """결정 전 채권 검토마다 카드를 다시 계산하고, 바뀌었을 때만 AI 추천을 다시 받아 저장한다(원본 보존)."""
         for w in self.s.open_works():
-            if w["kind"] != WorkKind.채권협의 or w["decision"] is not None:
+            if w["decision"] is not None:
                 continue
-            cards = json.loads(json.dumps(self._ar_cards(w["work_id"]), ensure_ascii=False, sort_keys=True, default=str))
+            plan_mode = w["kind"] == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK  # 회수 계획 카드 (11/27)
+            if w["kind"] != WorkKind.채권협의 and not plan_mode:
+                continue
+            raw = self._plan_cards(w["work_id"]) if plan_mode else self._ar_cards(w["work_id"])
+            cards = json.loads(json.dumps(raw, ensure_ascii=False, sort_keys=True, default=str))
             last = self.s.one("SELECT facts_json FROM ai_arcard WHERE work_id=? ORDER BY card_id DESC LIMIT 1", (w["work_id"],))
             if last and json.loads(last["facts_json"]) == cards:
                 continue
-            res = arcard.judge(cards)
+            res = arcard.plan_judge(cards) if plan_mode else arcard.judge(cards)
             cid = self.s.next_id("AC", "ai_arcard", "card_id")
             self.s.x("INSERT INTO ai_arcard VALUES (?,?,?,?,?,?,?,?,?,?)",
                      (cid, w["work_id"], self.s.event_id, self.today.isoformat(), res["status"], res["model"],
