@@ -200,6 +200,18 @@ def card(unit: str, members: list[str], rebate: int, can_offset: int, receivable
                        "그동안 들어온 입금": [{"입금": d.deposit_id, "입금일": d.deposit_date.isoformat(), "금액": d.amount}
                                        for d in since], "확인 결과": hold.get("확인 결과") or "확인 대기 중"}
     c["예외"] = [{"id": f"{unit}-E{i}", "종류": k, "사실": v} for i, (k, v) in enumerate(ex, 1)]
+    # 11/27 월별 신규 연체: 6월에 새로 90일을 넘은 잔액(연체 91~120일) · 30일 안에 90일을 넘을 잔액(61~90일)
+    c["신규 연체"] = {"6월 새로 90일 초과": sum(r.outstanding for r in ars if 91 <= r.aging_days <= 120),
+                    "30일 안에 90일 초과 예정": sum(r.outstanding for r in ars if 61 <= r.aging_days <= 90)}
+    # 11/27 그룹 단위 채권 지표: 그룹이면 구성원별 미회수·90일 초과·회수율
+    if len(mem) > 1:
+        c["대리점별"] = []
+        for aid in sorted(mem):
+            mine = [r for r in ars if r.agency_id == aid]
+            b_ = sum(r.outstanding for r in mine)
+            c["대리점별"].append({"대리점": aid, "미회수": b_,
+                               "90일 초과": sum(r.outstanding for r in mine if r.aging_days > config.OVERDUE_DAYS),
+                               "회수율%": pct(sum(r.amount for r in mine) - b_, sum(r.amount for r in mine))})
     # 이번에 확인할 대사 (X5 상위 + X4): 채권 검토 결정 때 결과를 받는다
     c["확인할 대사"] = ([{"키": x["채권"], "종류": "입금·회수 차이", "내용": f"{x['유형']} {x['차이']:,}원"} for x in c["대사 차이"]["상위"]]
                      + [{"키": x["입금"], "종류": "날짜 안 맞는 입금", "내용": f"{x['채권']} 청구 {x['청구일']} > 입금 {x['입금일']}",

@@ -169,3 +169,30 @@ def load_mock_agency_versions(path: Path) -> tuple[Agency, ...]:
         a = _agency_from_row(e.payload, e.effective_from, e.source)
         versions.append(Agency(**{**a.__dict__, "event_id": e.event_id}))
     return tuple(versions)
+
+
+ORDERS_FILE = Path("01_corevia/sales/sales_orders_cv.csv")
+_ORDER_CACHE: dict = {}
+
+
+def load_order_months(start: Optional[Path] = None) -> dict[tuple[str, str], tuple[int, int]]:
+    """대리점·월별 주문 (건수, 금액). **참고 신호 전용**(W05 자료, 판정·결재에 쓰지 않음, D7·X2). 파일이 없으면 빈 dict
+    (저장소 사본 data/original에는 주문 파일이 없음 → 다른 컴퓨터에서는 이 신호만 빠짐)."""
+    try:
+        base = find_original_dir(start)
+    except FileNotFoundError:
+        return {}
+    path = base / ORDERS_FILE
+    if path in _ORDER_CACHE:
+        return _ORDER_CACHE[path]
+    out: dict[tuple[str, str], list[int]] = {}
+    if path.is_file():
+        for row in _read(path):
+            if row["agency_id"] == "NONE":
+                continue
+            k = (row["agency_id"], row["order_date"][:7])
+            v = out.setdefault(k, [0, 0])
+            v[0] += 1
+            v[1] += int(row["order_amount_krw"])
+    _ORDER_CACHE[path] = {k: (a, b) for k, (a, b) in out.items()}
+    return _ORDER_CACHE[path]

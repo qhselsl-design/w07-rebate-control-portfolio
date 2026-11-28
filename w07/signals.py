@@ -24,6 +24,8 @@ DEPT_SALES, DEPT_MASTER, DEPT_AR, DEPT_ACC, DEPT_IC, DEPT_FLOW = "영업지원�
 TASK_DEPTS = [config.TEAM_SALES_SUPPORT, config.TEAM_AR, config.TEAM_MASTER, "회계팀", "내부통제담당"]
 FLOOR_FLAGS = {engine.FLAG_EXEC, engine.FLAG_AR, engine.FLAG_DEPOSIT, engine.FLAG_HOLD, engine.FLAG_INELIGIBLE}
 AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+")
+NEAR_LOW = 1_500_000   # [가정] 한도 근접 하한 (Y2: 150만~200만원 13건 중 6건이 G-01)
+NEAR_MONTHS = 3        # [가정] 한도 근접 달이 이만큼 이상이면 눈에 띄는 줄(규칙 문장용)
 
 
 # ---------------------------------------------------------------- 1. 부서별 칸 (사실만)
@@ -47,6 +49,21 @@ def _sales(ctx: dict) -> list[tuple[str, bool]]:
         for r in rates:
             if r["원본 상태"] == engine.STATUS_REJECTED:
                 out.append((f"{aid} {r['월']} 원본 반려 ({r['장려금 번호']})", True))
+        # 11/27 한도 근접도: 월 장려금이 200만원 바로 아래(150만~200만원)인 달 (쪼개기 정황 Y2, [가정] 3개월 이상이면 눈에 띔)
+        near = [r["월"][5:] for r in rates if NEAR_LOW <= r["장려금"] <= engine.THRESHOLD_KRW]
+        if near:
+            out.append((f"{aid} 한도 바로 아래(150만~200만원) {len(near)}개월 ({'·'.join(near)}월)", len(near) >= NEAR_MONTHS))
+        # 11/27 주문 0 참고 (W05 자료, 판정에 쓰지 않음): 실적은 있는데 그 달 주문이 0건
+        orders = ctx.get("orders") or {}
+        if orders:
+            zero = [r["월"][5:] for r in rates if (r.get("매출") or 0) > 0 and (aid, r["월"]) not in orders]
+            if zero:
+                out.append((f"{aid} 실적은 있는데 주문 0건인 달 {len(zero)}개월 ({'·'.join(zero)}월) · 참고(주문은 W05 자료, 판정에 쓰지 않음)", False))
+    # 11/27 장려율 추세: 그룹이면 구성원 전체 1~6월 범위를 전체 중앙값과 나란히 (Y1)
+    if ctx.get("group"):
+        allr = [r["장려율%"] for aid in u["members"] for r in (ctx["rows"].get(aid) or {}).get("회차", []) if r["장려율%"] is not None]
+        if allr:
+            out.append((f"그룹 장려율 1~6월 {min(allr)}~{max(allr)}% (전체 중앙값 {med}%)", False))
     return out
 
 
@@ -122,7 +139,8 @@ DEPT_CARDS: list[tuple[str, Callable[[dict], list[tuple[str, bool]]]]] = [
 
 
 def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: dict, open_works: Callable[[list[str]], list],
-            deposit_count: dict[str, int], today: str, this_work: str, recon: Optional[dict] = None) -> dict:
+            deposit_count: dict[str, int], today: str, this_work: str, recon: Optional[dict] = None,
+            orders: Optional[dict] = None) -> dict:
     """판단 단위별 부서 칸. 결과: {"단위": [{unit, members, rebate_ids, floor, cards: {부서: [{id, text, notable}]}}]}"""
     rows = {r["대리점"]: r for r in hist.get("대리점 이력", [])}
     period = max((c["period"] for c in claims), default="")
@@ -143,7 +161,8 @@ def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: 
         flags = {f for c in u["claims"] for f in c["flags"]}
         works = [w for w in open_works(rids) if w["work_id"] != this_work]
         ctx = {"unit": u, "group": gmap.get(key), "rows": rows, "hist": hist, "period": period, "flags": flags,
-               "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today, "recon": recon}
+               "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today, "recon": recon,
+               "orders": orders}
         cards, n = {}, 0
         for dept, fn in DEPT_CARDS:
             lines = []
