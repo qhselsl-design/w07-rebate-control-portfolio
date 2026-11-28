@@ -31,7 +31,7 @@ from .enums import (
     WorkKind,
     WorkStatus,
 )
-from .loader import Dataset, load_mock_events, load_order_months, load_original
+from .loader import Dataset, load_mock_events, load_original
 from .models import Agency, Deposit, Event
 from .store import Store, StoreError
 
@@ -1856,8 +1856,7 @@ class Processor:
                                              key=lambda x: x["work_id"])
             sf = signals.collect(claims, facts.get("groups", []), facts.get("deposits", []), hist, open_works,
                                  dict(counts), self.today.isoformat(), w["work_id"],
-                                 recon=arcard.recon_by_agency(self.ds.receivables, self.deposits),
-                                 orders=load_order_months())
+                                 recon=arcard.recon_by_agency(self.ds.receivables, self.deposits))
             last = self.s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (w["work_id"],))
             if last and json.loads(last["facts_json"]) == sf:
                 continue

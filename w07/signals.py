@@ -53,12 +53,6 @@ def _sales(ctx: dict) -> list[tuple[str, bool]]:
         near = [r["월"][5:] for r in rates if NEAR_LOW <= r["장려금"] <= engine.THRESHOLD_KRW]
         if near:
             out.append((f"{aid} 한도 바로 아래(150만~200만원) {len(near)}개월 ({'·'.join(near)}월)", len(near) >= NEAR_MONTHS))
-        # 11/27 주문 0 참고 (W05 자료, 판정에 쓰지 않음): 실적은 있는데 그 달 주문이 0건
-        orders = ctx.get("orders") or {}
-        if orders:
-            zero = [r["월"][5:] for r in rates if (r.get("매출") or 0) > 0 and (aid, r["월"]) not in orders]
-            if zero:
-                out.append((f"{aid} 실적은 있는데 주문 0건인 달 {len(zero)}개월 ({'·'.join(zero)}월) · 참고(주문은 W05 자료, 판정에 쓰지 않음)", False))
     # 11/27 장려율 추세: 그룹이면 구성원 전체 1~6월 범위를 전체 중앙값과 나란히 (Y1)
     if ctx.get("group"):
         allr = [r["장려율%"] for aid in u["members"] for r in (ctx["rows"].get(aid) or {}).get("회차", []) if r["장려율%"] is not None]
@@ -139,8 +133,7 @@ DEPT_CARDS: list[tuple[str, Callable[[dict], list[tuple[str, bool]]]]] = [
 
 
 def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: dict, open_works: Callable[[list[str]], list],
-            deposit_count: dict[str, int], today: str, this_work: str, recon: Optional[dict] = None,
-            orders: Optional[dict] = None) -> dict:
+            deposit_count: dict[str, int], today: str, this_work: str, recon: Optional[dict] = None) -> dict:
     """판단 단위별 부서 칸. 결과: {"단위": [{unit, members, rebate_ids, floor, cards: {부서: [{id, text, notable}]}}]}"""
     rows = {r["대리점"]: r for r in hist.get("대리점 이력", [])}
     period = max((c["period"] for c in claims), default="")
@@ -161,8 +154,7 @@ def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: 
         flags = {f for c in u["claims"] for f in c["flags"]}
         works = [w for w in open_works(rids) if w["work_id"] != this_work]
         ctx = {"unit": u, "group": gmap.get(key), "rows": rows, "hist": hist, "period": period, "flags": flags,
-               "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today, "recon": recon,
-               "orders": orders}
+               "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today, "recon": recon}
         cards, n = {}, 0
         for dept, fn in DEPT_CARDS:
             lines = []

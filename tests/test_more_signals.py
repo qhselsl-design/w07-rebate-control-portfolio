@@ -1,11 +1,10 @@
-"""11/27 추가 신호: 영업 칸(한도 근접도 · 그룹 장려율 · 주문 0 참고) · 채권 카드(월별 신규 연체 · 그룹 대리점별 구성).
+"""11/27 추가 신호: 영업 칸(한도 근접도 · 그룹 장려율, 주문 0 참고는 11/28 제외) · 채권 카드(월별 신규 연체 · 그룹 대리점별 구성).
 실행: python -m unittest discover -s tests -t .
 """
 import json
 import unittest
 
 from tests.test_workflow import build
-from w07.loader import load_order_months
 
 
 class TestMoreSignals(unittest.TestCase):
@@ -27,12 +26,8 @@ class TestMoreSignals(unittest.TestCase):
     def test_group_rate_range(self):  # Y1
         self.assertIn("그룹 장려율 1~6월 15.6~17.4% (전체 중앙값 12.4%)", self.text())
 
-    def test_zero_order_reference_only(self):  # Y3 (W05 자료, 참고)
-        if not load_order_months():
-            self.skipTest("주문 파일 없음 (저장소 사본에는 없음)")
-        z = [l for l in self.sales if "주문 0건" in l["text"]]
-        self.assertTrue(any(l["text"].startswith("D-037") and "01·02·03월" in l["text"] for l in z))
-        self.assertFalse(any(l["notable"] for l in z))  # 판정·규칙 문장 겹침 계산에 쓰지 않음
+    def test_no_order_signal(self):  # 11/28 제외: 출하 0건·W05 자료·환경마다 결과가 달라짐
+        self.assertNotIn("주문", self.text())
 
     def test_card_new_overdue_and_members(self):
         self.assertEqual(set(self.card["신규 연체"]), {"6월 새로 90일 초과", "30일 안에 90일 초과 예정"})
