@@ -458,7 +458,7 @@ class Processor:
                 q["files"] = q["files"] + files
                 q["status"] = "답함"
         all_text = " / ".join(f"{k}: {v.get('text', '')}" for k, v in answers.items() if v.get("text")) or p.get("text", "")
-        attachments = [f for v in answers.values() for f in v.get("files", []) if f.strip()]
+        attachments = list(dict.fromkeys(f for v in answers.values() for f in v.get("files", []) if f.strip()))  # 합본 파일 한 번만
         replies = d.get("replies", []) + [{"event_id": ev.event_id, "date": self.today.isoformat(), "text": all_text,
                                            "attachments": attachments, "late": late}]
         self.s.update_work_detail(w["work_id"], replies=replies, questions=qs, **{"다시 요청": False})

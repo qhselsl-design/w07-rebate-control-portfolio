@@ -13,7 +13,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from w07 import ai, ar_view, attachments, config, fix_view, home_view, item_view, report, session, ui
+from w07 import ai, ar_view, attachments, config, fix_view, home_view, item_view, pdfdoc, report, session, ui
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
@@ -36,12 +36,12 @@ st.container.n = 0  # 실행마다 같은 순서로 같은 key
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당"]
 PAGES = ["① 대기 업무", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
-         "⑤ 은행 이체 결과", "⓪ 장려금 적재·판정", "거래처 증감표"]
+         "⑤ 은행 이체 결과", "⓪ 장려금 적재·판정", "거래처 증감표", "대리점 정보변경"]
 MENU, EXTRA = [PAGES[7]] + PAGES[:4], PAGES[4:6]  # 11/25: 적재·판정 화면을 맨 앞에 (11/29 위쪽 메뉴로 바뀜, 아래 TOP)
 # 11/29 시연 영상 틀: 위쪽 메뉴 6개. 작업 화면(②)은 메뉴별로 작업 종류를 나눠 보여 준다. 화면 이름 '채권 검토'(코드 이름 채권협의)
 TOP = ["업무 요약", "결재", "소명", "채권 검토", "사후검토", "이력"]
 SUBS = {"업무 요약": [("오늘 업무", PAGES[0]), ("적재·판정", PAGES[7])],
-        "소명": [("소명 업무", PAGES[1]), ("회신·정정 입력", PAGES[2])],
+        "소명": [("소명 요청", PAGES[1]), ("소명 회신", PAGES[2]), ("대리점 정보변경", PAGES[9])],  # 11/29 셋으로
         "이력": [("이력", PAGES[4]), ("장려금 조회", PAGES[3]), ("지급 (은행 이체 결과)", PAGES[6]),
                ("거래처 증감표", PAGES[8]), ("원천 데이터", PAGES[5])]}
 
@@ -87,7 +87,7 @@ SCENES = [
     ("①-2 G-01 결정", "영업임원은 사실 확인을 체크한 뒤 승인·조건부 승인·보류·반려 중에서 결정합니다. 결정 근거는 모두 이력으로 남습니다",
      (2, "영업임원", "AP-0003")),
     ("②-1 정보 정정", "G-01의 D-037이 정산계좌를 바꿈 → 일치 항목이 줄어도 변경 전 그룹을 유지하고(R9) 그룹 합본 소명 요청 1건",
-     (3, config.TEAM_MASTER, None)),
+     (10, config.TEAM_MASTER, None)),
     ("②-2 증빙 대조", "회신 증빙의 계좌를 코드가 정정 값과 대조 → 처음 다르면 '추가자료 요청', 다시 다르면 '불인정' 추천 (G44)",
      (2, "영업지원팀", "IQ-0001")),
     ("②-3 결재 복귀", "불인정은 반려가 아닙니다 → 원래 결재로 돌아가 '회사 직접 확인' 조건부 승인 또는 반려만 가능 (G40)",
@@ -132,7 +132,7 @@ def go(page: str, **state) -> None:
     """화면 이동. 메뉴 위젯이 이미 그려진 뒤에는 page 값을 바꿀 수 없으므로
     이동할 곳을 적어 두고 다음 실행 맨 앞(위젯을 그리기 전)에 반영한다."""
     st.session_state._goto = {"page": page, "extra": None, "top": top_of(page, state.get("work")),
-                              **({} if page == PAGES[2] else {"reply_focus": False, "fix_done": False}), **state}
+                              **({} if page in (PAGES[2], PAGES[9]) else {"reply_focus": False, "fix_done": False}), **state}
     st.rerun()
 
 
@@ -158,11 +158,14 @@ def scene_target(nav) -> dict:
     return {"work": nav[2]}
 
 
-def do_submit(event_type: EventType, payload: dict, ref: str, reason: str, **kw) -> None:
+def do_submit(event_type: EventType, payload: dict, ref: str, reason: str, then: dict | None = None, **kw) -> None:
+    """then: 성공하면 이동할 곳 (예: 소명 회신 접수 뒤 그 소명 요청 화면)."""
     try:
         with st.spinner("처리 중입니다. AI 검토가 새로 필요하면 수십 초 걸릴 수 있으니 버튼을 다시 누르지 마세요."):
             store, ev = session.submit(event_type, payload, ref, reason, role=st.session_state.get("role"), **kw)
         st.session_state.flash = ("ok", session.effects(store, ev.event_id), f"{ev.event_id} {ev.event_type}")
+        if then:
+            st.session_state._goto = {"extra": None, "reply_focus": False, "fix_done": False, **then}
     except session.SubmitError as e:
         st.session_state.flash = ("err", str(e), event_type.value)
     st.rerun()
@@ -183,7 +186,7 @@ def show_flash() -> None:
     recs = [f"AI 1차 추천 ({a['work_id']}): **{a['rec']}** → ② 결재·작업에서 확인" for a in body.ai
             if a["source"] != "시스템 규칙"]
     moved = [x.split(" (", 1)[0] for x in body.claims]  # '승인대기 → 지급예정: 16건' (장려금 번호 목록은 접힌 곳에)
-    head_word = "접수됨" if page == PAGES[2] else "처리됨"
+    head_word = "접수됨" if page in (PAGES[2], PAGES[9]) else "처리됨"
     st.success("  \n".join([f"**{head_word}: {label}**"] + [f"장려금 {x}" for x in moved]
                            + [f"새 작업: {ui.readable(x).rsplit(' → ', 1)[0]}" for x in made] + recs))
     with st.expander(f"처리 내용 자세히 (이력 {body.lines}줄)"):
@@ -297,7 +300,10 @@ mine = [w for w in s.open_works() if w["assignee"] == role]
 if top in SUBS:  # 하위 화면 (업무 요약: 오늘 업무·적재·판정 / 소명: 업무·입력 / 이력: 이력·조회·지급·원천)
     labels = [x for x, _ in SUBS[top]]
     cur_sub = next((x for x, p_ in SUBS[top] if p_ == st.session_state.page), labels[0])
-    pick = st.segmented_control("화면", labels, default=cur_sub, key=f"sub-{top}", label_visibility="collapsed")
+    # 11/29: key에 지금 화면을 넣는다. 같은 key면 버튼 이동(go) 뒤에도 브라우저가 예전 선택을 기억했다가
+    # 다음 실행(파일 올리기 등)에 돌려보내 이전 화면으로 튕겼다
+    pick = st.segmented_control("화면", labels, default=cur_sub, key=f"sub-{top}-{labels.index(cur_sub)}",
+                                label_visibility="collapsed")
     if pick and pick != cur_sub:
         st.session_state.page = dict(SUBS[top])[pick]
         st.session_state.pop("work", None)
@@ -679,8 +685,8 @@ elif page == PAGES[1]:
                 for c in v["checks"]:
                     st.markdown(ui.check_line(c))
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 출처 {r['source']} · AI 기록 {r['ai_id']} · 원본은 고칠 수 없고 의견은 따로 붙습니다")
-            st.download_button("사후검토 보고서 내려받기 (.md)", report.post_review_report(s, wid),
-                               file_name=f"사후검토보고서_{wid}_{today:%Y%m%d}.md", mime="text/markdown", key=f"prr-{wid}")
+            st.download_button("사후검토 보고서 내려받기 (PDF)", pdfdoc.md_to_pdf(report.post_review_report(s, wid)),
+                               file_name=f"사후검토보고서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf", key=f"prr-{wid}")
         elif j:
             st.markdown(
                 f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
@@ -1043,8 +1049,8 @@ elif page == PAGES[1]:
                         st.download_button("내려받기", data, file_name=item["name"], mime=item["mime"],
                                            key=f"dl-{wid}-{q['id']}-{k}")
             st.caption("결정 항목 = 이번 보류·정정을 풀지 판단하는 질문. 나머지는 6월 결재·사후검토가 함께 쓰는 참고 항목(G38)")
-            st.download_button("소명 요청서 내려받기 (대리점 발송용 .md)", report.inquiry_letter(s, wid),
-                               file_name=f"소명요청서_{wid}_{today:%Y%m%d}.md", mime="text/markdown", key=f"letter-{wid}")
+            st.download_button("소명 요청서 내려받기 (대리점 발송용 PDF)", pdfdoc.md_to_pdf(report.inquiry_letter(s, wid)),
+                               file_name=f"소명요청서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf", key=f"letter-{wid}")
         if corrections:
             st.markdown('<div class="w-small">무엇이 바뀌었나</div>', unsafe_allow_html=True)
             names = {"representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
@@ -1095,15 +1101,17 @@ elif page == PAGES[1]:
                                    for h in hist]), hide_index=True, width="stretch")
 
 # ------------------------------------------------------------------ ③ 사건 입력
-elif page == PAGES[2]:
+elif page in (PAGES[2], PAGES[9]):  # 11/29 소명 회신 / 대리점 정보변경을 따로 (같은 입력 코드, 화면마다 한 상자)
     iqs = [w for w in s.open_works() if w["kind"] == WorkKind.소명요청]
-    st.markdown(ui.page_head("소명 › 회신·정정 입력", "회신 · 정정 입력", "받은 자료를 넣으면 자동 재판정 · AI 대조"),
+    on_fix = page == PAGES[9]
+    st.markdown(ui.page_head("소명 › 대리점 정보변경", "대리점 정보변경", "정정을 넣으면 자동 재판정 · 변경 이력 보존")
+                if on_fix else ui.page_head("소명 › 소명 회신", "소명 회신 접수", "받은 자료를 올리면 AI가 질문별로 나눔 → 검토"),
                 unsafe_allow_html=True)
     # 11/23: 탭 없이 한 화면 — 둘 다 영업지원팀 입력이고, 정정 → 소명 → 회신 순서로 위에서 아래로 이어진다.
     # 은행 이체 결과는 회계팀 전용 메뉴 ⑤로 옮김
     # 정정을 방금 접수했으면 정정 상자를 접는다(다른 메뉴로 가면 다시 펼쳐짐) (11/23)
     fix_closed = st.session_state.get("fix_done")
-    if fix_closed and st.session_state.get("fix_aid"):  # 11/29 영상 10: 정정 직후 자동 재판정 결과를 맨 위에
+    if on_fix and fix_closed and st.session_state.get("fix_aid"):  # 11/29 영상 10: 정정 직후 자동 재판정 결과를 맨 위에
         _aid = st.session_state.fix_aid
         _orig = {a_.agency_id: a_ for a_ in session.dataset().agencies}
         _vers = sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a_: a_.valid_from)
@@ -1117,8 +1125,10 @@ elif page == PAGES[2]:
     else:
         t1, t2 = new_t1(), st.container()
     # C14 입력 권한(11/23): 역할에 맞는 상자만 보인다. 검사가 꺼져 있으면(개발 중) 모두 보인다
-    fix_ok = session.can_input(EventType.마스터정정, role)
-    reply_ok = session.can_input(EventType.소명회신, role)
+    fix_ok = on_fix and session.can_input(EventType.마스터정정, role)
+    reply_ok = not on_fix and session.can_input(EventType.소명회신, role)
+    if not (fix_ok or reply_ok):
+        st.info(f"이 화면은 {config.TEAM_MASTER if on_fix else config.TEAM_SALES_SUPPORT}이(가) 입력합니다. 오른쪽 위에서 역할을 바꾸세요.")
     with t1:
         if fix_ok:
             names = {"bank_account": "정산계좌", "address": "주소", "representative": "대표자"}
@@ -1226,7 +1236,8 @@ elif page == PAGES[2]:
                             attach = st.text_input("첨부 증빙 (파일 이름, 여러 개면 ';'로 구분, 없으면 비움)")
                             if st.form_submit_button("회신 접수", type="primary"):
                                 do_submit(EventType.소명회신, {"work_id": iq, "text": text, "attachments": attach},
-                                          f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면)")
+                                          f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면)",
+                                          then={"page": PAGES[1], "top": "소명", "work": iq})
                     else:
                         # 11/23: 질문마다 칸을 채우지 않는다. 자료를 올리면 AI가 서류 종류를 보고 어느 질문의 답인지 나누고,
                         # 사람이 나눈 결과를 확인·수정한 뒤 접수한다 (docs/재배치계획.md 4-1)
@@ -1279,7 +1290,9 @@ elif page == PAGES[2]:
                             picks = []
                             for k, f in enumerate(res["files"]):
                                 c1, c2 = st.columns([3, 2])
-                                c1.markdown(f'📎 <b>{ui.esc(f["name"])}</b> {ui.chip(f["doc_type"], "gry")}'
+                                c1.markdown(f'📎 <b>{ui.esc(f["name"])}</b>'
+                                            + (f' <span class="w-small">{ui.esc(f["pages"])}쪽</span>' if f.get("pages") else "")
+                                            + f' {ui.chip(f["doc_type"], "gry")}'
                                             f'<div class="w-small">{ui.esc(f["summary"]) or "내용 요약 없음"}</div>',
                                             unsafe_allow_html=True)
                                 picks.append(c2.selectbox("질문", opts, index=opts.index(type_of.get(f["question"], ai.NO_MATCH)),
@@ -1296,9 +1309,11 @@ elif page == PAGES[2]:
                             for f, t in zip(res["files"], picks):
                                 if t != ai.NO_MATCH:
                                     a = by_type.setdefault(t, {"text": [], "files": []})
-                                    a["files"].append(f["ref"])
+                                    if f["ref"] not in a["files"]:  # 합본 파일은 여러 질문에 같은 파일이 붙는다
+                                        a["files"].append(f["ref"])
                                     if f["summary"]:
-                                        a["text"].append(f"{f['name']}: {f['summary']}")
+                                        a["text"].append(f"{f['name']}" + (f" {f['pages']}쪽" if f.get("pages") else "")
+                                                         + f": {f['summary']}")
                             if body.strip() and text_q != ai.NO_MATCH:
                                 by_type.setdefault(text_q, {"text": [], "files": []})["text"].insert(0, body.strip())
                             answers = {q["id"]: {"text": " / ".join(a["text"]), "files": a["files"]}  # 묶인 질문 모두에 같은 답
@@ -1310,7 +1325,8 @@ elif page == PAGES[2]:
                                 st.session_state.pop(sk, None)
                                 do_submit(EventType.소명회신,
                                           {"work_id": iq, "answers": json.dumps(answers, ensure_ascii=False)},
-                                          f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면, AI 질문 배정)")
+                                          f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면, AI 질문 배정)",
+                                          then={"page": PAGES[1], "top": "소명", "work": iq})  # 11/29 회신 대조·결정 화면으로
                             if c2.button("다시 분류", key=f"reclassify-{iq}", width="stretch"):
                                 st.session_state.pop(sk, None)
                                 st.rerun()
