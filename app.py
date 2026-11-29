@@ -797,7 +797,44 @@ elif page == PAGES[1]:
             rid_label = {l["rebate_id"]: f'{ag_names.get(l["agency_id"], l["agency_id"])} · {int(l["period_ym"][5:])}월 · '
                                          f'{ui.won(l["amount"])}  ({l["agency_id"]})' for l in lines}  # 번호는 뒤로(글자 칸이라 작게 못 함)
             item_cond = {}
-            if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
+            # 11/29 관련자 그룹 한 곳의 결재(G-01 등): 그룹 장려금을 한 번에 보고 그룹 전체를 한 번에 정한다 (건별 처리 없음)
+            group_mode = bool(kind == WorkKind.승인 and not normal_batch and lines
+                              and len({evals[l_["rebate_id"]]["group_id"] or "" for l_ in lines}) == 1
+                              and evals[lines[0]["rebate_id"]]["group_id"])
+            if group_mode:
+                want2, want3 = {}, []  # 건별 처리 추천은 쓰지 않음 (그룹 결정이 세 건에 같이 적용)
+                finds_g = ({f_["agency"]: f_ for f_ in json.loads(pt_row["findings_json"] or "[]")}
+                           if pt_row and pt_row["status"] in ("AI", "저장한 답") else {})
+                dept_g = {}
+                sg_ = s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
+                for u_ in (json.loads(sg_["facts_json"]).get("단위", []) if sg_ else []):
+                    for dn_, ls_ in u_["cards"].items():
+                        for l_ in ls_:
+                            if l_["notable"]:
+                                m_ = re.match(r"^(D-\d{3})", l_["text"])
+                                dept_g.setdefault(m_.group(1) if m_ else "그룹", []).append((dn_, ui.named(l_["text"], ag_names)))
+                rows_g = "".join(
+                    f'<tr><td><b>{ui.esc(ag_names.get(l_["agency_id"], l_["agency_id"]))}</b> '
+                    f'<span class="w-small">{l_["agency_id"].replace("-", "‑")}</span></td>'
+                    f'<td style="text-align:right;white-space:nowrap">{ui.won(l_["amount"])}</td>'
+                    f'<td>{ui.flags(evals[l_["rebate_id"]]["flags"] or "")}</td>'
+                    f'<td>{(ui.risk_chip(finds_g[l_["agency_id"]].get("kind"), False) + " " + ui.esc(finds_g[l_["agency_id"]].get("point", ""))) if l_["agency_id"] in finds_g else "<span class=w-small>없음</span>"}</td>'
+                    f'<td>{"<br>".join(f"<span class=w-small><b>{ui.esc(a)}</b> {ui.esc(b)}</span>" for a, b in dept_g.get(l_["agency_id"], [])) or "<span class=w-small>없음</span>"}</td></tr>'
+                    for l_ in lines)
+                grp_rows = "".join(f'<li><b>{ui.esc(a)}</b> {ui.esc(b)}</li>' for a, b in dept_g.get("그룹", []))
+                g_dec = final.get("decision") if final else None
+                with (items_slot if items_slot is not None else st.container()):
+                    st.markdown(
+                        f'<div class="w-card"><div class="w-card-hd"><b>그룹 확인 — 장려금 {len(lines)}건을 한 번에</b>'
+                        f'<span class="w-small">관련자 그룹은 합산 기준이라 그룹 전체를 한 번에 결정 · 결정은 {len(lines)}건에 같이 적용</span></div>'
+                        + (f'<div class="w-ai" style="margin:0 0 10px"><b>AI 최종 추천: {ui.esc("조건부 승인" if g_dec == "조건부승인" else g_dec)}</b>'
+                           f'<div class="w-small">{ui.esc(final.get("why") or "")}</div></div>' if g_dec else "")
+                        + f'<table class="v-tbl"><tr><th>대리점</th><th style="text-align:right">장려금</th><th>시스템 판정</th>'
+                          f'<th>AI 확인할 점</th><th>부서 신호</th></tr>{rows_g}</table>'
+                        + (f'<div class="w-small" style="margin-top:8px"><b>그룹 전체 부서 신호</b></div><ul>{grp_rows}</ul>' if grp_rows else "")
+                        + '</div>', unsafe_allow_html=True)
+            if (kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류")
+                    and not group_mode):
                 # 11/29: 건별 처리는 요약 목록 → 건 선택 → 상세 화면 (w07/item_view.py, 채권 검토와 같은 틀)
                 no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
                 finds = ({f_["agency"]: f_ for f_ in json.loads(pt_row["findings_json"] or "[]")}
@@ -935,7 +972,9 @@ elif page == PAGES[1]:
                     why_blocked.append("확인할 내용을 적으세요")
                 if why_blocked and decision:
                     st.caption(" · ".join(why_blocked))
-                if st.button("결정 제출", type="primary", disabled=bool(why_blocked), key=f"go-{wid}"):
+                go_label = ("확인하고 영업임원에게 상신 →" if decision == "상신" else
+                            f"확인하고 결재 완료 (그룹 {len(lines)}건) →" if group_mode else "결정 제출")
+                if st.button(go_label, type="primary", disabled=bool(why_blocked), key=f"go-{wid}"):
                     items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
                     if items and decision != "반려":
                         items += ";*=통과"
