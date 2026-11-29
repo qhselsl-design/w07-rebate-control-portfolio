@@ -343,8 +343,10 @@ def render_plan_check(st, s, w, d: dict, role: str, names: dict, submit, today: 
                 "recon_checks": ";".join(f"{k}={v}" for k, v in rcs.items())}, f"{wid} 회수 계획 확인 {dec} ({role}, 화면)")
 
 
-def render_signals(st, s, wid: str, names: dict, kind: str) -> None:
-    """결재 화면: 부서 신호 종합(주의 이상) · 모든 작업: 다른 결재에서 자동으로 들어온 할 일."""
+def render_signals(st, s, wid: str, names: dict, kind: str, box=None) -> None:
+    """결재 화면: 부서 신호 종합(주의 이상) · 모든 작업: 다른 결재에서 자동으로 들어온 할 일.
+    box: 11/29 결재 화면의 '근거 모아 보기' 칸(접기 안)에 그릴 때. 그 안에서는 접기를 HTML details로 쓴다."""
+    out = box or st
     if kind == "승인":
         row = s.one("SELECT result_json, facts_json, status FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
         if row:
@@ -378,11 +380,16 @@ def render_signals(st, s, wid: str, names: dict, kind: str) -> None:
                              f'<ul style="margin:4px 0 2px;padding-left:18px">{news}</ul>'
                              f'<div class="w-small">AI 종합: {_e(u["why"])}</div></div>')
                 if body:
-                    st.markdown(f'<div class="w-ai"><b>부서 신호 종합 — 판정·AI에 없는 사실</b> '
+                    out.markdown(f'<div class="w-ai"><b>부서 신호 종합 — 판정·AI에 없는 사실</b> '
                                 f'<span class="w-small">AI {_e(row["status"])} · 다른 부서만 아는 사실 · 참고용</span>{body}</div>',
                                 unsafe_allow_html=True)
-                with st.expander(f"부서 신호 종합 전체 {len(res)}곳" + (f" — {n_same}곳은 판정·AI와 같은 내용이라 접음" if n_same else "")):
-                    st.markdown(f'<div class="w-ai" style="margin:0">{body_all}</div>', unsafe_allow_html=True)
+                head_ = f"부서 신호 종합 전체 {len(res)}곳" + (f" — {n_same}곳은 판정·AI와 같은 내용이라 접음" if n_same else "")
+                if box is not None:
+                    out.markdown(f'<details><summary><b>{_e(head_)}</b> ▸</summary><div class="w-ai" style="margin:0">{body_all}</div></details>',
+                                 unsafe_allow_html=True)
+                else:
+                    with st.expander(head_):
+                        st.markdown(f'<div class="w-ai" style="margin:0">{body_all}</div>', unsafe_allow_html=True)
     if kind == "채권협의":  # 채권 검토는 대리점 카드 안에 보여 준다 (목록이 길어짐)
         return
     got = [x for x in signals.deliveries(s, wid)]
@@ -391,6 +398,10 @@ def render_signals(st, s, wid: str, names: dict, kind: str) -> None:
                      f'<b>{_e(x["dept"])}</b> → {_e(x["task"])} <span class="w-small">({x["unit"]} · {x["from"]}'
                      + (" · 담당 업무 없음" if x["waiting"] else "") + ")</span></li>" for x in got)
         hi = sum(1 for x in got if x["level"] in ("높음", "주의"))
-        with st.expander(f"자동으로 들어온 확인할 일 {len(got)}건" + (f" (주의 이상 {hi}건)" if hi else "")
-                         + " — 부서 신호 종합에서 각 부서로 전달됨 · 누를 것 없음"):
-            st.markdown(f'<ul>{li}</ul>', unsafe_allow_html=True)
+        head_ = (f"자동으로 들어온 확인할 일 {len(got)}건" + (f" (주의 이상 {hi}건)" if hi else "")
+                 + " — 부서 신호 종합에서 각 부서로 전달됨 · 누를 것 없음")
+        if box is not None:
+            out.markdown(f'<details><summary>{_e(head_)} ▸</summary><ul>{li}</ul></details>', unsafe_allow_html=True)
+        else:
+            with st.expander(head_):
+                st.markdown(f'<ul>{li}</ul>', unsafe_allow_html=True)

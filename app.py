@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 
 import pandas as pd
@@ -565,6 +566,10 @@ elif page == PAGES[1]:
         # 결정하면 어떻게 되는지는 열린 작업이면 선택지 바로 아래에서 보여 준다
         if is_open:  # 11/29: 결정 뒤에는 질문 대신 '결정을 제출했습니다' 화면(영상 05)
             st.markdown(f'<div class="w-q">{ui.esc(q)}</div>', unsafe_allow_html=True)
+        # 11/29: 승인 결재는 질문 바로 아래에 건별 처리(확인 → 다음 화면에서 결정), 그 아래 근거를 한 칸으로 접어 둔다
+        items_slot = st.container() if kind == WorkKind.승인 and is_open else None
+        evid_slot = st.container() if kind == WorkKind.승인 else None
+        merged = None
         if j:
             if brief:
                 bullets = [brief.get("요약", "")] + list(brief.get("규칙상 사실", [])) + list(brief.get("참고 신호", []))
@@ -596,7 +601,8 @@ elif page == PAGES[1]:
             if j.get("limits"):
                 extra += "<div><b>자료 한계</b></div><ul>" + "".join(f"<li>{md(x)}</li>" for x in j["limits"]) + "</ul>"
             short = " · ".join(ui.rule_short(x) for x in sit)
-            ai_box = st.expander("AI 확인 결과 · 규칙 근거 (확인할 점·관련 결재 링크) — 펼쳐서 보기")  # 11/29: 요약은 위 3칸, 건별은 아래 목록
+            merged = evid_slot.expander("근거 모아 보기 — 시스템 판정 위험 · AI 확인 결과 · 부서 신호 종합 (펼쳐서 보기)")
+            ai_box = merged  # 11/29: 세 가지를 한 칸에 합쳐 접어 둔다 (건별 확인 화면에 건마다 다시 모아 보임)
             ai_box.markdown(
                 f'<div class="w-ai" style="border-left:4px solid #8a8a85"><details class="rb"><summary>'
                 f'<b>시스템 규칙 추천: {ui.esc(rec)}</b> <span class="w-small">{ui.esc(short)} ▸</span></summary>'
@@ -692,7 +698,7 @@ elif page == PAGES[1]:
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 검사 규칙 {v['prompt_version']} · AI 기록 {r['ai_id']} · "
                            f"입력 기록 {r['input_key']} · 신뢰도는 AI 자기 평가가 아니라 검사 결과로 코드가 계산")
 
-        ar_view.render_signals(st, s, wid, ag_names, kind.value)  # 11/29 부서 신호 종합 · 자동으로 들어온 확인할 일
+        ar_view.render_signals(st, s, wid, ag_names, kind.value, box=merged)  # 11/29 부서 신호 종합 · 자동으로 들어온 확인할 일
         if d.get("불인정"):  # G40: 소명 불인정 결과·사유 (결재권자가 보고 다시 정함)
             st.markdown('<div class="w-ai" style="border-left:4px solid #c0392b"><b>소명 불인정으로 돌아온 건</b><ul>'
                         + "".join(f'<li>{ui.esc(r)} — {ui.esc(x["소명"])} 불인정 ({ui.esc(x["날짜"])}): {ui.esc(x["사유"] or "")}'
@@ -795,16 +801,26 @@ elif page == PAGES[1]:
                     if i_.get("floor") and i_["agency"] not in finds:
                         finds[i_["agency"]] = {"agency": i_["agency"], "kind": i_["kind"], "point": i_["limit_why"],
                                                "evidence": "규칙 근처 후보 (코드 계산)", "check": "채권관리팀 회수 계획 확인 필요"}
-                with st.container(border=True):
-                    hold, reject, item_cond = item_view.render_items(
-                        st, wid, lines, evals, ag_names, finds, want2, want3,
-                        allow_cond=kind == WorkKind.승인 and stage != "상신" and decision != "상신",
-                        allow_reject=kind == WorkKind.승인, no_hold=no_hold, flags_fn=ui.flags, won_fn=ui.won,
-                        decision=decision)
+                dept_of = {}  # 11/29 대리점별 부서 신호(눈에 띄는 사실) — 건 확인 화면에서 함께 보인다
+                sg_ = s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
+                for u_ in (json.loads(sg_["facts_json"]).get("단위", []) if sg_ else []):
+                    for dn_, ls_ in u_["cards"].items():
+                        for l_ in ls_:
+                            if l_["notable"]:
+                                m_ = re.match(r"^(D-\d{3})", l_["text"])
+                                for a_ in ([m_.group(1)] if m_ else u_["members"]):
+                                    dept_of.setdefault(a_, []).append((dn_, ui.named(l_["text"], ag_names)))
+                ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}}
+                with (items_slot if items_slot is not None else st.container()):
+                    with st.container(border=True):
+                        hold, reject, item_cond = item_view.render_items(
+                            st, wid, lines, evals, ag_names, finds, want2, want3,
+                            allow_cond=kind == WorkKind.승인 and stage != "상신" and decision != "상신",
+                            allow_reject=kind == WorkKind.승인, no_hold=no_hold, flags_fn=ui.flags, won_fn=ui.won,
+                            decision=decision, ctx=ctx_)
             ack = True
-            if want1 and decision and decision not in ("반려", "보류"):
-                ack = st.checkbox(ui.named(f"AI 확인 표시 {len(want1)}건을 확인했습니다 ("
-                                  + ", ".join(f"{i['agency']} {i.get('kind') or ''}" for i in want1) + ")", ui.NAMES), key=f"ack-{wid}")
+            if kind == WorkKind.승인 and decision and decision not in ("반려", "보류", "상신"):
+                ack = st.session_state.get(f"itst-{wid}", {}).get("all_ok", True)  # 11/29 건별 확인(묶음 포함)을 모두 했는지
             if kind == WorkKind.승인 and decision:  # 고른 결정의 결과 한 줄 (지금 고른 건별 보류·조건·반려를 반영한 숫자)
                 n_all = len(claim_ids)
                 n_hold, n_rej, n_cond = len(hold), len(reject), len([r_ for r_ in item_cond if r_ not in hold])
@@ -889,7 +905,7 @@ elif page == PAGES[1]:
             if differs and not note.strip():
                 why_blocked.append(f"{rec_name}과 다르게 고르면 사유가 필요합니다")
             if not ack:
-                why_blocked.append("AI 확인 표시 건을 확인하세요")
+                why_blocked.append("위 건별 처리에서 모든 건(묶음 포함)의 확인을 누르세요")
             if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
                 why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
             if decision and ui.key(decision) == "조건부승인" and not condition:
