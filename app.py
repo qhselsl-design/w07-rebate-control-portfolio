@@ -771,7 +771,11 @@ elif page == PAGES[1]:
             want1 = [i for i in f_items if i["stage"] == 1]
             f_dec = ("상신" if stage == "상신" else final.get("decision")) if final.get("decision") else None
             f_idx = next((k for k, c in enumerate(choices) if f_dec and ui.key(c) == ui.key(f_dec)), None)
-            decision = st.radio("결정", choices, index=f_idx, horizontal=True, key=f"dec-{wid}")
+            normal_batch = kind == WorkKind.승인 and "정상 일괄" in w["title"] and stage != "상신"  # 11/29 전체 결정은 건별 확인 결과로
+            if normal_batch:
+                decision = choices[f_idx] if f_idx is not None else ("승인" if "승인" in choices else None)
+            else:
+                decision = st.radio("결정", choices, index=f_idx, horizontal=True, key=f"dec-{wid}")
             if kind != WorkKind.승인:  # 승인 결재는 아래에서 고른 결정의 결과만 한 줄로 (11/24)
                 st.caption(consequence)
             if kind == WorkKind.승인 and decision in ("보류", "조건부 승인"):  # C18 구분 기준 (해당 결정일 때만)
@@ -817,114 +821,130 @@ elif page == PAGES[1]:
                             st, wid, lines, evals, ag_names, finds, want2, want3,
                             allow_cond=kind == WorkKind.승인 and stage != "상신" and decision != "상신",
                             allow_reject=kind == WorkKind.승인, no_hold=no_hold, flags_fn=ui.flags, won_fn=ui.won,
-                            decision=decision, ctx=ctx_)
+                            decision=decision, ctx=dict(ctx_, submit_mode=normal_batch))
             ack = True
             if kind == WorkKind.승인 and decision and decision not in ("반려", "보류", "상신"):
                 ack = st.session_state.get(f"itst-{wid}", {}).get("all_ok", True)  # 11/29 건별 확인(묶음 포함)을 모두 했는지
-            if kind == WorkKind.승인 and decision:  # 고른 결정의 결과 한 줄 (지금 고른 건별 보류·조건·반려를 반영한 숫자)
-                n_all = len(claim_ids)
-                n_hold, n_rej, n_cond = len(hold), len(reject), len([r_ for r_ in item_cond if r_ not in hold])
-                ar_wait = [r_ for r_ in claim_ids if r_ not in hold and r_ not in reject and r_ not in item_cond
-                           and engine_flag_ar in (evals.get(r_, {})["flags"] or "")]
-                n_now = n_all - n_hold - n_rej - n_cond - len(ar_wait)
-                parts = []
-                if decision == "승인":
-                    parts = ([f"바로 지급예정 {n_now}곳"] if n_now else []) +([f"건별 조건 {n_cond}곳은 조건 확인 뒤 지급"] if n_cond else []) \
-                        + ([f"채권 협의 {len(ar_wait)}곳은 협의 뒤 지급"] if ar_wait else [])
-                elif decision == "조건부 승인":
-                    parts = [f"통과 {n_all - n_hold - n_rej}곳 모두 조건 이행 확인 뒤 지급 (기한 {config.CONDITION_DAYS}영업일)"]
-                elif decision == "보류":
-                    parts = ["모든 건 판단을 미루고 확인할 내용을 소명으로 물은 뒤 다시 결재", "그동안 지급 막힘"]
-                elif decision == "반려":
-                    parts = ["모든 건 지급하지 않음", "사유 필요"]
-                elif decision == "상신":
-                    parts = [f"{final_approver(w)}에게 넘어감"]
-                if decision not in ("보류", "반려"):
-                    parts += ([f"건별 보류 {n_hold}곳은 소명 요청 생성"] if n_hold else []) + ([f"반려 {n_rej}곳"] if n_rej else [])
-                # 11/29 시연 영상 '결정 확인': 결정별 건수·금액 칸 + 한 줄
-                amt_of = {l_["rebate_id"]: int(l_["amount"] or 0) for l_ in lines}
-                cond_ids = [r_ for r_ in item_cond if r_ not in hold]
-                now_ids = [r_ for r_ in claim_ids if r_ not in hold and r_ not in reject and r_ not in cond_ids and r_ not in ar_wait]
-                groups = ([("승인", now_ids, "grn", "바로 지급예정")] if decision == "승인" else
-                          [("조건부 승인", [r_ for r_ in claim_ids if r_ not in hold and r_ not in reject], "yel", "조건 이행 뒤 지급")]
-                          if decision == "조건부 승인" else []) \
-                    + ([("조건부 승인", cond_ids, "yel", "건별 조건 확인 뒤 지급")] if decision == "승인" and cond_ids else []) \
-                    + ([("채권 검토", ar_wait, "yel", "채권 검토 뒤 지급")] if decision == "승인" and ar_wait else []) \
-                    + ([("건별 보류", hold, "red", "소명 요청 생성")] if hold and decision not in ("보류", "반려") else []) \
-                    + ([("반려", reject, "red", "지급하지 않음")] if reject and decision not in ("보류", "반려") else [])
-                if groups:
-                    st.markdown('<div class="w-small" style="margin-top:8px"><b>결정 확인</b></div><div class="w-tiles">' + "".join(
-                        f'<div class="w-tile"><div class="w-small">{lab}</div><div class="w-tnum w-{col}" style="background:none">{len(ids_)}건</div>'
-                        f'<div class="w-small">{sum(amt_of.get(x, 0) for x in ids_):,}원 · {why}</div></div>'
-                        for lab, ids_, col, why in groups) + '</div>', unsafe_allow_html=True)
-                st.caption("결과: " + " · ".join(parts))
-            items_differ = bool(final.get("decision")) and decision not in (None, "반려", "보류") and (
-                set(hold) != set(want3) or (stage != "상신" and set(item_cond) != set(want2)))
-            differs = differs or items_differ
-            condition = ""
-            if decision and ui.key(decision) == "조건부승인":
-                default = [c for c in (j or {}).get("conditions", []) if c in config.CONDITION_OPTIONS]
-                picked = st.multiselect("조건 (목록에서 선택, G34)", list(config.CONDITION_OPTIONS), default=default,
-                                        key=f"cond-{wid}")
-                st.caption("채권 협의 완료는 이미 지급 조건이라 조건으로 넣지 않습니다(시스템이 막음). 이행 기한 10영업일.")
-                c1, c2 = st.columns(2)
-                etc = c1.text_input("기타 조건 (선택)", key=f"etc-{wid}", placeholder="예: 거래 확인서 제출")
-                etc_ok = c2.text_input("기타 조건의 충족 기준", key=f"etcok-{wid}", placeholder="예: 대표자 서명 원본")
-                parts = list(picked) + ([f"기타: {etc} / 충족 기준: {etc_ok}"] if etc.strip() else [])
-                condition = "; ".join(parts)
-
-            draft = ""
-            need_note = differs or bool(hold or reject) or ui.key(decision or "") in {
-                "반려", "보류", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
-                "회수협의", "추가확인요청", "회수결과기록"}
-            if stage == "상신" and decision == "상신":
-                label = "덧붙일 의견 (선택)"
-                draft = final.get("why", "") if final else ""  # ⑬ AI 초안 (고치거나 지워도 됨, 영업임원 화면에 그대로/수정 표시)
-                if draft:
-                    label = "덧붙일 의견 (선택 — AI 초안을 채워 두었습니다)"
-                note = st.text_area(label, value=draft, key=f"note-{wid}", height=90,
-                                    placeholder="여기 적은 판단은 영업임원 화면에 '영업지원팀 상신 의견'으로 따로 보입니다.")
-                st.caption(f"{len(note.strip())}자")
+            if normal_batch:  # 11/29 B안: 건별 확인이 곧 결재. 마지막 확인을 누르면 여기서 한 번에 제출(결정 칸·결정 확인 없음)
+                stt_ = st.session_state.get(f"itst-{wid}", {})
+                if stt_.pop("submit", False) and ack and decision:
+                    whys_ = stt_.get("why", {})
+                    items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
+                    if items:
+                        items += ";*=통과"
+                    by_r = {l_["rebate_id"]: l_ for l_ in lines}
+                    note = " / ".join(f'{ag_names.get(by_r[r_]["agency_id"], r_)}: {x_}' for r_, x_ in whys_.items() if x_ and r_ in by_r)
+                    do_submit(EventType.작업결정,
+                              {"work_id": wid, "decision": decision, "decided_by": role, "items": items, "condition": "",
+                               "note": note, "extend_to": "", "opinion": "", "checked": "", "form": "c19-items", "check": "",
+                               "item_conditions": ";".join(f"{k}={v}" for k, v in item_cond.items()), "draft": ""},
+                              f"work_item#{wid}", f"{wid} {decision} · 건별 확인으로 제출 ({role}, 화면)")
             else:
-                label = "사유 (필수" + (f" — {rec_name}과 다르게 골랐습니다" if differs else "") + ")" if need_note else "사유 (선택)"
-                note = st.text_input(label, key=f"note-{wid}", placeholder=f"{rec_name}과 다르게 고르거나 보류·반려·인정할 때는 필수")
-            extend = None
-            if kind == WorkKind.에스컬레이션 and d.get("type") != "관계해소":
-                extend = st.date_input("원래 작업 기한 연장일 (선택)", value=None, key=f"ext-{wid}")
-                pd_ = json.loads(s.work(w["parent_work_id"])["detail"]) if w["parent_work_id"] else {}
-                if pd_.get("회차 마감"):
-                    late = extend and extend > date.fromisoformat(pd_["회차 마감"])
-                    st.caption(("⚠️ 이 날짜는 " if late else "") +
-                               f"{date.fromisoformat(pd_['지급 회차']).month}월 지급 회차 마감 {pd_['회차 마감']}"
-                               + ("을 넘깁니다 — 연장하면 다음 회차로 넘어갑니다 (G43)" if late
-                                  else "까지 연장하면 이번 회차를 지킬 수 있습니다 (G43)"))
+                if kind == WorkKind.승인 and decision:  # 고른 결정의 결과 한 줄 (지금 고른 건별 보류·조건·반려를 반영한 숫자)
+                    n_all = len(claim_ids)
+                    n_hold, n_rej, n_cond = len(hold), len(reject), len([r_ for r_ in item_cond if r_ not in hold])
+                    ar_wait = [r_ for r_ in claim_ids if r_ not in hold and r_ not in reject and r_ not in item_cond
+                               and engine_flag_ar in (evals.get(r_, {})["flags"] or "")]
+                    n_now = n_all - n_hold - n_rej - n_cond - len(ar_wait)
+                    parts = []
+                    if decision == "승인":
+                        parts = ([f"바로 지급예정 {n_now}곳"] if n_now else []) +([f"건별 조건 {n_cond}곳은 조건 확인 뒤 지급"] if n_cond else []) \
+                            + ([f"채권 협의 {len(ar_wait)}곳은 협의 뒤 지급"] if ar_wait else [])
+                    elif decision == "조건부 승인":
+                        parts = [f"통과 {n_all - n_hold - n_rej}곳 모두 조건 이행 확인 뒤 지급 (기한 {config.CONDITION_DAYS}영업일)"]
+                    elif decision == "보류":
+                        parts = ["모든 건 판단을 미루고 확인할 내용을 소명으로 물은 뒤 다시 결재", "그동안 지급 막힘"]
+                    elif decision == "반려":
+                        parts = ["모든 건 지급하지 않음", "사유 필요"]
+                    elif decision == "상신":
+                        parts = [f"{final_approver(w)}에게 넘어감"]
+                    if decision not in ("보류", "반려"):
+                        parts += ([f"건별 보류 {n_hold}곳은 소명 요청 생성"] if n_hold else []) + ([f"반려 {n_rej}곳"] if n_rej else [])
+                    # 11/29 시연 영상 '결정 확인': 결정별 건수·금액 칸 + 한 줄
+                    amt_of = {l_["rebate_id"]: int(l_["amount"] or 0) for l_ in lines}
+                    cond_ids = [r_ for r_ in item_cond if r_ not in hold]
+                    now_ids = [r_ for r_ in claim_ids if r_ not in hold and r_ not in reject and r_ not in cond_ids and r_ not in ar_wait]
+                    groups = ([("승인", now_ids, "grn", "바로 지급예정")] if decision == "승인" else
+                              [("조건부 승인", [r_ for r_ in claim_ids if r_ not in hold and r_ not in reject], "yel", "조건 이행 뒤 지급")]
+                              if decision == "조건부 승인" else []) \
+                        + ([("조건부 승인", cond_ids, "yel", "건별 조건 확인 뒤 지급")] if decision == "승인" and cond_ids else []) \
+                        + ([("채권 검토", ar_wait, "yel", "채권 검토 뒤 지급")] if decision == "승인" and ar_wait else []) \
+                        + ([("건별 보류", hold, "red", "소명 요청 생성")] if hold and decision not in ("보류", "반려") else []) \
+                        + ([("반려", reject, "red", "지급하지 않음")] if reject and decision not in ("보류", "반려") else [])
+                    if groups:
+                        st.markdown('<div class="v-sec" style="margin-top:8px"><b>결정 확인</b><span>' + ("건별 확인 결과 · 제출하면 이렇게 됩니다" if normal_batch else "") + '</span></div><div class="w-tiles">' + "".join(
+                            f'<div class="w-tile"><div class="w-small">{lab}</div><div class="w-tnum w-{col}" style="background:none">{len(ids_)}건</div>'
+                            f'<div class="w-small">{sum(amt_of.get(x, 0) for x in ids_):,}원 · {why}</div></div>'
+                            for lab, ids_, col, why in groups) + '</div>', unsafe_allow_html=True)
+                    st.caption("결과: " + " · ".join(parts))
+                items_differ = bool(final.get("decision")) and decision not in (None, "반려", "보류") and (
+                    set(hold) != set(want3) or (stage != "상신" and set(item_cond) != set(want2)))
+                differs = differs or items_differ
+                condition = ""
+                if decision and ui.key(decision) == "조건부승인":
+                    default = [c for c in (j or {}).get("conditions", []) if c in config.CONDITION_OPTIONS]
+                    picked = st.multiselect("조건 (목록에서 선택, G34)", list(config.CONDITION_OPTIONS), default=default,
+                                            key=f"cond-{wid}")
+                    st.caption("채권 협의 완료는 이미 지급 조건이라 조건으로 넣지 않습니다(시스템이 막음). 이행 기한 10영업일.")
+                    c1, c2 = st.columns(2)
+                    etc = c1.text_input("기타 조건 (선택)", key=f"etc-{wid}", placeholder="예: 거래 확인서 제출")
+                    etc_ok = c2.text_input("기타 조건의 충족 기준", key=f"etcok-{wid}", placeholder="예: 대표자 서명 원본")
+                    parts = list(picked) + ([f"기타: {etc} / 충족 기준: {etc_ok}"] if etc.strip() else [])
+                    condition = "; ".join(parts)
 
-            why_blocked = []
-            if not decision:
-                why_blocked.append("결정을 고르세요")
-            if differs and not note.strip():
-                why_blocked.append(f"{rec_name}과 다르게 고르면 사유가 필요합니다")
-            if not ack:
-                why_blocked.append("위 건별 처리에서 모든 건(묶음 포함)의 확인을 누르세요")
-            if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
-                why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
-            if decision and ui.key(decision) == "조건부승인" and not condition:
-                why_blocked.append("조건을 고르세요")
-            if decision == "보류" and not check.strip():
-                why_blocked.append("확인할 내용을 적으세요")
-            if why_blocked and decision:
-                st.caption(" · ".join(why_blocked))
-            if st.button("결정 제출", type="primary", disabled=bool(why_blocked), key=f"go-{wid}"):
-                items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
-                if items and decision != "반려":
-                    items += ";*=통과"
-                do_submit(EventType.작업결정,
-                          {"work_id": wid, "decision": decision, "decided_by": role, "items": items,
-                           "condition": condition, "note": note, "extend_to": extend.isoformat() if extend else "",
-                           "opinion": opinion or "", "checked": ";".join(checked), "form": "c19", "check": check,
-                           "item_conditions": ";".join(f"{k}={v}" for k, v in item_cond.items()),
-                           "draft": draft if stage == "상신" and decision == "상신" else ""},
-                          f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
+                draft = ""
+                need_note = differs or bool(hold or reject) or ui.key(decision or "") in {
+                    "반려", "보류", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
+                    "회수협의", "추가확인요청", "회수결과기록"}
+                if stage == "상신" and decision == "상신":
+                    label = "덧붙일 의견 (선택)"
+                    draft = final.get("why", "") if final else ""  # ⑬ AI 초안 (고치거나 지워도 됨, 영업임원 화면에 그대로/수정 표시)
+                    if draft:
+                        label = "덧붙일 의견 (선택 — AI 초안을 채워 두었습니다)"
+                    note = st.text_area(label, value=draft, key=f"note-{wid}", height=90,
+                                        placeholder="여기 적은 판단은 영업임원 화면에 '영업지원팀 상신 의견'으로 따로 보입니다.")
+                    st.caption(f"{len(note.strip())}자")
+                else:
+                    label = "사유 (필수" + (f" — {rec_name}과 다르게 골랐습니다" if differs else "") + ")" if need_note else "사유 (선택)"
+                    note = (st.text_input(label, key=f"note-{wid}", placeholder=f"{rec_name}과 다르게 고르거나 보류·반려·인정할 때는 필수")
+                            if need_note or not normal_batch else "")  # 정상 일괄은 AI 추천과 다르거나 보류·반려가 있을 때만
+                extend = None
+                if kind == WorkKind.에스컬레이션 and d.get("type") != "관계해소":
+                    extend = st.date_input("원래 작업 기한 연장일 (선택)", value=None, key=f"ext-{wid}")
+                    pd_ = json.loads(s.work(w["parent_work_id"])["detail"]) if w["parent_work_id"] else {}
+                    if pd_.get("회차 마감"):
+                        late = extend and extend > date.fromisoformat(pd_["회차 마감"])
+                        st.caption(("⚠️ 이 날짜는 " if late else "") +
+                                   f"{date.fromisoformat(pd_['지급 회차']).month}월 지급 회차 마감 {pd_['회차 마감']}"
+                                   + ("을 넘깁니다 — 연장하면 다음 회차로 넘어갑니다 (G43)" if late
+                                      else "까지 연장하면 이번 회차를 지킬 수 있습니다 (G43)"))
+
+                why_blocked = []
+                if not decision:
+                    why_blocked.append("결정을 고르세요")
+                if differs and not note.strip():
+                    why_blocked.append(f"{rec_name}과 다르게 고르면 사유가 필요합니다")
+                if not ack:
+                    why_blocked.append("위 건별 처리에서 모든 건(묶음 포함)의 확인을 누르세요")
+                if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
+                    why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
+                if decision and ui.key(decision) == "조건부승인" and not condition:
+                    why_blocked.append("조건을 고르세요")
+                if decision == "보류" and not check.strip():
+                    why_blocked.append("확인할 내용을 적으세요")
+                if why_blocked and decision:
+                    st.caption(" · ".join(why_blocked))
+                if st.button("결정 제출", type="primary", disabled=bool(why_blocked), key=f"go-{wid}"):
+                    items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
+                    if items and decision != "반려":
+                        items += ";*=통과"
+                    do_submit(EventType.작업결정,
+                              {"work_id": wid, "decision": decision, "decided_by": role, "items": items,
+                               "condition": condition, "note": note, "extend_to": extend.isoformat() if extend else "",
+                               "opinion": opinion or "", "checked": ";".join(checked), "form": "c19", "check": check,
+                               "item_conditions": ";".join(f"{k}={v}" for k, v in item_cond.items()),
+                               "draft": draft if stage == "상신" and decision == "상신" else ""},
+                              f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
         elif w["decision"] and kind in (WorkKind.승인, WorkKind.채권협의, WorkKind.사후검토):  # 11/29 영상 05·08 결정 뒤 화면
             item_view.render_done(st, s, w, lines, ag_names, lambda wid_: go(PAGES[1], work=wid_))
         elif w["decision"]:

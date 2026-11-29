@@ -105,6 +105,15 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                or sel_of(l["rebate_id"]) != PASS]
     bundle = [l for l in rows if l not in flagged] if len(rows) > 5 and not stt.get("unbundled") else []
     flagged = [l for l in rows if l not in bundle]
+    submit_mode = bool(ctx.get("submit_mode"))  # 11/29 B안: 건별 확인이 곧 결재, 마지막 확인이 제출
+    whys = stt.setdefault("why", {})
+
+    def pending(but=None):
+        out = [l["rebate_id"] for l in flagged if l["rebate_id"] not in stt["ok"] and l["rebate_id"] != but]
+        return out + ([BUNDLE] if bundle and not stt.get("bundle_ok") and but != BUNDLE else [])
+
+    def finish_label():
+        return f"확인하고 결재 완료 ({len(rows)}건 제출) →"
 
     # ---------------- 상세 (한 건): 확인할 것을 보고 처리를 정한다
     if stt["open"] in by_rid:
@@ -134,24 +143,46 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
         hint = {PASS: "전체 결정을 따릅니다", COND: f"승인하되 '{want2.get(rid, '')}' 확인 뒤 지급",
                 HOLD: "이 건만 소명 요청이 생기고 지급이 멈춥니다", REJ: "이 건은 지급하지 않습니다 (사유 필요)"}[pick]
         st.caption(hint + ("" if pick == ai_of(rid) else f" · AI 추천({SHOW[ai_of(rid)]})과 다름 → 사유 필요"))
+        need_why = pick != ai_of(rid) or pick in (HOLD, REJ)
+        why = ""
+        if need_why:
+            why = st.text_input("이 건 사유 (필수 — 이력에 남음)", value=whys.get(rid, ""), key=f"itwhy-{wid}-{rid}",
+                                placeholder="예: 회수 계획 이미 받음 / 반려 사유 확인 필요")
         order = [x["rebate_id"] for x in flagged]
         i = order.index(rid) if rid in order else -1
         nxt = order[i + 1] if 0 <= i < len(order) - 1 else None
 
         def _save():
             stt["sel"][rid] = pick
+            if need_why:
+                whys[rid] = why.strip()
+            else:
+                whys.pop(rid, None)
             if rid not in stt["ok"]:
                 stt["ok"].append(rid)
 
+        blocked = need_why and not why.strip()
+        if blocked:
+            st.caption("사유를 적어야 확인할 수 있습니다.")
         b1, b2 = st.columns(2)
-        if b1.button("이 처리로 확인 → 목록", type="primary", key=f"itok-{wid}-{rid}", width="stretch"):
-            _save()
-            stt["open"] = None
-            st.rerun()
-        if nxt and b2.button("확인하고 다음 건 →", key=f"itnext-{wid}-{rid}", width="stretch"):
-            _save()
-            stt["open"] = nxt
-            st.rerun()
+        if submit_mode and not pending(rid):  # 마지막 확인 = 결재 제출
+            if b1.button(finish_label(), type="primary", key=f"itfin-{wid}-{rid}", width="stretch", disabled=blocked):
+                _save()
+                stt["open"], stt["submit"] = None, True
+                st.rerun()
+            if b2.button("확인만 하고 목록으로", key=f"itok-{wid}-{rid}", width="stretch", disabled=blocked):
+                _save()
+                stt["open"] = None
+                st.rerun()
+        else:
+            if b1.button("이 처리로 확인 → 목록", type="primary", key=f"itok-{wid}-{rid}", width="stretch", disabled=blocked):
+                _save()
+                stt["open"] = None
+                st.rerun()
+            if nxt and b2.button("확인하고 다음 건 →", key=f"itnext-{wid}-{rid}", width="stretch", disabled=blocked):
+                _save()
+                stt["open"] = nxt
+                st.rerun()
     elif stt["open"] == BUNDLE and bundle:
         # ---------------- 묶음 확인: 묶음 건마다 확인할 것(판정·부서 신호)을 한 표로 → 묶음 승인 또는 묶음 풀기
         if st.button("← 건별 목록으로", key=f"itback-{wid}"):
@@ -170,13 +201,16 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                     f'<table class="v-tbl"><tr><th>대리점</th><th style="text-align:right">금액</th><th>시스템 판정</th>'
                     f'<th>AI 확인할 점</th><th>부서 신호</th></tr>{body}</table></div>', unsafe_allow_html=True)
         b1, b2 = st.columns(2)
-        if b1.button(f"묶음 {len(bundle)}건 {SHOW[PASS]}으로 확인 → 목록", type="primary", key=f"itbok-{wid}", width="stretch"):
+        last = submit_mode and not pending(BUNDLE)
+        if b1.button(finish_label() if last else f"묶음 {len(bundle)}건 {SHOW[PASS]}으로 확인 → 목록", type="primary",
+                     key=f"itbok-{wid}", width="stretch"):
             for l in bundle:
                 stt["sel"][l["rebate_id"]] = PASS
                 if l["rebate_id"] not in stt["ok"]:
                     stt["ok"].append(l["rebate_id"])
             stt["bundle_ok"] = True
             stt["open"] = None
+            stt["submit"] = last
             st.rerun()
         if b2.button("묶음 풀고 건별로 처리", key=f"itbsplit-{wid}", width="stretch"):
             stt["unbundled"] = True
@@ -231,6 +265,14 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
         elif stt.get("unbundled") and len(rows) > 5:
             if st.button("다시 묶기 (AI가 짚지 않은 건)", key=f"itrebundle-{wid}"):
                 stt["unbundled"] = False
+                st.rerun()
+        if submit_mode:
+            left = pending()
+            if left:
+                st.caption(f"남은 확인 {len(left)}" + ("건(묶음 포함)" if BUNDLE in left else "건")
+                           + " · 마지막 확인 버튼이 곧 결재 제출입니다 (따로 결정하는 칸 없음)")
+            elif st.button(f"결재 완료 ({len(rows)}건 제출) →", type="primary", key=f"itfinl-{wid}", width="stretch"):
+                stt["submit"] = True
                 st.rerun()
     stt["all_ok"] = all(l["rebate_id"] in stt["ok"] for l in flagged) and (not bundle or bool(stt.get("bundle_ok")))
     hold = [r["rebate_id"] for r in rows if sel_of(r["rebate_id"]) == HOLD]
