@@ -468,6 +468,11 @@ elif page == PAGES[1]:
     if kind == WorkKind.사후검토 and d.get("단계") == "회신 대기" and reply_iq_for(s, wid):  # 11/23 회신 영역 바로가기
         if st.button("관계 확인 회신 넣으러 가기 ▸", key=f"to-reply-{wid}"):
             go_reply(reply_iq_for(s, wid))
+    if kind == WorkKind.소명요청 and is_open:  # 11/29 소명 요청 화면에서 바로 회신·증빙을 넣으러 간다
+        _got = ui.replied(d)
+        if st.button("받은 회신·증빙 하나 더 넣기 ▸" if _got else "받은 회신·증빙 넣기 ▸", key=f"to-reply-iq-{wid}",
+                     type="secondary" if _got else "primary"):
+            go_reply(wid)
 
     if kind == WorkKind.승인:  # 결재선은 한 줄로 (C12: 한도 초과 = 영업지원팀 상신 → 영업임원 승인)
         two_step = final_approver(w) != config.TEAM_SALES_SUPPORT
