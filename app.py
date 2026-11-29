@@ -515,8 +515,8 @@ elif page == PAGES[1]:
         item_view.reply_panel(st, ui.readable(w["title"]), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
     with st.container(border=True):
         # 결정하면 어떻게 되는지는 열린 작업이면 선택지 바로 아래에서 보여 준다
-        st.markdown(f'<div class="w-q">{ui.esc(q)}</div>' + ("" if is_open else f'<div class="w-sub">{ui.esc(consequence)}</div>'),
-                    unsafe_allow_html=True)
+        if is_open:  # 11/29: 결정 뒤에는 질문 대신 '결정을 제출했습니다' 화면(영상 05)
+            st.markdown(f'<div class="w-q">{ui.esc(q)}</div>', unsafe_allow_html=True)
         if j:
             if brief:
                 bullets = [brief.get("요약", "")] + list(brief.get("규칙상 사실", [])) + list(brief.get("참고 신호", []))
@@ -690,7 +690,7 @@ elif page == PAGES[1]:
             st.markdown('<div style="height:2.5rem"></div>', unsafe_allow_html=True)  # 위 상자들과 결정 입력 사이 여백 (모든 작업 같게)
             if role != w["assignee"]:
                 st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. 지금 사용자 {role}이(가) 결정하면 시스템이 권한 검사로 거부합니다. "
-                           "왼쪽에서 사용자를 바꾸세요.")
+                           "오른쪽 위에서 역할을 바꾸세요.")
             choices = [x.value for x in allowed_decisions(w)]
             if kind == WorkKind.소명요청 and ui.run_line(d, today):
                 st.caption(ui.run_line(d, today))
@@ -747,7 +747,8 @@ elif page == PAGES[1]:
                     hold, reject, item_cond = item_view.render_items(
                         st, wid, lines, evals, ag_names, finds, want2, want3,
                         allow_cond=kind == WorkKind.승인 and stage != "상신" and decision != "상신",
-                        allow_reject=kind == WorkKind.승인, no_hold=no_hold, flags_fn=ui.flags, won_fn=ui.won)
+                        allow_reject=kind == WorkKind.승인, no_hold=no_hold, flags_fn=ui.flags, won_fn=ui.won,
+                        decision=decision)
             ack = True
             if want1 and decision and decision not in ("반려", "보류"):
                 ack = st.checkbox(ui.named(f"AI 확인 표시 {len(want1)}건을 확인했습니다 ("
@@ -957,6 +958,14 @@ elif page == PAGES[2]:
     # 은행 이체 결과는 회계팀 전용 메뉴 ⑤로 옮김
     # 정정을 방금 접수했으면 정정 상자를 접는다(다른 메뉴로 가면 다시 펼쳐짐) (11/23)
     fix_closed = st.session_state.get("fix_done")
+    if fix_closed and st.session_state.get("fix_aid"):  # 11/29 영상 10: 정정 직후 자동 재판정 결과를 맨 위에
+        _aid = st.session_state.fix_aid
+        _orig = {a_.agency_id: a_ for a_ in session.dataset().agencies}
+        _vers = sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a_: a_.valid_from)
+        _after = {a_.agency_id: a_ for a_ in _vers}
+        _lab = {"bank_account": "정산계좌", "address": "주소", "representative": "대표자"}
+        _chg = [v_ for k_, v_ in _lab.items() if getattr(_orig[_aid], k_) != getattr(_after[_aid], k_)]
+        fix_view.rejudge_panel(st, s, _aid, _orig, _after, ui.NAMES, "·".join(_chg) or "정보")
     new_t1 = (lambda: st.expander("대리점 정보가 바뀌었나요? — 정정 접수됨 (하나 더 넣으려면 펼치기)")) if fix_closed         else st.container
     if st.session_state.get("reply_focus"):  # 사후검토 등에서 '회신 넣으러 가기'로 왔으면 회신 영역을 맨 위에
         t2, t1 = st.container(), new_t1()
@@ -1039,6 +1048,7 @@ elif page == PAGES[2]:
                             st.error("새 값을 고쳤으니 사유도 고쳐 주세요. 접수하지 않았습니다.")
                         else:
                             st.session_state.fix_done = True  # 접수되면 이 상자를 접고 회신 상자를 바로 보이게
+                            st.session_state.fix_aid = aid  # 접은 뒤 맨 위에 재판정 결과 (영상 10)
                             do_submit(EventType.마스터정정, {"agency_id": aid, cols_of[field]: value}, f"m_agency_cv.csv#{aid}",
                                       reason, occurred=occurred, effective=effective)
         else:

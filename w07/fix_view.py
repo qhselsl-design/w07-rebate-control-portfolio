@@ -30,7 +30,7 @@ def target_card(st, s, aid: str, cur, names: dict) -> None:
     works = _open_works(s, aid)
     st.markdown(
         '<div class="w-card"><div class="w-card-hd"><b>정정할 대리점</b></div>'
-        f'<div style="font-size:1.4rem">{_e(cur.name)} <span class="w-small">{aid}</span> '
+        f'<div style="font-size:1.4rem">{_e(cur.name)} <span class="w-small">{aid.replace("-", "‑")}</span> '
         + (f'<span class="w-chip w-red">관련자</span>' if gid else "") + '</div>'
         f'<div class="w-small">대표자 {_e(cur.representative)}' + (f' · 관련자 그룹 {gid} ({_e(" · ".join(names.get(m, m) for m in others))})' if gid else "")
         + '</div>'

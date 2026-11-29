@@ -44,7 +44,7 @@ def render(st, s, role: str, today, work_amount, ai_count, open_work, open_ids: 
     n_all = s.one("SELECT COUNT(*) n FROM claim WHERE period_ym='2026-06'")["n"]
     if works:
         st.markdown(f'<div class="h-banner"><span class="ok">✓</span><b>{n_all}건 → 결재·작업 <em>{len(works)}건</em> 생성</b>'
-                    f'<span class="w-small" style="margin-left:auto">{today:%m-%d} · 시스템</span></div>', unsafe_allow_html=True)
+                    f'<span class="w-small" style="margin-left:auto">{(min(w["created_at"] for w in works) or "")[5:10]} · 시스템</span></div>', unsafe_allow_html=True)
     else:
         st.info("아직 결재가 만들어지지 않았습니다. 업무 요약 → 적재·판정에서 규칙 판정 뒤 결재를 만드세요.")
         return
@@ -72,6 +72,22 @@ def render(st, s, role: str, today, work_amount, ai_count, open_work, open_ids: 
                        unsafe_allow_html=True)
         if cc[3].button("열기", key=f"home-{w['work_id']}", type="primary" if mine else "secondary"):
             open_work(w["work_id"])
+
+    # 새로 들어온 내 업무 (결재 뒤 생긴 소명·조건 확인·기한 경과 등)
+    kids = [w for w in s.q("SELECT * FROM work_item ORDER BY due_date, work_id")
+            if w["kind"] not in ROUTE_KINDS and w["work_id"] in open_ids and w["assignee"] == role]
+    if kids:
+        st.markdown(f'<div class="h-sec">새로 들어온 내 업무 <span class="w-small" style="font-weight:400">{len(kids)}건 · 결재 뒤 자동으로 생김</span></div>',
+                    unsafe_allow_html=True)
+        for w in kids:
+            red = w["kind"] == "에스컬레이션"
+            cc = st.columns([1.3, 6, 1.4, 0.9], vertical_alignment="center")
+            cc[0].markdown(f'<span class="w-chip w-{"red" if red else "blu"}">{_e({"에스컬레이션": "기한 경과", "소명요청": "소명", "조건이행": "조건 확인"}.get(w["kind"], w["kind"]))}</span>',
+                           unsafe_allow_html=True)
+            cc[1].markdown(f'<b>{_e(w["title"])}</b>', unsafe_allow_html=True)
+            cc[2].markdown(f'<span class="w-small">기한</span> {_e((w["due_date"] or "-")[5:])}', unsafe_allow_html=True)
+            if cc[3].button("열기", key=f"home-kid-{w['work_id']}", type="primary"):
+                open_work(w["work_id"])
 
     # 장려금 상태 (판정 전 → 지금)
     rows = s.q("SELECT status, COUNT(*) n FROM claim WHERE period_ym='2026-06' GROUP BY status ORDER BY n DESC")

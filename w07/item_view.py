@@ -27,9 +27,22 @@ def _state(st, wid: str) -> dict:
 
 
 def render_items(st, wid: str, lines: list, evals: dict, names: dict, finds: dict, want2: dict, want3: list,
-                 allow_cond: bool, allow_reject: bool, no_hold: set, flags_fn, won_fn) -> tuple[list, list, dict]:
+                 allow_cond: bool, allow_reject: bool, no_hold: set, flags_fn, won_fn,
+                 decision: str | None = None) -> tuple[list, list, dict]:
     """건별 처리 목록·상세. 돌려줌: (보류할 건, 반려할 건, {건: 조건})."""
     stt = _state(st, wid)
+    SHOW = {**globals()['SHOW'], PASS: decision if decision in ('승인', '조건부 승인') else '전체 결정대로'}
+    if decision == '상신':  # 상신 단계: 건별 처리는 영업임원이 정한다. 보류할 건이 있을 때만 펼친다
+        box = st.expander('건별 보류할 건이 있으면 (선택 · 건별 처리는 영업임원이 정함)')
+        with box:
+            return _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow_reject, no_hold,
+                                 flags_fn, won_fn, stt, SHOW)
+    return _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow_reject, no_hold,
+                         flags_fn, won_fn, stt, SHOW)
+
+
+def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow_reject, no_hold, flags_fn, won_fn,
+                  stt, SHOW):
     evals = {k: dict(v) if v is not None else {} for k, v in evals.items()}  # sqlite Row → dict
     rows =[l for l in lines if l["result"] != "제외"]
     by_rid = {l["rebate_id"]: l for l in rows}
@@ -104,7 +117,8 @@ def render_items(st, wid: str, lines: list, evals: dict, names: dict, finds: dic
         n = {k: sum(1 for r in rows if sel_of(r["rebate_id"]) == k) for k in (PASS, COND, HOLD, REJ)}
         flagged = [l for l in rows if l["rebate_id"] in want2 or l["rebate_id"] in want3 or l["agency_id"] in finds
                    or sel_of(l["rebate_id"]) != PASS]
-        bundle = [l for l in rows if l not in flagged]
+        bundle = [l for l in rows if l not in flagged] if len(rows) > 5 else []  # 5건 이하는 모두 한 줄씩 (영상 07)
+        flagged = [l for l in rows if l not in bundle]
         st.markdown(f'<div class="w-small"><b>건별 처리</b> {len(rows)}건 · ' + " · ".join(f"{SHOW[k]} {v}" for k, v in n.items() if v)
                     + (f' · AI가 짚은 {len(flagged)}건만 열어서 확인, 나머지 {len(bundle)}건은 묶음으로 일괄 처리' if bundle and flagged
                        else ' · 건을 열어 상세를 보고 정합니다 (AI 추천으로 미리 채움)') + '</div>', unsafe_allow_html=True)
@@ -195,7 +209,7 @@ def group_panel(st, s, members: list[str], agencies: dict, names: dict, period: 
     keys = [("representative", "대표자"), ("address", "주소"), ("bank_account", "정산계좌"), ("business_reg_no", "사업자번호")]
     shared = {k: {v for v in [getattr(r, k) for r in rows] if [getattr(r, k) for r in rows].count(v) > 1} for k, _ in keys}
     th = "".join(f"<th>{lab}</th>" for _, lab in keys)
-    tr = "".join("<tr><td><b>" + _e(names.get(r.agency_id, r.agency_id)) + f'</b> <span class="w-small">{r.agency_id}</span></td>'
+    tr = "".join("<tr><td><b>" + _e(names.get(r.agency_id, r.agency_id)) + f'</b> <span class="w-small">{r.agency_id.replace("-", "‑")}</span></td>'
                  + "".join(f'<td>{"<mark>" if getattr(r, k) in shared[k] else ""}{_e(str(getattr(r, k)))}{"</mark>" if getattr(r, k) in shared[k] else ""}</td>'
                            for k, _ in keys) + "</tr>" for r in rows)
     links = [lab for k, lab in keys if shared[k]]
@@ -272,13 +286,15 @@ def escalation_panel(st, s, w, parent, names: dict) -> None:
                    f'<div class="w-small">{_e(str(x))}</div></div>' for a, b, x in tiles)
     st.markdown('<div class="w-card"><div class="w-card-hd"><b>멈춘 업무</b></div>'
                 f'<div style="font-size:1.2rem">{_e(" · ".join(names.get(a, a) for a in ags[:4]))} '
-                f'<span class="w-small">{_e(", ".join(ags[:4]))}</span></div>'
+                f'<span class="w-small">{_e(", ".join(x.replace("-", "‑") for x in ags[:4]))}</span></div>'
                 f'<div class="w-small">{_e(p_title)}</div><div class="w-tiles" style="margin-top:8px">{body}</div></div>',
                 unsafe_allow_html=True)
 
 
-PAY_STEPS = [("결재 승인", ("승인대기",)), ("조건 이행", ("조건이행대기", "조건 이행 대기")), ("지급예정", ("지급예정",)),
-             ("이체 실행", ()), ("지급완료", ("지급완료",))]
+PAY_STEPS = [("결재 승인", ("조건이행대기", "조건 이행 대기", "지급예정", "지급완료", "지급실패")),
+             ("조건 이행", ("조건이행대기", "조건 이행 대기", "지급예정", "지급완료", "지급실패")),
+             ("지급예정", ("지급예정", "지급완료", "지급실패")),
+             ("이체 실행", ("지급완료", "지급실패")), ("지급완료", ("지급완료",))]  # 그 단계를 지났거나 와 있는 건
 
 
 def _won(xs) -> str:
@@ -301,7 +317,6 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
                 f'<div class="w-card"><div class="w-card-hd"><b>지급 회차 요약</b></div><div class="w-tiles">{body}</div></div>',
                 unsafe_allow_html=True)
     cnt = {k: sum(1 for c in cl if c["status"] in sts) for k, sts in PAY_STEPS}
-    cnt["이체 실행"] = len(done) + len(fail)
     steps = "".join(f'<div class="p-step{" on" if cnt[k] else ""}"><div class="p-dot">{"✓" if cnt[k] else i + 1}</div>'
                     f'<div><b>{k}</b></div><div class="w-small">{cnt[k]}건</div></div>' for i, (k, _) in enumerate(PAY_STEPS))
     st.markdown('<div class="w-card"><div class="w-card-hd"><b>진행 단계</b> <span class="w-small">승인 → 조건 확인 → 지급예정 → 송금 → 완료</span></div>'
