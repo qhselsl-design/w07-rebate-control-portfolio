@@ -211,3 +211,36 @@ def group_panel(st, s, members: list[str], agencies: dict, names: dict, period: 
         f'<div class="w-card"><div class="w-card-hd"><b>그룹 월 합산</b> <span class="w-small">단위 만원 · 점선 = 전결 한도 {limit / 10000:,.0f}만</span></div>'
         f'<div class="g-chart"><div class="g-limit" style="bottom:{limit / top * 150 + 22:.0f}px"><span>{limit / 10000:,.0f}만</span></div>{bars}</div></div>',
         unsafe_allow_html=True)
+
+
+CLS = {"변경 사유 확인": ("grn", "일치", "인정"), "관계 해소 주장": ("yel", "주장 확인 필요", "추가 확인"),
+       "불충분": ("red", "불일치·부족", "추가자료 요청")}
+
+
+def reply_panel(st, title: str, d: dict, ai_items: dict, display) -> None:
+    """소명 회신 확인 (시연 영상 11): 회신 요약 3칸 → 질문별 대조 표(질문·증빙·AI 대조·AI 추천)."""
+    qs = d.get("questions") or []
+    reps = d.get("replies") or []
+    cls = [ai_items.get(q["id"], {}).get("class") or ("불충분" if q["status"] != "답함" else "변경 사유 확인") for q in qs]
+    ok = sum(c == "변경 사유 확인" for c in cls)
+    bad = len(qs) - ok
+    last = reps[-1] if reps else {}
+    n_files = sum(len(r.get("attachments", [])) for r in reps)
+    st.markdown(header_html(title, [
+        ("회신", (last.get("date") or "-")[5:] or "아직 없음",
+         ("기한 후 회신" if last.get("late") else "기한 안에 회신") + f" · 증빙 {n_files}건" if reps else "회신 기다리는 중"),
+        ("AI 대조 · 일치", f"{ok}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c == "변경 사유 확인") or "-"),
+        ("AI 대조 · 불일치·부족", f"{bad}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c != "변경 사유 확인") or "-")]).replace(
+        "<b>결재 요약</b>", "<b>회신 요약</b>").replace(
+        '<span class="cur">3 결재</span>', '<span class="cur">3 회신 확인</span>'), unsafe_allow_html=True)
+    rows = ""
+    for q, c in zip(qs, cls):
+        col, word, rec = CLS.get(c, ("gry", c, "-"))
+        note = ai_items.get(q["id"], {}).get("note") or (q.get("answer") or "")[:60]
+        rows += (f'<tr style="{"background:#FEF3F2" if col == "red" else ""}"><td><b>{_e(q["id"])}</b> {_e(q["text"])}</td>'
+                 f'<td class="w-small">{_e(", ".join(display(f) for f in q["files"]) or "없음")}</td>'
+                 f'<td><span class="w-{col}" style="background:none;font-weight:700">● {_e(word)}</span><div class="w-small">{_e(note)}</div></td>'
+                 f'<td><span class="w-chip w-{col}">{_e(rec)}</span></td></tr>')
+    st.markdown('<div class="w-card"><div class="w-card-hd"><b>질문별 대조</b> <span class="w-small">AI가 회신 증빙을 질문에 배정하고 원본과 대조 · 불일치는 부정 판단이 아님 (M6)</span></div>'
+                f'<table class="g-tbl"><tr><th>질문</th><th>증빙</th><th>AI 대조</th><th>AI 추천</th></tr>{rows}</table></div>',
+                unsafe_allow_html=True)

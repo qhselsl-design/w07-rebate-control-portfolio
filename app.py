@@ -509,6 +509,8 @@ elif page == PAGES[1]:
             item_view.group_panel(st, s, g_members, {a_.agency_id: a_ for a_ in sorted(
                 list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a_: a_.valid_from) if a_.valid_from <= today},
                 ag_names, lines[0]["period_ym"], engine.THRESHOLD_KRW)
+    if kind == WorkKind.소명요청 and d.get("questions"):  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
+        item_view.reply_panel(st, ui.readable(w["title"]), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
     with st.container(border=True):
         # 결정하면 어떻게 되는지는 열린 작업이면 선택지 바로 아래에서 보여 준다
         st.markdown(f'<div class="w-q">{ui.esc(q)}</div>' + ("" if is_open else f'<div class="w-sub">{ui.esc(consequence)}</div>'),
