@@ -771,7 +771,8 @@ elif page == PAGES[1]:
             want1 = [i for i in f_items if i["stage"] == 1]
             f_dec = ("상신" if stage == "상신" else final.get("decision")) if final.get("decision") else None
             f_idx = next((k for k, c in enumerate(choices) if f_dec and ui.key(c) == ui.key(f_dec)), None)
-            normal_batch = kind == WorkKind.승인 and "정상 일괄" in w["title"] and stage != "상신"  # 11/29 전체 결정은 건별 확인 결과로
+            normal_batch = (kind == WorkKind.승인 and stage != "상신"  # 11/29 B안: 정상 일괄·영업지원팀 예외는 건별 확인이 곧 결재
+                            and any(x_ in w["title"] for x_ in ("정상 일괄", "영업지원팀 예외")))
             if normal_batch:
                 decision = choices[f_idx] if f_idx is not None else ("승인" if "승인" in choices else None)
             else:
