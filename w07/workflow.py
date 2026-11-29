@@ -1835,6 +1835,43 @@ class Processor:
             parts.append(f"{k}={r['추천']}" + (f" {r['금액']}" if r["추천"] == "일부 상계" else ""))
         return ";".join(parts)
 
+    def _card_ref(self, claims: list[dict]) -> dict[str, dict]:
+        """11/29 부서 신호 종합이 참고할 채권 카드 사실 (대리점별). 카드 계산은 코드(arcard.card)라 AI를 부르지 않는다.
+        채권 검토 결과는 결정된 채권 검토(상계·보류·회수 계획)와 보류 확인 대기에서 읽는다."""
+        pay, _ = target_run(self.today)
+        plans = []
+        for w in self.s.q("SELECT detail FROM work_item WHERE kind=? AND condition=? AND decision=?",
+                          (str(WorkKind.조건이행), config.AR_PLAN_CHECK, str(Decision.이행))):
+            rp = json.loads(w["detail"]).get("회수계획")
+            if rp:
+                plans.append(rp)
+        checks = self._recon_checks_done()
+        out = {}
+        for c in claims:
+            aid = c.get("agency_id")
+            if not aid or aid in out or not any(r.agency_id == aid for r in self.ds.receivables):
+                continue
+            card = arcard.card(aid, [aid], int(c.get("amount") or 0), 0, self.ds.receivables, self.deposits, pay, [],
+                               plans=[p for p in plans if aid in p["대리점"]], today=self.today, checks=checks)
+            ref = {k: card.get(k) for k in ("연체율%", "장기연체율%", "신규 연체")}
+            ref["예외"] = [e for e in card["예외"] if e["종류"] != "연체 < 장려금"]  # 상계 가능액 없이 계산해 맞지 않는 줄은 뺀다
+            rid = c.get("rebate_id")
+            row = self.s.one("SELECT l.result, w.work_id, w.decision, w.detail, w.status FROM work_claim l JOIN work_item w "
+                             "ON w.work_id=l.work_id WHERE l.rebate_id=? AND w.kind=? ORDER BY w.work_id DESC LIMIT 1",
+                             (rid, str(WorkKind.채권협의))) if rid else None
+            if row and row["decision"] is not None:
+                off = self._offset_of(rid)
+                res = str(row["result"] or row["decision"])
+                ref["검토 결과"] = {"결과": (f"상계 {off:,}원" if off else res) + f" ({row['work_id']})",
+                                  "설명": ""}
+            elif row and json.loads(row["detail"] or "{}").get("단계") in ("확인 대기", "재검토"):
+                d = json.loads(row["detail"])
+                h = next(iter(d.get("보류", {}).values()), {})
+                ref["검토 결과"] = {"결과": f"보류 · {d['단계']} ({row['work_id']})",
+                                  "설명": f"{h.get('유형', '')} · 해제 조건 {h.get('해제 조건', '')}".strip(" ·")}
+            out[aid] = ref
+        return out
+
     def _refresh_signals(self) -> None:
         """11/27 AI 부서 신호 종합: 결정 전 결재마다 부서 칸을 다시 모으고, 칸이 바뀌었을 때만 다시 판단해 저장한다.
         할 일은 저장만 하고, 어느 부서 업무에 보일지는 읽을 때 계산한다(signals.deliveries) — 채권 협의가 나중에 생겨도 붙는다."""
@@ -1856,7 +1893,8 @@ class Processor:
                                              key=lambda x: x["work_id"])
             sf = signals.collect(claims, facts.get("groups", []), facts.get("deposits", []), hist, open_works,
                                  dict(counts), self.today.isoformat(), w["work_id"],
-                                 recon=arcard.recon_by_agency(self.ds.receivables, self.deposits))
+                                 recon=arcard.recon_by_agency(self.ds.receivables, self.deposits),
+                                 card_ref=self._card_ref(claims))
             last = self.s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (w["work_id"],))
             if last and json.loads(last["facts_json"]) == sf:
                 continue

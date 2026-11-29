@@ -97,6 +97,28 @@ def _ar(ctx: dict) -> list[tuple[str, bool]]:
         if rc and (rc["차이 건수"] or rc["날짜 안 맞는 입금"]):  # A6 (11/27): 입금·채권 대사 차이 (X4·X5), 정황만
             out.append((f"{aid} 입금·채권 대사 차이 {rc['차이 건수']}건 (입금 기록 없는 회수 {rc['입금 기록 없음']}건, "
                         f"날짜 안 맞는 입금 {rc['날짜 안 맞는 입금']}건) · 입금 파일은 일부 기록", False))
+        out += card_lines(aid, (ctx.get("card_ref") or {}).get(aid))
+    return out
+
+
+def card_lines(aid: str, ref: Optional[dict]) -> list[tuple[str, bool]]:
+    """11/29 채권 카드 참고 줄 (사실만): 카드 지표 · 카드 예외 · 회수 계획 이행 · 채권 검토 결과.
+    눈에 띄는 줄은 '약속을 안 지킴(회수 계획 미이행·일부 이행)'과 '채권 검토 보류·확인 대기'뿐. 나머지는 참고."""
+    if not ref:
+        return []
+    out = []
+    n = ref.get("신규 연체") or {}
+    out.append((f"{aid} 채권 카드: 연체율 {ref.get('연체율%')}% · 장기연체율 {ref.get('장기연체율%')}%"
+                f" · 6월 새로 90일 초과 {n.get('6월 새로 90일 초과', 0):,}원 · 30일 안에 90일 초과 예정 {n.get('30일 안에 90일 초과 예정', 0):,}원",
+                False))
+    ex = ref.get("예외") or []
+    if ex:
+        out.append((f"{aid} 채권 카드 예외: " + " / ".join(e["사실"] for e in ex),
+                    any(e["종류"].startswith("회수 계획") for e in ex)))
+    r = ref.get("검토 결과")
+    if r:
+        out.append((f"{aid} 채권 검토 결과: {r['결과']}" + (f" · {r['설명']}" if r.get("설명") else ""),
+                    r["결과"].startswith(("보류", "확인 대기"))))
     return out
 
 
@@ -133,7 +155,8 @@ DEPT_CARDS: list[tuple[str, Callable[[dict], list[tuple[str, bool]]]]] = [
 
 
 def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: dict, open_works: Callable[[list[str]], list],
-            deposit_count: dict[str, int], today: str, this_work: str, recon: Optional[dict] = None) -> dict:
+            deposit_count: dict[str, int], today: str, this_work: str, recon: Optional[dict] = None,
+            card_ref: Optional[dict] = None) -> dict:
     """판단 단위별 부서 칸. 결과: {"단위": [{unit, members, rebate_ids, floor, cards: {부서: [{id, text, notable}]}}]}"""
     rows = {r["대리점"]: r for r in hist.get("대리점 이력", [])}
     period = max((c["period"] for c in claims), default="")
@@ -154,7 +177,8 @@ def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: 
         flags = {f for c in u["claims"] for f in c["flags"]}
         works = [w for w in open_works(rids) if w["work_id"] != this_work]
         ctx = {"unit": u, "group": gmap.get(key), "rows": rows, "hist": hist, "period": period, "flags": flags,
-               "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today, "recon": recon}
+               "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today, "recon": recon,
+               "card_ref": card_ref or {}}
         cards, n = {}, 0
         for dept, fn in DEPT_CARDS:
             lines = []
