@@ -19,8 +19,19 @@ from w07.workflow import add_bdays, allowed_decisions, final_approver
 from w07 import engine
 from w07.engine import FLAG_AR as engine_flag_ar
 
-st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", layout="wide")
+st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(ui.CSS, unsafe_allow_html=True)
+if not getattr(st.container, "_w07", False):  # 11/29 영상 틀: 테두리 상자(st.container(border=True))에 key를 붙여 흰 카드로 그린다
+    _orig_container = st.container
+
+    def _card_container(*a_, **k_):
+        if k_.get("border") and not k_.get("key"):
+            _card_container.n += 1
+            k_["key"] = f"wcard-{_card_container.n}"
+        return _orig_container(*a_, **k_)
+    _card_container._w07, _card_container.n = True, 0
+    st.container = _card_container
+st.container.n = 0  # 실행마다 같은 순서로 같은 key
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당"]
 PAGES = ["① 대기 업무", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
@@ -438,6 +449,7 @@ elif page == PAGES[1]:
     wid = top[1].selectbox("작업", ids, key="work", label_visibility="collapsed",
                            format_func=lambda x: (ui.name(by_id[x]) + ("" if by_id[x]["assignee"] == role_now and WorkStatus(by_id[x]["status"]) in OPEN_WORK
                                                                   else f" [{by_id[x]['status']} · {by_id[x]['assignee']}]")))
+    head_slot = st.container()  # 11/29 영상 틀: 경로·제목·요약은 작업 고르기 바로 아래(뒤에서 채움)
     w = s.work(wid)
     d = json.loads(w["detail"])
     kind = WorkKind(w["kind"])
@@ -497,7 +509,7 @@ elif page == PAGES[1]:
         f_cnt = {}
         for i_ in final.get("items", []):
             f_cnt[i_["stage"]] = f_cnt.get(i_["stage"], 0) + 1
-        st.markdown(item_view.header_html(
+        head_slot.markdown(item_view.header_html(
             ui.readable(w["title"]) + ("" if is_open else " — 결재 완료"),
             [("결재 대상", f"{n}건", f"{amt:,.0f}원"),
              ("시스템 규칙 추천", j["recommendation"], " · ".join(ui.rule_short(x) for x in ui.rule_situation(facts))[:60]),
@@ -509,6 +521,42 @@ elif page == PAGES[1]:
             item_view.group_panel(st, s, g_members, {a_.agency_id: a_ for a_ in sorted(
                 list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a_: a_.valid_from) if a_.valid_from <= today},
                 ag_names, lines[0]["period_ym"], engine.THRESHOLD_KRW)
+    head_ = None  # 11/29 영상 틀: 영상에 없는 작업 화면(사후검토·채권 검토·조건 확인·소명)도 같은 머리
+    rec_ = (j or {}).get("recommendation") or "-"
+    if kind == WorkKind.사후검토:
+        st_word = {"상신": f"{config.TEAM_SALES_SUPPORT} 상신", "회신 대기": "관계 확인 회신 대기",
+                   "결정": f"{config.TEAM_SALES_EXEC} 결정"}.get(stage or "", stage or ("결정 완료" if not is_open else "-"))
+        head_ = (("사후검토 › " + ("회수 협의" if d.get("type") == "회수협의" else "권한 미달 지급")),
+                 ("지급 완료", "현재 기준 재판정", "AI 확인", "사후검토"),
+                 "사후검토 요약", "이미 지급된 건 · 결정은 영업임원 (G36)",
+                 [("대상", f"{n}건", f"{amt:,.0f}원" + (f" · {d['기간']}" if d.get("기간") else "")),
+                  ("원인", d.get("원인") or ("회수 협의" if d.get("type") == "회수협의" else "-"),
+                   ", ".join(ag_names.get(m_, m_) for m_ in d.get("members", []))[:40]),
+                  ("지금 단계", st_word, f"담당 {w['assignee']}"),
+                  ("AI 추천", rec_, "추천만 · 결정은 사람")])
+    elif kind == WorkKind.채권협의:
+        from w07 import ar_view as _arv
+        _cards, _recs, _ = _arv._latest(s, wid)
+        _cnt = {}
+        for _c in _cards:
+            _k = (_recs.get(_c["단위"]) or {}).get("추천", "전액 상계")
+            _cnt[_k] = _cnt.get(_k, 0) + 1
+        rec_ = (f"{len(_cards)}단위" if _cards else "-")
+        head_ = ("채권 검토 › 채권 협의", ("규칙 판정", "채권 카드", "AI 추천", "채권 검토"), "채권 검토 요약",
+                 "상계·보류·회수 계획은 채권관리팀이 정함",
+                 [("대상", f"{n}건", f"{amt:,.0f}원"), ("단계", stage or ("결정 완료" if not is_open else "검토"), f"담당 {w['assignee']}"),
+                  ("AI 추천", rec_, " · ".join(f"{k_} {v_}" for k_, v_ in _cnt.items()) or "채권 카드 없음")])
+    elif kind == WorkKind.조건이행:
+        head_ = (f"{top} › 조건 확인", ("결재", "조건부 승인", "조건 확인"), "조건 요약", "조건이 이행돼야 지급예정",
+                 [("대상", f"{n}건", f"{amt:,.0f}원"), ("조건", w["condition"] or "-", f"담당 {w['assignee']}"),
+                  ("기한", (w["due_date"] or "-")[5:].replace("-", "/"), "기한 지나면 상위자에게")])
+    elif kind == WorkKind.소명요청 and not d.get("questions"):
+        head_ = ("소명 › 소명 요청", ("규칙 판정", "소명 요청", "회신 확인"), "소명 요약", "회신 전까지 해당 건 지급 보류",
+                 [("대상", f"{n}건", f"{amt:,.0f}원"), ("단계", stage or ("회신 대기" if is_open else "닫힘"), f"담당 {w['assignee']}"),
+                  ("AI 추천", rec_, "추천만 · 결정은 사람")])
+    if head_:
+        head_slot.markdown(item_view.header_html(ui.readable(w["title"]) + ("" if is_open else " — 처리 완료"), head_[4],
+                                          crumb=head_[0], steps=head_[1], box=head_[2], note=head_[3]), unsafe_allow_html=True)
     if kind == WorkKind.에스컬레이션:  # 11/29 시연 영상 12: 기한 경과 · 멈춘 업무
         item_view.escalation_panel(st, s, w, s.work(w["parent_work_id"]) if w["parent_work_id"] else None, ag_names)
     if kind == WorkKind.소명요청 and d.get("questions"):  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
@@ -954,6 +1002,8 @@ elif page == PAGES[1]:
 # ------------------------------------------------------------------ ③ 사건 입력
 elif page == PAGES[2]:
     iqs = [w for w in s.open_works() if w["kind"] == WorkKind.소명요청]
+    st.markdown(ui.page_head("소명 › 회신·정정 입력", "회신 · 정정 입력", "받은 자료를 넣으면 자동 재판정 · AI 대조"),
+                unsafe_allow_html=True)
     # 11/23: 탭 없이 한 화면 — 둘 다 영업지원팀 입력이고, 정정 → 소명 → 회신 순서로 위에서 아래로 이어진다.
     # 은행 이체 결과는 회계팀 전용 메뉴 ⑤로 옮김
     # 정정을 방금 접수했으면 정정 상자를 접는다(다른 메뉴로 가면 다시 펼쳐짐) (11/23)
@@ -991,8 +1041,8 @@ elif page == PAGES[2]:
 
             with st.container(border=True):
                 # 11/29 시연 영상 09: 대리점 정보 정정 (정정할 대리점 → 정정 내용 → 저장하면)
-                st.markdown(f'<div class="w-title" style="font-size:1.5rem">대리점 정보 정정 {ui.chip("모의", "yel")} {ui.chip("입력: " + config.TEAM_MASTER, "gry")}</div>'
-                            '<div class="w-small">원본에는 변경 이력이 없어 여기서 넣는 변경은 모의 입력으로 기록됩니다.</div>', unsafe_allow_html=True)
+                st.markdown(ui.sec("대리점 정보 정정", f"입력 {config.TEAM_MASTER} · 원본에 변경 이력이 없어 모의 입력으로 기록"),
+                            unsafe_allow_html=True)
                 c = st.columns(2)
                 aid = c[0].selectbox("대리점", agencies, index=agencies.index("D-037"),
                                      format_func=lambda x: f"{x} {original[x].name}")
@@ -1058,8 +1108,7 @@ elif page == PAGES[2]:
         if reply_ok:
             with st.container(border=True):
                 # 11/23: 겹치는 글(사유·지급 회차 안내·긴 설명)은 빼고 소명 이름·기한·상태만 보인다
-                st.markdown(f'<div class="w-q">대리점 소명 회신을 받았나요? {ui.chip("입력: " + config.TEAM_SALES_SUPPORT, "gry")}</div>', unsafe_allow_html=True)
-                st.markdown('<div class="w-sub">자료를 올리면 AI가 질문별로 나눠 줍니다. 접수하면 영업지원팀 검토로 넘어갑니다.</div>',
+                st.markdown(ui.sec("소명 회신 접수", f"입력 {config.TEAM_SALES_SUPPORT} · 자료를 올리면 AI가 질문별로 나눔 → 검토로 넘어감"),
                             unsafe_allow_html=True)
                 if not iqs:
                     st.info("열린 소명 요청이 없습니다.")
@@ -1189,8 +1238,7 @@ elif page == PAGES[6]:
     item_view.pay_panel(st, s, ui.NAMES)  # 11/29 시연 영상 13: 회차 요약 · 진행 단계 · 이체 목록 · 회차 제외
     ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
     with st.container(border=True):
-        st.markdown(ui.head("은행 이체 결과가 왔나요? (회계팀)",
-                            "성공이면 지급완료, 실패면 지급실패로 바뀌고 이력에 남습니다. 지급예정인 건만 넣을 수 있습니다."),
+        st.markdown(ui.sec("은행 회신 입력", "회계팀 · 지급예정 건만 · 성공 → 지급완료, 실패 → 지급실패 (이력에 남음)"),
                     unsafe_allow_html=True)
         if not ready:
             st.info("지급예정인 장려금이 없습니다. 결재가 끝나고 남은 작업(채권 협의·소명·조건)이 없어야 지급예정이 됩니다.")
@@ -1210,33 +1258,35 @@ elif page == PAGES[6]:
 elif page == PAGES[3]:
     ids = [r["rebate_id"] for r in s.q("SELECT rebate_id FROM claim WHERE period_ym='2026-06' ORDER BY rebate_id")]
     c_all = {r["rebate_id"]: r for r in s.q("SELECT * FROM claim WHERE period_ym='2026-06'")}
-    rid = st.selectbox("장려금 (6월)", ids, index=ids.index("RB-00180"),
+    _pick = st.session_state.get("lookup-rid") or "RB-00180"
+    _c0 = c_all[_pick]
+    st.markdown(ui.page_head("이력 › 장려금 조회", f"{ui.NAMES.get(_c0['agency_id'], _c0['agency_id'])} 6월분 조회",
+                             "한 건의 판정·작업·이력을 한 화면에"), unsafe_allow_html=True)
+    rid = st.selectbox("장려금 (6월)", ids, index=ids.index("RB-00180"), key="lookup-rid",
                        format_func=lambda x: f"{ui.NAMES.get(c_all[x]['agency_id'], c_all[x]['agency_id'])} · {ui.won(c_all[x]['amount'])} · {c_all[x]['status']}")
     c_ = s.claim(rid)
     e = s.claim_eval(rid)
-    with st.container(border=True):
-        st.markdown(f'<div class="w-q">{c_["agency_id"]} · 6월분 · {ui.won(c_["amount"])} {ui.status_chip(c_["status"])}</div>'
-                    f'<div class="w-sub">이 건은 지금 <b>{ui.esc(c_["status"])}</b> — '
-                    f'{ui.esc(ui.STATUS_WHY.get(c_["status"], ""))}.</div>', unsafe_allow_html=True)
-        cols = st.columns(4)
-        cols[0].markdown(ui.stat("관련자 그룹", ui.GROUPS.get(e["group_id"], e["group_id"]) if e["group_id"] else "없음", e["group_members"]), unsafe_allow_html=True)
-        cols[1].markdown(ui.stat("그룹 월 합산", ui.man(e["group_sum"]), ui.won(e["group_sum"])), unsafe_allow_html=True)
-        cols[2].markdown(ui.stat("필요 승인권자", e["required_approver"],
-                                 "200만원 초과" if e["required_approver"] == config.TEAM_SALES_EXEC else "200만원 이하"),
-                         unsafe_allow_html=True)
-        od = e["overdue_ar"]
-        cols[3].markdown(ui.stat("90일 초과 연체(그룹)", ui.man(od) if od else "없음", "채권 협의 필요" if od else "",
-                                 "bad" if od else "ok"), unsafe_allow_html=True)
-        flag_list = [f for f in (e["flags"] or "").split(", ") if f]
-        st.markdown("판정 표시: " + (" ".join(ui.chip(ui.FLAG_WORDS.get(f, f), "yel") for f in flag_list)
-                                    if flag_list else ui.chip("정상", "grn")), unsafe_allow_html=True)
+    od = e["overdue_ar"]
+    flag_list = [f for f in (e["flags"] or "").split(", ") if f]
+    st.markdown(ui.card("판정 요약", f"지금 {c_['status']} · {ui.STATUS_WHY.get(c_['status'], '')}",
+                        ui.tiles([("장려금", ui.man(c_["amount"]), ui.won(c_["amount"]) + " · 6월분"),
+                                  ("관련자 그룹", ui.GROUPS.get(e["group_id"], e["group_id"]) if e["group_id"] else "없음",
+                                   e["group_members"] or "단독", ""),
+                                  ("필요 승인권자", e["required_approver"],
+                                   "그룹 월 합산 " + ui.man(e["group_sum"]) + (" · 200만원 초과" if e["required_approver"] == config.TEAM_SALES_EXEC else "")),
+                                  ("90일 초과 연체(그룹)", ui.man(od) if od else "없음", "채권 검토 필요" if od else "채권 문제 없음",
+                                   "bad" if od else "ok")])
+                        + '<div style="margin-top:10px">판정 표시 ' + (" ".join(ui.chip(ui.FLAG_WORDS.get(f, f), "yel") for f in flag_list)
+                                                                      if flag_list else ui.chip("정상", "grn")) + '</div>'),
+                unsafe_allow_html=True)
 
     works = s.q("SELECT w.work_id, w.kind, w.title, w.status, w.due_date, l.result FROM work_claim l "
                 "JOIN work_item w ON w.work_id=l.work_id WHERE l.rebate_id=? ORDER BY w.work_id", (rid,))
-    st.markdown(f"**이 건이 걸린 작업 {len(works)}건**")
+    _wbox = st.container(border=True)
+    _wbox.markdown(ui.sec(f"이 건이 걸린 작업 {len(works)}건", "열기를 누르면 그 작업 화면으로"), unsafe_allow_html=True)
     for x in works:
         is_open_ = WorkStatus(x["status"]) in OPEN_WORK
-        c1, c2 = st.columns([6, 1], vertical_alignment="center")
+        c1, c2 = _wbox.columns([6, 1], vertical_alignment="center")
         c1.markdown(f'{ui.due_chip(x["due_date"], today, is_open_)} {ui.status_chip(x["status"]) if not is_open_ else ""}'
                     f'<b>{ui.esc(ui.readable(x["title"]))}</b>'
                     + (f' <span class="w-small">건별 결과 {ui.esc(x["result"])}</span>' if x["result"] else ""),
@@ -1264,16 +1314,18 @@ elif page == PAGES[3]:
 
 # ------------------------------------------------------------------ ⑤ 이력
 elif page == PAGES[4]:
-    st.markdown(ui.head("누가, 언제, 무엇을 했나",
-                        "모든 상태 변화가 한 줄씩 남습니다. 추가만 가능하고 수정·삭제는 DB가 막습니다."), unsafe_allow_html=True)
+    st.markdown(ui.page_head("이력 › 이력", "누가 · 언제 · 무엇을 했나", "추가만 가능 · 수정·삭제는 DB가 막음"),
+                unsafe_allow_html=True)
     actors = {r["actor_type"]: r["n"] for r in s.q("SELECT actor_type, COUNT(*) n FROM audit_log GROUP BY actor_type")}
     decisions = s.one("SELECT COUNT(*) n FROM event WHERE event_type='작업결정'")["n"]
-    cols = st.columns(4)
-    cols[0].markdown(ui.stat("전체 이력", f"{sum(actors.values()):,}줄", "원본 적재 포함"), unsafe_allow_html=True)
-    cols[1].markdown(ui.stat("사람", f"{actors.get('사람', 0)}줄", f"결정 {decisions}번"), unsafe_allow_html=True)
-    cols[2].markdown(ui.stat("AI", f"{actors.get('AI', 0)}줄", "추천·검증만, 결정 없음"), unsafe_allow_html=True)
-    cols[3].markdown(ui.stat("시스템", f"{actors.get('시스템', 0):,}줄", "판정·상태 변경·기한"), unsafe_allow_html=True)
+    st.markdown(ui.card("이력 요약", "모든 상태 변화가 한 줄씩 남음",
+                        ui.tiles([("전체 이력", f"{sum(actors.values()):,}줄", "원본 적재 포함"),
+                                  ("사람", f"{actors.get('사람', 0)}줄", f"결정 {decisions}번", "blu"),
+                                  ("AI", f"{actors.get('AI', 0)}줄", "추천·검증만 · 결정 없음", "ok"),
+                                  ("시스템", f"{actors.get('시스템', 0):,}줄", "판정·상태 변경·기한")])),
+                unsafe_allow_html=True)
     with st.container(border=True):
+        st.markdown(ui.sec("이력 목록", "최근 줄부터"), unsafe_allow_html=True)
         c = st.columns([2, 2, 1])
         actor = c[0].multiselect("누가", ["시스템", "AI", "사람"], default=["AI", "사람"])
         hide_load = c[1].toggle("원본 적재 줄 숨기기", value=True)
@@ -1294,8 +1346,7 @@ elif page == PAGES[4]:
 
 # ------------------------------------------------------------------ ⑥ 원천 데이터
 elif page == PAGES[5]:
-    st.markdown(ui.head("시스템은 무엇을 읽나",
-                        "원본은 읽기만 합니다. 우리가 만든 모의 입력은 사건 파일로 따로 둡니다. DB는 원본 + 사건 목록에서 매번 다시 만듭니다(같은 입력 → 같은 결과)."),
+    st.markdown(ui.page_head("이력 › 원천 데이터", "시스템이 읽는 데이터", "원본은 읽기만 · 같은 입력 → 같은 결과"),
                 unsafe_allow_html=True)
     root = find_original_dir()
     use = {"agency": "대리점 마스터 → 관련자 판정 (R1·R2)", "rebate": "판매장려금 → 판정·지급 대상",
@@ -1309,15 +1360,15 @@ elif page == PAGES[5]:
                                          for p in sorted(config.SCENARIO_DIR.glob("*.csv"))]),
               ("시연 입력 (모의)", "gry", [(config.SESSION_FILE.relative_to(config.APP_DIR).as_posix(), nrows(config.SESSION_FILE),
                                           "결정·정정·회신·은행회신·날짜진행")] if config.SESSION_FILE.exists() else [])]
-    cols = st.columns(3)
-    for c, (label, color, files) in zip(cols, groups):
-        c.markdown(ui.stat(label, f"{len(files)}개 파일", f"{sum(f[1] for f in files):,}행" if files else "아직 없음"),
-                   unsafe_allow_html=True)
+    st.markdown(ui.card("데이터 요약", "DB는 원본 + 사건 목록에서 매번 다시 만듦",
+                        ui.tiles([(label, f"{len(files)}개 파일", f"{sum(f[1] for f in files):,}행" if files else "아직 없음")
+                                  for label, color, files in groups])), unsafe_allow_html=True)
     for label, color, files in groups:
         if not files:
             continue
-        with st.container(border=True):
-            st.markdown(ui.chip(label, color), unsafe_allow_html=True)
-            for name, n_, what in files:
-                st.markdown(f"**{what}** · {n_:,}행  \n<span class='w-small'>{ui.esc(name)}</span>", unsafe_allow_html=True)
+        rows_ = "".join(f"<tr><td><b>{ui.esc(what)}</b></td><td style='text-align:right'>{n_:,}행</td>"
+                        f"<td class='w-small'>{ui.esc(name)}</td></tr>" for name, n_, what in files)
+        st.markdown(ui.card(label, {"원본 (읽기만)": "04_원본데이터 · 수정하지 않음"}.get(label, "앱 폴더 data/"),
+                            f"<table class='v-tbl'><tr><th>쓰임</th><th style='text-align:right'>행</th><th>파일</th></tr>{rows_}</table>"),
+                    unsafe_allow_html=True)
     st.caption("원본·부서 주장·계산·가정·합성 구분은 docs/가정목록.md, 원본끼리 충돌(X1~X5)과 비경상 데이터(Y1~Y13)도 같은 문서에 있습니다.")

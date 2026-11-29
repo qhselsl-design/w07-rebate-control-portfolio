@@ -94,6 +94,43 @@ CSS = """
 .w-pt .k { font-size:0.78rem; color:#6b6a65; letter-spacing:0.02em; }
 .w-pt .k b { color:var(--w-ink); font-size:0.9rem; margin-left:4px; }
 .w-pt .p { font-size:0.98rem; margin:2px 0; } .w-pt .p b { font-weight:700; }
+
+/* 11/29 시연 영상 틀: 전체 폭 남색 띠 · 회색 바탕 · 흰 카드 · 경로 + 큰 제목 · 파란 구역 제목 */
+[data-testid="stAppViewContainer"], [data-testid="stMain"] { background:#F3F5F9; }
+[data-testid="stHeader"] { background:transparent; height:64px; pointer-events:none; }
+[data-testid="stHeader"] button { pointer-events:auto; }
+[data-testid="stToolbarActions"], [data-testid="stMainMenu"], [data-testid="stAppDeployButton"] { display:none; }
+[data-testid="stToolbar"] { background:transparent; }
+[data-testid="stExpandSidebarButton"], [data-testid="stHeader"] [data-testid="stBaseButton-headerNoPadding"] {
+  background:#3B82F6 !important; color:#fff !important; border-radius:8px !important; width:32px; height:32px; margin:16px 0 0 8px; }
+[data-testid="stMainBlockContainer"] { max-width:1180px; padding-top:88px; padding-bottom:64px; }
+.st-key-topbar { position:fixed; top:0; left:0; right:0; z-index:999989; margin:0; border-radius:0; height:64px;
+  justify-content:center; padding:0 max(20px, calc((100vw - 1180px) / 2 + 16px)) 0 max(64px, calc((100vw - 1180px) / 2 + 48px)); }
+.st-key-topbar button[role="radio"] { font-size:1.02rem; padding:6px 16px !important; }
+[class*="st-key-sub-"] button[role="radio"] { background:transparent !important; border:none !important; border-radius:0 !important;
+  color:#64748B !important; border-bottom:2px solid transparent !important; padding:4px 14px !important; }
+[class*="st-key-sub-"] button[role="radio"][aria-checked="true"] { color:#1E3A8A !important; border-bottom-color:#2563EB !important; font-weight:700; }
+[class*="st-key-sub-"] button[role="radio"] p { color:inherit !important; }
+[class*="st-key-sub-"] { border-bottom:1px solid #E2E8F0; margin-bottom:4px; }
+[class*="st-key-wcard-"] { background:#fff; border-color:#E2E8F0 !important; border-radius:14px !important; padding:20px 24px !important;
+  box-shadow:0 1px 2px rgba(15,23,42,.04); }
+[data-testid="stExpander"] details { background:#fff; border-color:#E2E8F0; border-radius:12px; }
+.w-card { border-color:#E2E8F0; border-radius:14px; padding:18px 24px; margin:10px 0 14px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+.w-card-hd { display:flex; justify-content:space-between; align-items:baseline; }
+.w-card-hd b { color:#1E3A8A; font-size:1.15rem; }
+.w-tile, .w-stat { border-color:#E2E8F0; background:#FAFBFD; border-radius:10px; padding:12px 18px; }
+.w-tnum { font-size:1.8rem; font-weight:800; line-height:1.35; }
+.w-head .w-title { font-size:1.9rem !important; font-weight:800; color:#0F172A; letter-spacing:-0.5px; }
+.v-crumb { font-size:0.85rem; color:#64748B; margin:6px 0 2px; }
+.v-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin:0 0 14px; }
+.v-title { font-size:1.9rem; font-weight:800; color:#0F172A; letter-spacing:-0.5px; line-height:1.3; }
+.v-right { font-size:0.85rem; color:#64748B; }
+.v-sec { display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin:0 0 10px; }
+.v-sec b { color:#1E3A8A; font-size:1.15rem; } .v-sec span { color:#64748B; font-size:0.82rem; }
+.v-tbl { width:100%; border-collapse:collapse; font-size:0.92rem; }
+.v-tbl th { background:#EEF2F7; color:#0F172A; text-align:left; padding:10px 12px; font-weight:700; }
+.v-tbl td { padding:12px; border-bottom:1px solid #E2E8F0; vertical-align:middle; }
+.v-tbl tr.hot td { background:#FEF6F6; }
 </style>
 """
 
@@ -419,6 +456,31 @@ STATUS_WHY = {"승인대기": "결재를 기다리는 중입니다", "소명대�
 
 def status_chip(status: str) -> str:
     return chip(status, STATUS_COLOR.get(status, "gry"))
+
+
+def page_head(crumb: str, title: str, right: str = "") -> str:
+    """11/29 시연 영상 틀: 경로(작게) + 큰 제목 + 오른쪽 보조 (HTML 그대로)."""
+    return (f'<div class="v-crumb">{esc(crumb)}</div><div class="v-head"><div class="v-title">{esc(title)}</div>'
+            f'<div class="v-right">{right}</div></div>')
+
+
+def sec(title: str, note: str = "") -> str:
+    """흰 카드 안 구역 제목 (파란 굵은 글씨 + 오른쪽 작은 설명)."""
+    return f'<div class="v-sec"><b>{esc(title)}</b><span>{esc(note)}</span></div>'
+
+
+def tiles(items: list, cols: int = 0) -> str:
+    """요약 칸 [(이름, 큰 값, 설명, 색 'ok'/'bad'/'')]. 영상 04 '결재 요약' 칸 모양."""
+    n = cols or len(items)
+    out = "".join(f'<div class="w-tile"><div class="w-small">{esc(x[0])}</div>'
+                  f'<div class="w-tnum" style="color:{ {"ok": "#16A34A", "bad": "#DC2626", "warn": "#C2410C", "blu": "#0F766E"}.get(x[3] if len(x) > 3 else "", "#0F172A")}">{esc(str(x[1]))}</div>'
+                  f'<div class="w-small">{esc(str(x[2]))}</div></div>' for x in items)
+    return f'<div class="w-tiles" style="grid-template-columns:repeat({n}, 1fr)">{out}</div>'
+
+
+def card(title: str, note: str, body: str) -> str:
+    """HTML만으로 된 흰 카드 (구역 제목 + 내용)."""
+    return f'<div class="w-card">{sec(title, note)}{body}</div>'
 
 
 def head(q: str, sub: str = "") -> str:

@@ -12,14 +12,17 @@ COLOR = {PASS: "w-grn", COND: "w-yel", HOLD: "w-red", REJ: "w-red"}
 SHOW = {PASS: "승인", COND: "조건부 승인", HOLD: "건별 보류", REJ: "반려"}  # 11/29 시연 영상 말 (값은 그대로)
 
 
-def header_html(title: str, tiles: list[tuple[str, str, str]]) -> str:
-    """결재 화면 머리 (시연 영상 04·07): 제목 + 단계(규칙 판정 → AI 확인 → 결재) + 결재 요약 3칸."""
-    steps = ('<div class="w-steps"><span class="on">✓ 규칙 판정</span><span class="ln"></span>'
-             '<span class="on">✓ AI 확인</span><span class="ln"></span><span class="cur">3 결재</span></div>')
+def header_html(title: str, tiles: list[tuple[str, str, str]], crumb: str = "결재", steps: tuple = ("규칙 판정", "AI 확인", "결재"),
+                box: str = "결재 요약", note: str = "") -> str:
+    """결재 화면 머리 (시연 영상 04·07): 경로 + 제목 + 단계(앞 단계 ✓, 마지막이 지금) + 요약 3칸."""
+    parts = [f'<span class="on">✓ {_e(x)}</span><span class="ln"></span>' for x in steps[:-1]]
+    steps_h = f'<div class="w-steps">{"".join(parts)}<span class="cur">{len(steps)} {_e(steps[-1])}</span></div>'
     th = "".join(f'<div class="w-tile"><div class="w-small">{_e(a)}</div><div class="w-tnum">{_e(str(b))}</div>'
                  f'<div class="w-small">{_e(str(x))}</div></div>' for a, b, x in tiles)
-    return (f'<div class="w-head"><div class="w-title" style="font-size:1.5rem">{_e(title)}</div>{steps}</div>'
-            f'<div class="w-card"><div class="w-card-hd"><b>결재 요약</b></div><div class="w-tiles">{th}</div></div>')
+    return (f'<div class="v-crumb">{_e(crumb)}</div>'
+            f'<div class="w-head"><div class="w-title">{_e(title)}</div>{steps_h}</div>'
+            f'<div class="w-card"><div class="w-card-hd"><b>{_e(box)}</b><span class="w-small">{_e(note)}</span></div>'
+            f'<div class="w-tiles" style="grid-template-columns:repeat({len(tiles)}, 1fr)">{th}</div></div>')
 
 
 def _state(st, wid: str) -> dict:
@@ -265,7 +268,7 @@ def escalation_panel(st, s, w, parent, names: dict) -> None:
     import json as _json
     p_title = parent["title"] if parent else "업무"
     p_due = (parent["due_date"] or "-")[5:] if parent else "-"
-    st.markdown('<div class="w-head"><div class="w-title" style="font-size:1.5rem">기한 경과 · 상위자 판단</div></div>'
+    st.markdown('<div class="v-crumb">결재 › 기한 경과</div><div class="w-head"><div class="w-title">기한 경과 · 상위자 판단</div></div>'
                 '<div class="h-banner" style="background:#FEF3F2;border-color:#FECDCA;color:#B42318"><span class="ok" style="background:#D92D20">!</span>'
                 f'<div><b>{_e(p_title)} 기한 {_e(p_due)} 경과 → {_e(w["assignee"])}에게 올라옴</b>'
                 '<div class="w-small">시스템 · 담당 업무가 기한 안에 끝나지 않음</div></div>'
@@ -313,7 +316,7 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
              ("회차 제외", f"{len(out)}건", _won(out) + " · 확인 끝나면 다음 회차")]
     body = "".join(f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{b}</div><div class="w-small">{x}</div></div>'
                    for a, b, x in tiles)
-    st.markdown('<div class="w-head"><div class="w-title" style="font-size:1.5rem">지급 회차 이체 결과</div></div>'
+    st.markdown('<div class="v-crumb">이력 › 지급</div><div class="w-head"><div class="w-title">지급 회차 이체 결과</div></div>'
                 f'<div class="w-card"><div class="w-card-hd"><b>지급 회차 요약</b></div><div class="w-tiles">{body}</div></div>',
                 unsafe_allow_html=True)
     cnt = {k: sum(1 for c in cl if c["status"] in sts) for k, sts in PAY_STEPS}
