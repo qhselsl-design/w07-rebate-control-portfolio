@@ -12,7 +12,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from w07 import ai, ar_view, attachments, config, report, session, ui
+from w07 import ai, ar_view, attachments, config, item_view, report, session, ui
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
@@ -708,20 +708,15 @@ elif page == PAGES[1]:
                                          f'{ui.won(l["amount"])}  ({l["agency_id"]})' for l in lines}  # 번호는 뒤로(글자 칸이라 작게 못 함)
             item_cond = {}
             if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
-                with st.expander("건별로 다르게 처리 (보류·조건·반려) — 고르지 않은 건은 모두 통과"
-                                 + (" · AI 추천으로 미리 채움" if (want3 or want2) else ""), expanded=bool(want3 or want2)):
-                    no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
-                    opts = [c for c in claim_ids if c not in no_hold]
-                    hold = st.multiselect("보류할 건 (소명 요청이 생김)", opts, default=[c for c in want3 if c in opts],
-                                          format_func=lambda x: rid_label.get(x, x), key=f"hold-{wid}")
-                    if kind == WorkKind.승인 and stage != "상신" and decision != "상신":
-                        for rid_, cond_ in want2.items():
-                            if rid_ in claim_ids and rid_ not in hold and st.checkbox(
-                                    f"{rid_label.get(rid_, rid_)} — 건별 조건: {cond_} (승인하되 이 조건 확인 뒤 지급)", value=True,
-                                    key=f"icond-{wid}-{rid_}"):
-                                item_cond[rid_] = cond_
-                    if kind == WorkKind.승인:
-                        reject = st.multiselect("반려할 건", claim_ids, format_func=lambda x: rid_label.get(x, x), key=f"rej-{wid}")
+                # 11/29: 건별 처리는 요약 목록 → 건 선택 → 상세 화면 (w07/item_view.py, 채권 검토와 같은 틀)
+                no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
+                finds = ({f_["agency"]: f_ for f_ in json.loads(pt_row["findings_json"] or "[]")}
+                         if pt_row and pt_row["status"] in ("AI", "저장한 답") else {})
+                with st.container(border=True):
+                    hold, reject, item_cond = item_view.render_items(
+                        st, wid, lines, evals, ag_names, finds, want2, want3,
+                        allow_cond=kind == WorkKind.승인 and stage != "상신" and decision != "상신",
+                        allow_reject=kind == WorkKind.승인, no_hold=no_hold, flags_fn=ui.flags, won_fn=ui.won)
             ack = True
             if want1 and decision and decision not in ("반려", "보류"):
                 ack = st.checkbox(ui.named(f"AI 확인 표시 {len(want1)}건을 확인했습니다 ("
@@ -870,6 +865,8 @@ elif page == PAGES[1]:
                         st.markdown(f'{nm} <span class="w-old">{ui.esc(getattr(prev, k))}</span><br>'
                                     f'<b>{ui.esc(getattr(a, k))}</b>', unsafe_allow_html=True)
                 st.caption(f"{ui.NAMES.get(a.agency_id, a.agency_id)} ({a.agency_id.replace('-', '‑')}) · 변경 {ev_row['occurred_at'] if ev_row else '-'} · 적용 {a.valid_from}")
+        elif "offset" in d and kind == WorkKind.채권협의 and is_open:
+            pass  # 11/29 채권 검토 화면의 대리점 카드에 이미 있음 (같은 숫자를 두 번 보이지 않게)
         elif "offset" in d:
             st.markdown('<div class="w-small">대리점별 상계 계산 (R7)</div>', unsafe_allow_html=True)
             st.dataframe(pd.DataFrame([{"대리점": k, **{kk: ui.man(vv) for kk, vv in val.items()}}
