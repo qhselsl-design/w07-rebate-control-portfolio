@@ -193,3 +193,52 @@ def render(st, s, ds, names: dict, glabel) -> None:
         pd.DataFrame([{"대사": k, "표": a, "원장": b, "일치": ok} for k, a, b, ok in ties]).to_excel(xw, sheet_name="대사", index=False)
     st.download_button("엑셀로 내려받기 (장려금·채권·대사 3장)", buf.getvalue(), file_name=f"거래처증감표_{month}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="rf-xlsx")
+
+
+# ------------------------------------------------------------------ 작은 증감표 (결재·채권 검토·사후검토·지급 회차에 붙임)
+def monthly(agencies, ds=None) -> list[dict]:
+    """대리점(또는 그룹 구성원) 묶음의 1~6월 증감. agencies가 None이면 전체."""
+    if ds is None:
+        from . import session
+        ds = session.dataset()
+    want = set(agencies) if agencies is not None else None
+    out = []
+    for m in MONTHS:
+        per = agency_rows(ds.rebates, ds.receivables, ds.deposits, m)
+        rows = [v for a, v in per.items() if want is None or a in want]
+        out.append({"월": m, **{c: sum(r[c] for r in rows) for c in COLS}})
+    return out
+
+
+def mini_html(agencies, which=("장려금", "채권"), title: str = "", ds=None, open_: bool = True) -> str:
+    """월별(1~6월) 증감 작은 표. which의 순서대로 왼쪽·오른쪽에 나란히. HTML이라 접기 안에도 넣을 수 있다."""
+    rows = monthly(agencies, ds)
+
+    def k(v):
+        return f"{round(v / 1000):,}" if v else '<span style="color:#CBD5E1">-</span>'
+
+    def tbl(kind):
+        if kind == "장려금":
+            head = ["월", "기초", "증가(발생)", "감소(지급·반려)", "기말(미지급)"]
+            body = "".join(f'<tr><td>{int(r["월"][5:])}월</td><td>{k(r["장려금 기초"])}</td><td>{k(r["장려금 증가"])}</td>'
+                           f'<td>{k(r["장려금 감소(지급)"] + r["장려금 감소(반려)"])}</td><td><b>{k(r["장려금 기말"])}</b></td></tr>'
+                           for r in rows)
+            sub = (f'1~6월 발생 {k(sum(r["장려금 증가"] for r in rows))} · 지급 {k(sum(r["장려금 감소(지급)"] for r in rows))}'
+                   f' · 반려 {k(sum(r["장려금 감소(반려)"] for r in rows))}')
+        else:
+            head = ["월", "기초(상한)", "증가(청구)", "감소(회수)", "기말(상한)", "기말(하한)"]
+            body = "".join(f'<tr><td>{int(r["월"][5:])}월</td><td>{k(r["채권 기초(상한)"])}</td><td>{k(r["채권 증가(청구)"])}</td>'
+                           f'<td>{k(r["채권 감소(날짜 있음)"])}</td><td>{k(r["채권 기말(상한)"])}</td>'
+                           f'<td><b>{k(r["채권 기말(하한)"])}</b></td></tr>' for r in rows)
+            sub = (f'1~6월 청구 {k(sum(r["채권 증가(청구)"] for r in rows))} · 회수(날짜 있음) {k(sum(r["채권 감소(날짜 있음)"] for r in rows))}'
+                   f' · 시점 미상 회수 {k(rows[-1]["회수(시점 미상) 누계"])} · 6월 하한 = 원장')
+        th = "".join(f'<th style="text-align:{"left" if i == 0 else "right"}">{h}</th>' for i, h in enumerate(head))
+        return (f'<div style="flex:1;min-width:300px"><div class="w-small"><b>{kind}</b> · {sub}</div>'
+                f'<table class="v-tbl" style="font-size:0.78rem;margin-top:4px"><tr>{th}</tr>'
+                + body.replace("<td>", '<td style="text-align:right;padding:5px 8px">').replace(
+                    '<tr><td style="text-align:right;padding:5px 8px">', '<tr><td style="padding:5px 8px">') + '</table></div>')
+
+    inner = '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:6px">' + "".join(tbl(w) for w in which) + "</div>"
+    label = title or ("·".join(which) + " 증감 (1~6월, 천원)")
+    return (f'<details {"open" if open_ else ""} style="margin:8px 0"><summary><b>{label}</b> '
+            f'<span class="w-small">원본 기준 · 코드 계산 · 이력 › 거래처 증감표와 같은 숫자 ▸</span></summary>{inner}</details>')

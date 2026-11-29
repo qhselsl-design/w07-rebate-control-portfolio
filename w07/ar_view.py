@@ -12,7 +12,7 @@ import json
 from datetime import date
 from html import escape as _e
 
-from . import arcard, signals
+from . import arcard, rollforward, signals
 
 
 def ui_named(text: str, names: dict) -> str:
@@ -196,6 +196,8 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
         st.markdown(f'<div class="w-small">{idx + 1} / {len(cards)} · ' + (" · ".join(_why(c)) or "예외 없음") + '</div>',
                     unsafe_allow_html=True)
         st.markdown(card_html(c, rec, names, todo), unsafe_allow_html=True)
+        st.markdown(rollforward.mini_html(c["대리점"], ("장려금", "채권"), f'{_unit_title(c, names)} 장려금·채권 증감 (1~6월, 천원)'),
+                    unsafe_allow_html=True)  # 11/29
         _details(st, c, names, f"{wid}-{k}")
         cur = sel_of(c)
         cc = st.columns([2.2, 1.6, 3], vertical_alignment="bottom")
@@ -322,6 +324,8 @@ def render_plan_check(st, s, w, d: dict, role: str, names: dict, submit, today: 
     pre_rc = s.processor.recon_prefill(wid)
     for c in cards:
         st.markdown(card_html(c, recs.get(c["단위"], {}), names), unsafe_allow_html=True)
+        st.markdown(rollforward.mini_html(c["대리점"], ("장려금", "채권"), f'{_unit_title(c, names)} 장려금·채권 증감 (1~6월, 천원)'),
+                    unsafe_allow_html=True)  # 11/29
         _details(st, c, names, f"{wid}-{c['단위']}")
         rcs.update(_recon_inputs(st, c, pre_rc, f"{wid}-{c['단위']}"))
     pre = s.processor.plan_prefill(wid)

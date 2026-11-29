@@ -559,6 +559,11 @@ elif page == PAGES[1]:
     if head_:
         head_slot.markdown(item_view.header_html(ui.readable(w["title"]) + ("" if is_open else " — 처리 완료"), head_[4],
                                           crumb=head_[0], steps=head_[1], box=head_[2], note=head_[3]), unsafe_allow_html=True)
+        if kind == WorkKind.사후검토 and d.get("members"):  # 11/29 사후검토 대상 그룹의 장려금·채권 증감
+            from w07 import rollforward
+            head_slot.markdown(rollforward.mini_html(d["members"], ("장려금", "채권"),
+                                                     f'{ui.glabel(d.get("group")) or "대상"} 장려금·채권 증감 (1~6월, 천원)'),
+                               unsafe_allow_html=True)
     if kind == WorkKind.에스컬레이션:  # 11/29 시연 영상 12: 기한 경과 · 멈춘 업무
         item_view.escalation_panel(st, s, w, s.work(w["parent_work_id"]) if w["parent_work_id"] else None, ag_names)
     if kind == WorkKind.소명요청 and d.get("questions"):  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
@@ -834,6 +839,10 @@ elif page == PAGES[1]:
                           f'<th>AI 확인할 점</th><th>부서 신호</th></tr>{rows_g}</table>'
                         + (f'<div class="w-small" style="margin-top:8px"><b>그룹 전체 부서 신호</b></div><ul>{grp_rows}</ul>' if grp_rows else "")
                         + '</div>', unsafe_allow_html=True)
+                    from w07 import rollforward  # 11/29 그룹(구성원 합)의 장려금 증감
+                    st.markdown(rollforward.mini_html(sorted({l_["agency_id"] for l_ in lines}), ("장려금",),
+                                                      f'{ui.glabel(evals[lines[0]["rebate_id"]]["group_id"])} 장려금 증감 (1~6월, 천원)'),
+                                unsafe_allow_html=True)
             if (kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류")
                     and not group_mode):
                 # 11/29: 건별 처리는 요약 목록 → 건 선택 → 상세 화면 (w07/item_view.py, 채권 검토와 같은 틀)
@@ -1317,6 +1326,16 @@ elif page == PAGES[7]:  # 11/25 시연 영상 1번 화면을 실제 화면으로
 
 elif page == PAGES[6]:
     item_view.pay_panel(st, s, ui.NAMES)  # 11/29 시연 영상 13: 회차 요약 · 진행 단계 · 이체 목록 · 회차 제외
+    from w07 import rollforward  # 11/29 회차 마감: 전체·거래처별 장려금·채권 증감
+    with st.container(border=True):
+        st.markdown(ui.sec("회차 마감 증감", "전체 합계 · 대리점을 고르면 그 거래처 · 6월 기말 = 원장 대사"), unsafe_allow_html=True)
+        st.markdown(rollforward.mini_html(None, ("장려금", "채권"), "전체 장려금·채권 증감 (1~6월, 천원)"), unsafe_allow_html=True)
+        _pay_ag = sorted({r_["agency_id"] for r_ in s.q("SELECT agency_id FROM claim WHERE period_ym='2026-06'")})
+        _pick = st.selectbox("거래처", _pay_ag, index=None, placeholder="이번 회차 대리점을 고르면 그 거래처 증감",
+                             format_func=lambda a_: f"{ui.NAMES.get(a_, a_)} ({a_})", key="pay-rf")
+        if _pick:
+            st.markdown(rollforward.mini_html([_pick], ("장려금", "채권"), f"{ui.NAMES.get(_pick, _pick)} 장려금·채권 증감 (1~6월, 천원)"),
+                        unsafe_allow_html=True)
     ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
     with st.container(border=True):
         st.markdown(ui.sec("은행 회신 입력", "회계팀 · 지급예정 건만 · 성공 → 지급완료, 실패 → 지급실패 (이력에 남음)"),

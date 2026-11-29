@@ -136,6 +136,10 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                     '<div class="v-sec" style="margin-top:14px"><b>확인할 것</b><span>시스템 판정 · AI 확인 · 부서 신호 (사실만)</span></div>'
                     + _check_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), flags_fn, won_fn)
                     + '</div>', unsafe_allow_html=True)
+        from . import rollforward  # 11/29 그 대리점의 장려금 증감 (1~6월)
+        st.markdown(rollforward.mini_html([l["agency_id"]], ("장려금",),
+                                          f'{names.get(l["agency_id"], l["agency_id"])} 장려금 증감 (1~6월, 천원)'),
+                    unsafe_allow_html=True)
         opts = options(rid)
         cur = sel_of(rid)
         pick = st.radio("이 건 처리 (확인한 뒤 정함)", opts, index=opts.index(cur), horizontal=True, key=f"itsel-{wid}-{rid}",
