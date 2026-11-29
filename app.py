@@ -509,6 +509,8 @@ elif page == PAGES[1]:
             item_view.group_panel(st, s, g_members, {a_.agency_id: a_ for a_ in sorted(
                 list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a_: a_.valid_from) if a_.valid_from <= today},
                 ag_names, lines[0]["period_ym"], engine.THRESHOLD_KRW)
+    if kind == WorkKind.에스컬레이션:  # 11/29 시연 영상 12: 기한 경과 · 멈춘 업무
+        item_view.escalation_panel(st, s, w, s.work(w["parent_work_id"]) if w["parent_work_id"] else None, ag_names)
     if kind == WorkKind.소명요청 and d.get("questions"):  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
         item_view.reply_panel(st, ui.readable(w["title"]), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
     with st.container(border=True):
@@ -1174,6 +1176,7 @@ elif page == PAGES[7]:  # 11/25 시연 영상 1번 화면을 실제 화면으로
     intake_view.render(st, s, ui.NAMES, lambda: go(PAGES[0]))
 
 elif page == PAGES[6]:
+    item_view.pay_panel(st, s, ui.NAMES)  # 11/29 시연 영상 13: 회차 요약 · 진행 단계 · 이체 목록 · 회차 제외
     ready = s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE status='지급예정' ORDER BY rebate_id")
     with st.container(border=True):
         st.markdown(ui.head("은행 이체 결과가 왔나요? (회계팀)",

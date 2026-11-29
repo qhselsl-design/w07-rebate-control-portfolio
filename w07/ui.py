@@ -45,6 +45,11 @@ CSS = """
 .g-bar { width:70%; background:#F9A8D4; border-radius:4px 4px 0 0; } .g-bar.now { background:#9D174D; }
 .g-val { font-size:.8rem; color:#334155; } .g-limit { position:absolute; left:0; right:0; border-top:2px dashed #334155; }
 .g-limit span { position:absolute; left:0; top:-18px; font-size:.75rem; font-weight:700; }
+.p-steps { display:flex; justify-content:space-between; position:relative; padding:8px 10px; }
+.p-steps:before { content:""; position:absolute; top:26px; left:60px; right:60px; border-top:3px solid #BFDBFE; }
+.p-step { text-align:center; position:relative; flex:1; color:#94a3b8; } .p-step.on { color:#1E3A8A; }
+.p-dot { width:36px; height:36px; border-radius:999px; background:#e2e8f0; color:#64748b; display:flex; align-items:center; justify-content:center; margin:0 auto 6px; font-weight:700; }
+.p-step.on .p-dot { background:#2563EB; color:#fff; }
 .w-head { display:flex; justify-content:space-between; align-items:center; margin:6px 0 10px; flex-wrap:wrap; gap:8px; }
 .w-steps { display:flex; align-items:center; gap:8px; font-size:0.9rem; color:#94a3b8; }
 .w-steps .on { color:#2563EB; } .w-steps .cur { color:#fff; background:#2563EB; border-radius:999px; padding:2px 10px; }

@@ -244,3 +244,83 @@ def reply_panel(st, title: str, d: dict, ai_items: dict, display) -> None:
     st.markdown('<div class="w-card"><div class="w-card-hd"><b>질문별 대조</b> <span class="w-small">AI가 회신 증빙을 질문에 배정하고 원본과 대조 · 불일치는 부정 판단이 아님 (M6)</span></div>'
                 f'<table class="g-tbl"><tr><th>질문</th><th>증빙</th><th>AI 대조</th><th>AI 추천</th></tr>{rows}</table></div>',
                 unsafe_allow_html=True)
+
+
+def escalation_panel(st, s, w, parent, names: dict) -> None:
+    """기한 경과 · 상위자 판단 (시연 영상 12): 빨간 띠 → 멈춘 업무(요청·기한·회신·지급 상태)."""
+    import json as _json
+    p_title = parent["title"] if parent else "업무"
+    p_due = (parent["due_date"] or "-")[5:] if parent else "-"
+    st.markdown('<div class="w-head"><div class="w-title" style="font-size:1.5rem">기한 경과 · 상위자 판단</div></div>'
+                '<div class="h-banner" style="background:#FEF3F2;border-color:#FECDCA;color:#B42318"><span class="ok" style="background:#D92D20">!</span>'
+                f'<div><b>{_e(p_title)} 기한 {_e(p_due)} 경과 → {_e(w["assignee"])}에게 올라옴</b>'
+                '<div class="w-small">시스템 · 담당 업무가 기한 안에 끝나지 않음</div></div>'
+                f'<span class="w-small" style="margin-left:auto">검토 기한 {_e((w["due_date"] or "-")[5:])}</span></div>', unsafe_allow_html=True)
+    if not parent:
+        return
+    pd_ = _json.loads(parent["detail"] or "{}")
+    rows = s.q("SELECT c.agency_id, c.amount, c.status FROM work_claim l JOIN claim c ON c.rebate_id=l.rebate_id WHERE l.work_id=?",
+               (parent["work_id"],))
+    held = [r for r in rows if r["status"] not in ("지급예정", "지급완료")]
+    reps = pd_.get("replies") or []
+    ags = sorted({r["agency_id"] for r in rows})
+    tiles = [("요청", (parent["created_at"] or "-")[5:10], parent["assignee"]),
+             ("기한", p_due, "지남"),
+             ("회신", (reps[-1].get("date") or "-")[5:] if reps else "없음", f"{len(reps)}번"),
+             ("지급", f"보류 {sum(int(r['amount'] or 0) for r in held):,}원" if held else "멈춘 건 없음", f"{len(held)}건")]
+    body = "".join(f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{_e(str(b))}</div>'
+                   f'<div class="w-small">{_e(str(x))}</div></div>' for a, b, x in tiles)
+    st.markdown('<div class="w-card"><div class="w-card-hd"><b>멈춘 업무</b></div>'
+                f'<div style="font-size:1.2rem">{_e(" · ".join(names.get(a, a) for a in ags[:4]))} '
+                f'<span class="w-small">{_e(", ".join(ags[:4]))}</span></div>'
+                f'<div class="w-small">{_e(p_title)}</div><div class="w-tiles" style="margin-top:8px">{body}</div></div>',
+                unsafe_allow_html=True)
+
+
+PAY_STEPS = [("결재 승인", ("승인대기",)), ("조건 이행", ("조건이행대기", "조건 이행 대기")), ("지급예정", ("지급예정",)),
+             ("이체 실행", ()), ("지급완료", ("지급완료",))]
+
+
+def _won(xs) -> str:
+    return f"{sum(int(c['amount'] or 0) for c in xs):,}원"
+
+
+def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
+    """지급 회차 (시연 영상 13): 회차 요약 4칸 → 진행 단계 → 이체 목록 → 이번 회차 제외."""
+    cl = s.q("SELECT rebate_id, agency_id, amount, status FROM claim WHERE period_ym=? ORDER BY rebate_id", (period,))
+    pay = [c for c in cl if c["status"] in ("지급예정", "지급완료", "지급실패")]
+    done = [c for c in pay if c["status"] == "지급완료"]
+    fail = [c for c in pay if c["status"] == "지급실패"]
+    out = [c for c in cl if c not in pay and c["status"] != "반려"]
+    tiles = [("결재 승인 · 이체 대상", f"{len(pay)}건", _won(pay)), ("지급완료", f"{len(done)}건", _won(done)),
+             ("지급실패", f"{len(fail)}건", _won(fail) if fail else "-"),
+             ("회차 제외", f"{len(out)}건", _won(out) + " · 확인 끝나면 다음 회차")]
+    body = "".join(f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{b}</div><div class="w-small">{x}</div></div>'
+                   for a, b, x in tiles)
+    st.markdown('<div class="w-head"><div class="w-title" style="font-size:1.5rem">지급 회차 이체 결과</div></div>'
+                f'<div class="w-card"><div class="w-card-hd"><b>지급 회차 요약</b></div><div class="w-tiles">{body}</div></div>',
+                unsafe_allow_html=True)
+    cnt = {k: sum(1 for c in cl if c["status"] in sts) for k, sts in PAY_STEPS}
+    cnt["이체 실행"] = len(done) + len(fail)
+    steps = "".join(f'<div class="p-step{" on" if cnt[k] else ""}"><div class="p-dot">{"✓" if cnt[k] else i + 1}</div>'
+                    f'<div><b>{k}</b></div><div class="w-small">{cnt[k]}건</div></div>' for i, (k, _) in enumerate(PAY_STEPS))
+    st.markdown('<div class="w-card"><div class="w-card-hd"><b>진행 단계</b> <span class="w-small">승인 → 조건 확인 → 지급예정 → 송금 → 완료</span></div>'
+                f'<div class="p-steps">{steps}</div></div>', unsafe_allow_html=True)
+    if pay:
+        def chip(stt):
+            col = "grn" if stt == "지급완료" else "red" if stt == "지급실패" else "blu"
+            return f'<span class="w-chip w-{col}">{_e(stt)}</span>'
+        rows = "".join(f'<tr><td>{_e(names.get(c["agency_id"], c["agency_id"]))} <span class="w-small">{c["agency_id"]}</span></td>'
+                       f'<td style="text-align:right">{int(c["amount"] or 0):,}</td><td>{chip(c["status"])}</td></tr>' for c in pay)
+        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>이체 목록</b> <span class="w-small">{len(pay)}건</span></div>'
+                    f'<table class="g-tbl"><tr><th>대리점</th><th style="text-align:right">금액</th><th>상태</th></tr>{rows}</table></div>',
+                    unsafe_allow_html=True)
+    if out:
+        by = {}
+        for c in out:
+            by.setdefault(c["status"], []).append(c)
+        items = "".join(f'<div class="w-sig"><b>{_e(k)} {len(v)}건 · {_won(v)}</b><div class="w-small">'
+                        f'{_e(" · ".join(names.get(c["agency_id"], c["agency_id"]) for c in v[:8]))}{" 외" if len(v) > 8 else ""}</div></div>'
+                        for k, v in by.items())
+        st.markdown('<div class="w-card"><div class="w-card-hd"><b>이번 회차 제외</b> <span class="w-small">확인이 끝나지 않은 건 · 지급 보류 유지</span></div>'
+                    f'{items}</div>', unsafe_allow_html=True)
