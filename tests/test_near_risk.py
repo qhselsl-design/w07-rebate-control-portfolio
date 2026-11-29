@@ -289,5 +289,29 @@ class TestScreen(unittest.TestCase):
         self.assertIn("D-041", html)
 
 
+
+class TestOverPayDateFloor(unittest.TestCase):
+    """11/29 건별 바닥선: 지급일에 90일을 넘는 채권(시점 위험 '초과')은 AI가 고르지 않아도 회수 계획 확인 조건."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.h = dict(hist_of(build(), "AP-0001"), **{"규칙 결과": {"추천": "승인"}})
+        cls.over = sorted(c["대리점"] for c in cls.h["규칙 근처 후보"] if c["유형"] == "시점 위험" and c["수준"] == "초과")
+
+    def test_missing_over_added_as_condition(self):
+        fin = verify.check_final(self.h, {"decision": "승인", "why": "", "items": []}, [])
+        got = {i["agency"]: i for i in fin["items"]}
+        self.assertEqual(sorted(got), self.over)  # D-013·D-017·D-021·D-031·D-048
+        self.assertTrue(all(i["stage"] == 2 and i["condition"] == verify.AR_PLAN and i["floor"] for i in got.values()))
+        self.assertEqual(fin["decision"], "승인")  # 결재 전체는 그대로, 건별 조건으로
+
+    def test_stage1_raised_to_2(self):
+        f = [{"agency": "D-031", "kind": "시점 위험", "point": "-", "evidence": "-", "check": "-", "limit": 2}]
+        fin = verify.check_final(self.h, {"decision": "승인", "why": "", "items": [{"agency": "D-031", "stage": 1}]}, f)
+        it = next(i for i in fin["items"] if i["agency"] == "D-031")
+        self.assertEqual((it["stage"], it["condition"]), (2, verify.AR_PLAN))
+        self.assertTrue(any("1단계 → 2단계" in a for a in fin["adjust"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@
 실행: python -m unittest discover -s tests -t .
 """
 import json
+import re
 import tempfile
 import unittest
 from collections import Counter
@@ -38,7 +39,9 @@ class TestCard(unittest.TestCase):
         self.assertEqual((g["90일 초과 잔액"], g["장기연체율%"], g["연체율%"], g["회수율%"]), (29_202_840, 60, 100, 65))
         self.assertEqual(g["연령분석"]["90 초과"], 29_202_840)
         self.assertEqual(g["기준일"], "2026-06-30")
-        self.assertNotIn("계좌", json.dumps(g, ensure_ascii=False))  # 계좌번호는 넣지 않음(G35)
+        # 계좌번호는 넣지 않음(G35). 11/29: 부서 신호의 '정산계좌 변경' 같은 낱말은 되고, 번호 모양만 막는다
+        self.assertIsNone(re.search(r"\d{3}-\d{2,6}-\d{4,6}", json.dumps(g, ensure_ascii=False)))
+        self.assertTrue(g.get("부서 신호"))  # 11/29 결재와 같은 방식: 다른 부서의 눈에 띄는 사실도 AI 재료로
 
     def test_exceptions_only_where_meaningful(self):
         has = {k for k, c in self.cards.items() if c["예외"]}

@@ -791,6 +791,10 @@ elif page == PAGES[1]:
                 no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
                 finds = ({f_["agency"]: f_ for f_ in json.loads(pt_row["findings_json"] or "[]")}
                          if pt_row and pt_row["status"] in ("AI", "저장한 답") else {})
+                for i_ in f_items:  # 11/29 코드 바닥선으로 들어온 건 (AI 확인할 점 밖)
+                    if i_.get("floor") and i_["agency"] not in finds:
+                        finds[i_["agency"]] = {"agency": i_["agency"], "kind": i_["kind"], "point": i_["limit_why"],
+                                               "evidence": "규칙 근처 후보 (코드 계산)", "check": "채권관리팀 회수 계획 확인 필요"}
                 with st.container(border=True):
                     hold, reject, item_cond = item_view.render_items(
                         st, wid, lines, evals, ag_names, finds, want2, want3,

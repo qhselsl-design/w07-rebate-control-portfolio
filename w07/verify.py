@@ -643,6 +643,23 @@ def check_final(hist: dict, final: dict, findings: list[dict]) -> dict:
                                                                 if row["대리점"] == f["agency"] for r in row.get("회차", [])
                                                                 if r.get("이번 결재 대상")), None),
                           "stage": 1, "condition": "", "kind": f.get("kind"), "limit_why": f.get("limit_why", "")})
+    # 11/29 건별 바닥선: 지급일에 90일을 넘는 채권(시점 위험 '초과' 후보)은 AI가 5곳 안에 넣지 않아도 회수 계획 확인 조건.
+    # 같은 위험은 항상 같은 처리를 받게 한다(규칙은 오늘 기준이라 못 잡고, 지급일엔 R7과 같은 무게).
+    for c in hist.get("규칙 근처 후보", []):
+        if c.get("유형") != "시점 위험" or c.get("수준") != "초과":
+            continue
+        ag = c["대리점"]
+        why = f"코드 바닥선: {c.get('근거', '')} → 지급 전 회수 계획 확인"
+        it = next((i for i in items if i["agency"] == ag), None)
+        if it is None:
+            items.append({"agency": ag, "rebate_id": next((r["장려금 번호"] for row in hist.get("대리점 이력", [])
+                                                         if row["대리점"] == ag for r in row.get("회차", [])
+                                                         if r.get("이번 결재 대상")), None),
+                          "stage": 2, "condition": AR_PLAN, "kind": "시점 위험", "limit_why": why, "floor": True})
+            adjust.append(f"{ag}: 지급일 기준 90일 초과인데 AI가 고르지 않음 → 바닥선으로 건별 조건(회수 계획 확인) 추가")
+        elif it["stage"] < 2:
+            adjust.append(f"{ag}: 지급일 기준 90일 초과 → 바닥선으로 1단계 → 2단계(회수 계획 확인)")
+            it.update(stage=2, condition=AR_PLAN, limit_why=why)
     rule = rule if rule in ORDER else "승인"
     n_lines = sum(1 for row in hist.get("대리점 이력", []) for r in row.get("회차", []) if r.get("이번 결재 대상"))
     all_hold = bool(items) and all(i["stage"] == 3 for i in items) and len(items) >= n_lines

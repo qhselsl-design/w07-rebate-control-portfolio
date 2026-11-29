@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections import defaultdict
 from dataclasses import replace
@@ -1807,6 +1808,11 @@ class Processor:
             if w["kind"] != WorkKind.채권협의 and not plan_mode:
                 continue
             raw = self._plan_cards(w["work_id"]) if plan_mode else self._ar_cards(w["work_id"])
+            dept = self._dept_lines()  # 11/29 결재와 같은 방식: 다른 부서의 눈에 띄는 사실도 AI 재료로
+            for c in raw:
+                got = sorted({x for aid in c.get("대리점", []) for x in dept.get(aid, [])})
+                if got:
+                    c["부서 신호"] = got
             cards = json.loads(json.dumps(raw, ensure_ascii=False, sort_keys=True, default=str))
             last = self.s.one("SELECT facts_json FROM ai_arcard WHERE work_id=? ORDER BY card_id DESC LIMIT 1", (w["work_id"],))
             if last and json.loads(last["facts_json"]) == cards:
@@ -1822,6 +1828,24 @@ class Processor:
             self.s.audit(Actor.AI if by_ai else Actor.시스템, res["model"] if by_ai else "시스템", "채권 카드 추천", "작업",
                          w["work_id"], None, f"{len(res['recs'])}단위", "G49",
                          (" / ".join(f"{r['단위']} {r['추천']}" for r in odd) or "모두 기본안(전액 상계)")[:200])
+
+    def _dept_lines(self) -> dict[str, list[str]]:
+        """대리점 → 다른 부서 칸의 눈에 띄는 사실 (결재별 최신 부서 신호에서, 코드가 모은 사실만).
+        채권관리팀 칸은 채권 카드 자신에서 나온 줄이라 빼고(순환 방지), 업무 흐름도 뺀다."""
+        out: dict[str, set] = defaultdict(set)
+        for r in self.s.q("SELECT a.facts_json FROM ai_signal a WHERE a.signal_id IN "
+                          "(SELECT MAX(signal_id) FROM ai_signal GROUP BY work_id)"):
+            for u in json.loads(r["facts_json"]).get("단위", []):
+                for d, ls in u["cards"].items():
+                    if d in (signals.DEPT_AR, signals.DEPT_FLOW):
+                        continue
+                    for l in ls:
+                        if not l["notable"]:
+                            continue
+                        m = re.match(r"^(D-\d{3})", l["text"])
+                        for aid in ([m.group(1)] if m else u["members"]):
+                            out[aid].add(f"{d}: {l['text']}")
+        return {k: sorted(v) for k, v in out.items()}
 
     def _ar_recommendation(self, wid: str) -> dict[str, dict]:
         """채권 검토 결정 칸을 미리 채우는 값 (최신 채권 카드 추천). 없으면 빈 dict."""
