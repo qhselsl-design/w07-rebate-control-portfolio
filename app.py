@@ -243,7 +243,11 @@ ui.WORKS.clear()
 for w_ in s.q("SELECT * FROM work_item"):
     ui.WORKS[w_["work_id"]] = ui.ref_label(w_, ui.NAMES)
 st.session_state.setdefault("page", PAGES[0])
-st.session_state.update(st.session_state.pop("_goto", {}))  # go()로 요청한 이동 반영
+_g = st.session_state.pop("_goto", {})
+st.session_state.update(_g)  # go()로 요청한 이동 반영
+if _g:  # 11/29: 하위 화면 고르기 칸이 예전 선택(예: 적재·판정)을 기억해 이동을 되돌리지 않게 비운다
+    for _k in [k_ for k_ in st.session_state if str(k_).startswith("sub-")]:
+        del st.session_state[_k]
 if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work=AP-0003&role=영업임원&scene=S1-3 예외 결재
     qp = st.query_params
     if qp.get("page", "").isdigit() and 1 <= int(qp["page"]) <= len(PAGES):
