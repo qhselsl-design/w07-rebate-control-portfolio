@@ -38,6 +38,17 @@ class InSignalFacts(unittest.TestCase):
         self.assertTrue(any("D-024 채권 카드 예외" in t for t in texts))
 
 
+class PointsSeeSignals(unittest.TestCase):
+    """11/29 AI 확인할 점·최종 추천 재료에 부서 신호(눈에 띄는 줄)가 들어간다."""
+    def test_hist_has_dept_signals(self):
+        s = build()
+        r = s.one("SELECT facts_json FROM ai_finding WHERE work_id='AP-0003' ORDER BY finding_id DESC LIMIT 1")
+        dept = json.loads(r["facts_json"]).get("부서 신호", [])
+        texts = [t for u in dept for t in u["사실"]]
+        self.assertTrue(any(t.startswith("내부통제: 1~5월 영업지원팀 전결") for t in texts))
+        self.assertTrue(any("한도 바로 아래" in t for t in texts))
+
+
 class SplitNew(unittest.TestCase):
     """11/29 결재 화면: 판정·AI와 같은 줄은 접고, 다른 부서만 아는 사실만 '새로 알게 된 것'."""
     U = {"cards": {"마스터관리": [{"text": "관련자 연결 D-011·D-024 대표자", "notable": True},

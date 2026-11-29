@@ -1872,12 +1872,23 @@ class Processor:
             out[aid] = ref
         return out
 
-    def _refresh_signals(self) -> None:
-        """11/27 AI 부서 신호 종합: 결정 전 결재마다 부서 칸을 다시 모으고, 칸이 바뀌었을 때만 다시 판단해 저장한다.
-        할 일은 저장만 하고, 어느 부서 업무에 보일지는 읽을 때 계산한다(signals.deliveries) — 채권 협의가 나중에 생겨도 붙는다."""
+    def _signal_facts(self, work_id: str, facts: dict) -> dict:
+        """부서 칸 사실 (코드가 모음, AI 없음). 부서 신호 종합과 AI 확인할 점·최종 추천이 같은 칸을 읽는다(11/29)."""
+        claims = facts.get("claims", [])
         counts = defaultdict(int)
         for d in self.deposits:
             counts[d.agency_id] += 1
+        hist = json.loads(json.dumps(self._history_facts(claims), ensure_ascii=False, sort_keys=True, default=str))
+        open_works = lambda rids: sorted({x["work_id"]: x for rid in rids for x in self.s.open_works_of_claim(rid)}.values(),
+                                         key=lambda x: x["work_id"])
+        return signals.collect(claims, facts.get("groups", []), facts.get("deposits", []), hist, open_works,
+                               dict(counts), self.today.isoformat(), work_id,
+                               recon=arcard.recon_by_agency(self.ds.receivables, self.deposits),
+                               card_ref=self._card_ref(claims))
+
+    def _refresh_signals(self) -> None:
+        """11/27 AI 부서 신호 종합: 결정 전 결재마다 부서 칸을 다시 모으고, 칸이 바뀌었을 때만 다시 판단해 저장한다.
+        할 일은 저장만 하고, 어느 부서 업무에 보일지는 읽을 때 계산한다(signals.deliveries) — 채권 협의가 나중에 생겨도 붙는다."""
         for w in self.s.open_works():
             if w["kind"] != WorkKind.승인 or w["decision"] is not None:
                 continue
@@ -1885,16 +1896,9 @@ class Processor:
             if not r:
                 continue
             facts = json.loads(r["facts_json"])
-            claims = facts.get("claims", [])
-            if not claims:
+            if not facts.get("claims"):
                 continue
-            hist = json.loads(json.dumps(self._history_facts(claims), ensure_ascii=False, sort_keys=True, default=str))
-            open_works = lambda rids: sorted({x["work_id"]: x for rid in rids for x in self.s.open_works_of_claim(rid)}.values(),
-                                             key=lambda x: x["work_id"])
-            sf = signals.collect(claims, facts.get("groups", []), facts.get("deposits", []), hist, open_works,
-                                 dict(counts), self.today.isoformat(), w["work_id"],
-                                 recon=arcard.recon_by_agency(self.ds.receivables, self.deposits),
-                                 card_ref=self._card_ref(claims))
+            sf = self._signal_facts(w["work_id"], facts)
             last = self.s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (w["work_id"],))
             if last and json.loads(last["facts_json"]) == sf:
                 continue
@@ -2115,6 +2119,14 @@ class Processor:
             r = self.s.one("SELECT raw_json, facts_json FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (work_id,))
             if r:
                 review, facts = json.loads(r["raw_json"]), json.loads(r["facts_json"])
+        if facts and facts.get("claims"):  # 11/29: 다른 부서 칸의 눈에 띄는 사실도 함께 보고 확인할 점·최종 추천을 낸다
+            sf = self._signal_facts(work_id, facts)
+            dept = [{"단위": u["unit"], "대리점": u["members"],
+                     "사실": [f"{d}: {l['text']}" for d, ls in u["cards"].items() for l in ls if l["notable"]]}
+                    for u in sf.get("단위", [])]
+            dept = [x for x in dept if x["사실"]]
+            if dept:
+                hist["부서 신호"] = dept
         if review:
             facts = facts or {}
             hist["규칙 결과"] = {"추천": review.get("recommendation"), "요약": (review.get("summary") or "")[:400],
