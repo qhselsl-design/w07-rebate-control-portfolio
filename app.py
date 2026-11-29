@@ -16,6 +16,7 @@ from w07 import ai, ar_view, attachments, config, home_view, item_view, report, 
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
+from w07 import engine
 from w07.engine import FLAG_AR as engine_flag_ar
 
 st.set_page_config(page_title="W07 장려금 지급통제", page_icon="🧾", layout="wide")
@@ -497,12 +498,17 @@ elif page == PAGES[1]:
         for i_ in final.get("items", []):
             f_cnt[i_["stage"]] = f_cnt.get(i_["stage"], 0) + 1
         st.markdown(item_view.header_html(
-            ui.readable(w["title"]),
+            ui.readable(w["title"]) + ("" if is_open else " — 결재 완료"),
             [("결재 대상", f"{n}건", f"{amt:,.0f}원"),
              ("시스템 규칙 추천", j["recommendation"], " · ".join(ui.rule_short(x) for x in ui.rule_situation(facts))[:60]),
              ("AI 최종 추천", "건별 처리" if f_cnt and (final.get("decision") or "") in ("승인", "상신") else (final.get("decision") or "-"),
               (f"AI 확인할 점 {sum(f_cnt.values())}건 반영" if f_cnt else "확인할 점 없음")
               + (f" · 결재자 {final_approver(w)}" if final_approver(w) != w["assignee"] else ""))]), unsafe_allow_html=True)
+        g_members = sorted({l_["agency_id"] for l_ in lines})
+        if len(g_members) > 1 and any(evals[l_["rebate_id"]]["group_id"] for l_ in lines):  # 11/29 영상 06: 관련자 그룹 근거
+            item_view.group_panel(st, s, g_members, {a_.agency_id: a_ for a_ in sorted(
+                list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a_: a_.valid_from) if a_.valid_from <= today},
+                ag_names, lines[0]["period_ym"], engine.THRESHOLD_KRW)
     with st.container(border=True):
         # 결정하면 어떻게 되는지는 열린 작업이면 선택지 바로 아래에서 보여 준다
         st.markdown(f'<div class="w-q">{ui.esc(q)}</div>' + ("" if is_open else f'<div class="w-sub">{ui.esc(consequence)}</div>'),
@@ -846,6 +852,8 @@ elif page == PAGES[1]:
                            "item_conditions": ";".join(f"{k}={v}" for k, v in item_cond.items()),
                            "draft": draft if stage == "상신" and decision == "상신" else ""},
                           f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
+        elif w["decision"] and kind in (WorkKind.승인, WorkKind.채권협의, WorkKind.사후검토):  # 11/29 영상 05·08 결정 뒤 화면
+            item_view.render_done(st, s, w, lines, ag_names, lambda wid_: go(PAGES[1], work=wid_))
         elif w["decision"]:
             st.success(f"결정: **{w['decision']}** · {w['decided_by']} · {w['decided_at']}"
                        + (f" · 조건: {w['condition']}" if w["condition"] else "") + (f" · 사유: {w['note']}" if w["note"] else ""))

@@ -137,3 +137,77 @@ def render_items(st, wid: str, lines: list, evals: dict, names: dict, finds: dic
     reject = [r["rebate_id"] for r in rows if sel_of(r["rebate_id"]) == REJ]
     cond = {r["rebate_id"]: want2[r["rebate_id"]] for r in rows if sel_of(r["rebate_id"]) == COND}
     return hold, reject, cond
+
+
+DONE_COLOR = {"지급예정": "grn", "지급완료": "grn", "조건이행대기": "yel", "조건 이행 대기": "yel", "소명대기": "red",
+              "채권협의대기": "blu", "반려": "red", "승인대기": "gry"}
+MENU_OF = {"채권협의": "채권 검토", "조건이행": "채권 검토", "소명요청": "소명", "사후검토": "사후검토", "에스컬레이션": "결재", "승인": "결재"}
+
+
+def render_done(st, s, w, lines: list, names: dict, open_work) -> None:
+    """결정 뒤 화면 (시연 영상 05·08): 제출 완료 띠 → 상태(건수·금액) → 새로 생긴 업무 → 다음 할 일."""
+    st.markdown(f'<div class="h-banner" style="background:#ECFDF3;border-color:#ABEFC6;color:#05603A">'
+                f'<span class="ok" style="background:#16a34a">✓</span><div><b>결정을 제출했습니다 — {_e(w["decision"] or "")}</b>'
+                f'<div class="w-small">{_e(w["decided_at"] or "")} · {_e(w["decided_by"] or "")}'
+                + (f' · 조건: {_e(w["condition"])}' if w["condition"] else "") + (f' · 사유: {_e(w["note"])}' if w["note"] else "")
+                + '</div></div><span class="w-small" style="margin-left:auto">결정 바꾸기는 이력에 남음</span></div>',
+                unsafe_allow_html=True)
+    by = {}
+    for l in lines:
+        if l["result"] == "제외":
+            continue
+        k = (l["cstatus"] or "").strip()
+        n, a = by.get(k, (0, 0))
+        by[k] = (n + 1, a + int(l["amount"] or 0))
+    if by:
+        st.markdown('<div class="h-sec">상태</div><div class="w-tiles">' + "".join(
+            f'<div class="w-tile" style="border-top:4px solid var(--w-{DONE_COLOR.get(k.replace(" ", ""), "gry")})">'
+            f'<div class="w-small">{_e(k)}</div><div class="w-tnum w-{DONE_COLOR.get(k.replace(" ", ""), "gry")}" style="background:none">{n}건</div>'
+            f'<div class="w-small">{a:,}원</div></div>' for k, (n, a) in sorted(by.items(), key=lambda x: -x[1][0])) + '</div>',
+            unsafe_allow_html=True)
+    kids = s.q("SELECT * FROM work_item WHERE work_id != ? AND (parent_work_id=? OR (created_event=? AND ? IS NOT NULL)) ORDER BY work_id",
+               (w["work_id"], w["work_id"], w["decision_event"], w["decision_event"]))
+    st.markdown('<div class="h-sec">새로 생긴 업무 <span class="w-small" style="font-weight:400">자동으로 담당 부서에 배정 · 기한이 지나면 상위자에게</span></div>',
+                unsafe_allow_html=True)
+    if not kids:
+        st.caption("새로 생긴 업무 없음 — 이 결정으로 끝났습니다")
+    for k in kids:
+        n = s.one("SELECT COUNT(*) n FROM work_claim WHERE work_id=?", (k["work_id"],))["n"]
+        ags = [names.get(r["agency_id"], r["agency_id"]) for r in s.q(
+            "SELECT DISTINCT c.agency_id FROM work_claim l JOIN claim c ON c.rebate_id=l.rebate_id WHERE l.work_id=?", (k["work_id"],))]
+        with st.container(border=True):
+            cc = st.columns([1.2, 4.5, 1.6, 1.3, 0.9], vertical_alignment="center")
+            cc[0].markdown(f'<span class="w-chip w-blu">{_e(MENU_OF.get(k["kind"], k["kind"]))}</span>', unsafe_allow_html=True)
+            cc[1].markdown(f'<b>{_e(k["title"])}</b><div class="w-small">{n}건 · {_e(" · ".join(ags[:4]))}'
+                           + (" 외" if len(ags) > 4 else "") + (f' · 조건: {_e(k["condition"])}' if k["condition"] else "") + '</div>',
+                           unsafe_allow_html=True)
+            cc[2].markdown(f'<span class="w-small">담당</span><br>{_e(k["assignee"])}', unsafe_allow_html=True)
+            cc[3].markdown(f'<span class="w-small">기한</span><br>{_e((k["due_date"] or "-")[5:])} · {_e(k["status"])}', unsafe_allow_html=True)
+            if cc[4].button("열기", key=f"kid-{k['work_id']}"):
+                open_work(k["work_id"])
+
+
+def group_panel(st, s, members: list[str], agencies: dict, names: dict, period: str, limit: int) -> None:
+    """관련자 그룹 결재 근거 (시연 영상 06): 관계 근거 표(겹치는 값 강조) · 그룹 월 합산 막대(전결 한도선)."""
+    if len(members) < 2:
+        return
+    rows = [agencies[a] for a in members if a in agencies]
+    keys = [("representative", "대표자"), ("address", "주소"), ("bank_account", "정산계좌"), ("business_reg_no", "사업자번호")]
+    shared = {k: {v for v in [getattr(r, k) for r in rows] if [getattr(r, k) for r in rows].count(v) > 1} for k, _ in keys}
+    th = "".join(f"<th>{lab}</th>" for _, lab in keys)
+    tr = "".join("<tr><td><b>" + _e(names.get(r.agency_id, r.agency_id)) + f'</b> <span class="w-small">{r.agency_id}</span></td>'
+                 + "".join(f'<td>{"<mark>" if getattr(r, k) in shared[k] else ""}{_e(str(getattr(r, k)))}{"</mark>" if getattr(r, k) in shared[k] else ""}</td>'
+                           for k, _ in keys) + "</tr>" for r in rows)
+    links = [lab for k, lab in keys if shared[k]]
+    q = ",".join("?" * len(members))
+    months = s.q(f"SELECT period_ym, SUM(amount) amt FROM claim WHERE agency_id IN ({q}) GROUP BY period_ym ORDER BY period_ym", tuple(members))
+    top = max([m["amt"] for m in months] + [limit]) or 1
+    bars = "".join(
+        f'<div class="g-col"><div class="g-val">{m["amt"] / 10000:,.0f}</div><div class="g-bar{" now" if m["period_ym"] == period else ""}" '
+        f'style="height:{m["amt"] / top * 150:.0f}px"></div><div class="w-small">{int(m["period_ym"][5:])}월</div></div>' for m in months)
+    st.markdown(
+        f'<div class="w-card"><div class="w-card-hd"><b>관계 근거</b> <span class="w-small">이름은 다르지만 한 그룹 · 겹치는 값: {_e(", ".join(links) or "없음")}</span></div>'
+        f'<table class="g-tbl"><tr><th>대리점</th>{th}</tr>{tr}</table></div>'
+        f'<div class="w-card"><div class="w-card-hd"><b>그룹 월 합산</b> <span class="w-small">단위 만원 · 점선 = 전결 한도 {limit / 10000:,.0f}만</span></div>'
+        f'<div class="g-chart"><div class="g-limit" style="bottom:{limit / top * 150 + 22:.0f}px"><span>{limit / 10000:,.0f}만</span></div>{bars}</div></div>',
+        unsafe_allow_html=True)

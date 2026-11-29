@@ -38,6 +38,13 @@ CSS = """
 .h-row { display:flex; align-items:center; gap:12px; margin:6px 0; } .h-row > span { width:52px; }
 .h-bar { flex:1; display:flex; height:42px; border-radius:8px; overflow:hidden; }
 .h-bar > div { color:#fff; font-weight:700; display:flex; align-items:center; padding-left:12px; white-space:nowrap; overflow:hidden; font-size:.9rem; }
+.g-tbl { width:100%; border-collapse:collapse; font-size:.9rem; } .g-tbl th { background:#F1F5F9; text-align:left; padding:6px 8px; }
+.g-tbl td { padding:6px 8px; border-bottom:1px solid #e2e8f0; } .g-tbl mark { background:#FCE7F3; color:#9D174D; font-weight:700; border-radius:4px; padding:0 4px; }
+.g-chart { position:relative; display:flex; align-items:flex-end; gap:14px; height:200px; padding:0 8px; }
+.g-col { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; }
+.g-bar { width:70%; background:#F9A8D4; border-radius:4px 4px 0 0; } .g-bar.now { background:#9D174D; }
+.g-val { font-size:.8rem; color:#334155; } .g-limit { position:absolute; left:0; right:0; border-top:2px dashed #334155; }
+.g-limit span { position:absolute; left:0; top:-18px; font-size:.75rem; font-weight:700; }
 .w-head { display:flex; justify-content:space-between; align-items:center; margin:6px 0 10px; flex-wrap:wrap; gap:8px; }
 .w-steps { display:flex; align-items:center; gap:8px; font-size:0.9rem; color:#94a3b8; }
 .w-steps .on { color:#2563EB; } .w-steps .cur { color:#fff; background:#2563EB; border-radius:999px; padding:2px 10px; }
