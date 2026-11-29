@@ -22,6 +22,10 @@ CSS = """
 .w-grn { color:var(--w-grn); background:var(--w-grn-bg); } .w-blu { color:var(--w-blu); background:var(--w-blu-bg); }
 .w-gry { color:var(--w-gry); background:var(--w-gry-bg); }
 .w-title { font-size:1.15rem; font-weight:700; margin:2px 0 6px 0; }
+.w-head { display:flex; justify-content:space-between; align-items:center; margin:6px 0 10px; flex-wrap:wrap; gap:8px; }
+.w-steps { display:flex; align-items:center; gap:8px; font-size:0.9rem; color:#94a3b8; }
+.w-steps .on { color:#2563EB; } .w-steps .cur { color:#fff; background:#2563EB; border-radius:999px; padding:2px 10px; }
+.w-steps .ln { width:28px; border-top:2px solid #cbd5e1; }
 .st-key-topbar { background:#1E3A8A; border-radius:10px; padding:8px 14px; margin-bottom:6px; }
 .st-key-topbar button[role="radio"] { background:transparent !important; color:#C7D2FE !important; border:none !important; font-size:1rem; }
 .st-key-topbar button[role="radio"][aria-checked="true"] { background:#2563EB !important; color:#fff !important; border-radius:8px !important; }

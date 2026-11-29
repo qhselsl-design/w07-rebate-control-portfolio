@@ -483,6 +483,17 @@ elif page == PAGES[1]:
     final = (json.loads(pt_row["final_json"] or "{}") if pt_row and pt_row["status"] in ("AI", "저장한 답") else {})
     if final.get("decision"):
         rec_name = "AI 최종 추천"
+    if kind == WorkKind.승인 and j:  # 11/29 시연 영상 틀: 제목 + 단계 표시 + 결재 요약 3칸
+        f_cnt = {}
+        for i_ in final.get("items", []):
+            f_cnt[i_["stage"]] = f_cnt.get(i_["stage"], 0) + 1
+        st.markdown(item_view.header_html(
+            ui.readable(w["title"]),
+            [("결재 대상", f"{n}건", f"{amt:,.0f}원"),
+             ("시스템 규칙 추천", j["recommendation"], " · ".join(ui.rule_short(x) for x in ui.rule_situation(facts))[:60]),
+             ("AI 최종 추천", "건별 처리" if f_cnt and (final.get("decision") or "") in ("승인", "상신") else (final.get("decision") or "-"),
+              (f"AI 확인할 점 {sum(f_cnt.values())}건 반영" if f_cnt else "확인할 점 없음")
+              + (f" · 결재자 {final_approver(w)}" if final_approver(w) != w["assignee"] else ""))]), unsafe_allow_html=True)
     with st.container(border=True):
         # 결정하면 어떻게 되는지는 열린 작업이면 선택지 바로 아래에서 보여 준다
         st.markdown(f'<div class="w-q">{ui.esc(q)}</div>' + ("" if is_open else f'<div class="w-sub">{ui.esc(consequence)}</div>'),
@@ -518,7 +529,8 @@ elif page == PAGES[1]:
             if j.get("limits"):
                 extra += "<div><b>자료 한계</b></div><ul>" + "".join(f"<li>{md(x)}</li>" for x in j["limits"]) + "</ul>"
             short = " · ".join(ui.rule_short(x) for x in sit)
-            st.markdown(
+            ai_box = st.expander("AI 확인 결과 · 규칙 근거 (확인할 점·관련 결재 링크) — 펼쳐서 보기")  # 11/29: 요약은 위 3칸, 건별은 아래 목록
+            ai_box.markdown(
                 f'<div class="w-ai" style="border-left:4px solid #8a8a85"><details class="rb"><summary>'
                 f'<b>시스템 규칙 추천: {ui.esc(rec)}</b> <span class="w-small">{ui.esc(short)} ▸</span></summary>'
                 f'<ul>{rule_li}</ul>'
@@ -555,7 +567,7 @@ elif page == PAGES[1]:
                     links.setdefault(f_["agency"], []).append(
                         f'상대 {ui.who(other, ag_names)} → {ui.esc(ui.readable(o["title"]))} · {ui.esc(state)} · '
                         f'<a href="{href}" target="_self">{ui.esc(other_nm)} 결재 열기 →</a>')
-            st.markdown(ui.points_html(pt_row, ag_names, final, links), unsafe_allow_html=True)
+            ai_box.markdown(ui.points_html(pt_row, ag_names, final, links), unsafe_allow_html=True)
         elif j and j.get("report"):  # C4 사후검토: AI 사후검토 보고서 (원본, 수정 불가)
             rep = j["report"]
             st.markdown(
@@ -741,6 +753,22 @@ elif page == PAGES[1]:
                     parts = [f"{final_approver(w)}에게 넘어감"]
                 if decision not in ("보류", "반려"):
                     parts += ([f"건별 보류 {n_hold}곳은 소명 요청 생성"] if n_hold else []) + ([f"반려 {n_rej}곳"] if n_rej else [])
+                # 11/29 시연 영상 '결정 확인': 결정별 건수·금액 칸 + 한 줄
+                amt_of = {l_["rebate_id"]: int(l_["amount"] or 0) for l_ in lines}
+                cond_ids = [r_ for r_ in item_cond if r_ not in hold]
+                now_ids = [r_ for r_ in claim_ids if r_ not in hold and r_ not in reject and r_ not in cond_ids and r_ not in ar_wait]
+                groups = ([("승인", now_ids, "grn", "바로 지급예정")] if decision == "승인" else
+                          [("조건부 승인", [r_ for r_ in claim_ids if r_ not in hold and r_ not in reject], "yel", "조건 이행 뒤 지급")]
+                          if decision == "조건부 승인" else []) \
+                    + ([("조건부 승인", cond_ids, "yel", "건별 조건 확인 뒤 지급")] if decision == "승인" and cond_ids else []) \
+                    + ([("채권 검토", ar_wait, "yel", "채권 검토 뒤 지급")] if decision == "승인" and ar_wait else []) \
+                    + ([("건별 보류", hold, "red", "소명 요청 생성")] if hold and decision not in ("보류", "반려") else []) \
+                    + ([("반려", reject, "red", "지급하지 않음")] if reject and decision not in ("보류", "반려") else [])
+                if groups:
+                    st.markdown('<div class="w-small" style="margin-top:8px"><b>결정 확인</b></div><div class="w-tiles">' + "".join(
+                        f'<div class="w-tile"><div class="w-small">{lab}</div><div class="w-tnum w-{col}" style="background:none">{len(ids_)}건</div>'
+                        f'<div class="w-small">{sum(amt_of.get(x, 0) for x in ids_):,}원 · {why}</div></div>'
+                        for lab, ids_, col, why in groups) + '</div>', unsafe_allow_html=True)
                 st.caption("결과: " + " · ".join(parts))
             items_differ = bool(final.get("decision")) and decision not in (None, "반려", "보류") and (
                 set(hold) != set(want3) or (stage != "상신" and set(item_cond) != set(want2)))

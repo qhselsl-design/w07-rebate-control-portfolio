@@ -362,5 +362,7 @@ def render_signals(st, s, wid: str, names: dict, kind: str) -> None:
         li = "".join(f'<li><span class="w-chip {LV.get(x["level"], ("w-gry", ""))[0]}">{x["level"]}</span> '
                      f'<b>{_e(x["dept"])}</b> → {_e(x["task"])} <span class="w-small">({x["unit"]} · {x["from"]}'
                      + (" · 담당 업무 없음" if x["waiting"] else "") + ")</span></li>" for x in got)
-        st.markdown(f'<div class="w-ai"><b>자동으로 들어온 확인할 일</b> <span class="w-small">부서 신호 종합에서 · 누를 것 없음</span><ul>{li}</ul></div>',
-                    unsafe_allow_html=True)
+        hi = sum(1 for x in got if x["level"] in ("높음", "주의"))
+        with st.expander(f"자동으로 들어온 확인할 일 {len(got)}건" + (f" (주의 이상 {hi}건)" if hi else "")
+                         + " — 부서 신호 종합에서 각 부서로 전달됨 · 누를 것 없음"):
+            st.markdown(f'<ul>{li}</ul>', unsafe_allow_html=True)
