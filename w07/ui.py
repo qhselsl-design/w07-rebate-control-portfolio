@@ -22,6 +22,20 @@ CSS = """
 .w-grn { color:var(--w-grn); background:var(--w-grn-bg); } .w-blu { color:var(--w-blu); background:var(--w-blu-bg); }
 .w-gry { color:var(--w-gry); background:var(--w-gry-bg); }
 .w-title { font-size:1.15rem; font-weight:700; margin:2px 0 6px 0; }
+.st-key-topbar { background:#1E3A8A; border-radius:10px; padding:8px 14px; margin-bottom:6px; }
+.st-key-topbar button[role="radio"] { background:transparent !important; color:#C7D2FE !important; border:none !important; font-size:1rem; }
+.st-key-topbar button[role="radio"][aria-checked="true"] { background:#2563EB !important; color:#fff !important; border-radius:8px !important; }
+.st-key-topbar button[role="radio"] p { color:inherit !important; }
+.w-card { border:1px solid var(--w-line); border-radius:12px; padding:12px 14px; margin:6px 0; background:#fff; }
+.w-card-hd { font-size:1.05rem; margin-bottom:8px; }
+.w-tiles { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
+.w-tile { border:1px solid var(--w-line); border-radius:8px; padding:6px 10px; background:#fbfcfe; }
+.w-tnum { font-size:1.25rem; font-weight:700; }
+.w-bar { display:flex; height:16px; border-radius:6px; overflow:hidden; margin:4px 0; background:#eef1f6; }
+.w-exc { color:var(--w-yel); }
+.w-sig { border-top:1px solid var(--w-line); padding:6px 0; }
+.st-key-topbar .w-topdate { color:#DBEAFE; font-size:0.95rem; text-align:right; }
+.st-key-topbar [data-testid="stSelectbox"] div[data-baseweb="select"] > div { background:#93C5FD22; color:#fff; border-color:#93C5FD55; }
 .w-sub { font-size:0.95rem; opacity:0.85; }
 .w-stat { border:1px solid var(--w-line); border-radius:10px; padding:12px 16px; background:#fff; color:var(--w-ink); }
 .w-stat .l { font-size:0.9rem; color:#666; } .w-stat .n { font-size:1.8rem; font-weight:700; line-height:1.3; }

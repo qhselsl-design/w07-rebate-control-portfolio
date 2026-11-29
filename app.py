@@ -12,7 +12,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from w07 import ai, attachments, config, report, session, ui
+from w07 import ai, ar_view, attachments, config, report, session, ui
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
@@ -24,7 +24,32 @@ st.markdown(ui.CSS, unsafe_allow_html=True)
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당"]
 PAGES = ["① 대기 업무", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
          "⑤ 은행 이체 결과", "⓪ 장려금 적재·판정"]
-MENU, EXTRA = [PAGES[7]] + PAGES[:4], PAGES[4:6]  # 11/25: 적재·판정 화면을 맨 앞에
+MENU, EXTRA = [PAGES[7]] + PAGES[:4], PAGES[4:6]  # 11/25: 적재·판정 화면을 맨 앞에 (11/29 위쪽 메뉴로 바뀜, 아래 TOP)
+# 11/29 시연 영상 틀: 위쪽 메뉴 6개. 작업 화면(②)은 메뉴별로 작업 종류를 나눠 보여 준다. 화면 이름 '채권 검토'(코드 이름 채권협의)
+TOP = ["업무 요약", "결재", "소명", "채권 검토", "사후검토", "이력"]
+SUBS = {"업무 요약": [("오늘 업무", PAGES[0]), ("적재·판정", PAGES[7])],
+        "소명": [("소명 업무", PAGES[1]), ("회신·정정 입력", PAGES[2])],
+        "이력": [("이력", PAGES[4]), ("장려금 조회", PAGES[3]), ("지급 (은행 이체 결과)", PAGES[6]), ("원천 데이터", PAGES[5])]}
+
+
+def top_of_work(w) -> str:
+    """작업이 어느 위쪽 메뉴에 속하나."""
+    k = WorkKind(w["kind"])
+    if k == WorkKind.채권협의 or (k == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK):
+        return "채권 검토"
+    return {WorkKind.소명요청: "소명", WorkKind.사후검토: "사후검토"}.get(k, "결재")
+
+
+def top_of(page: str, work: str | None = None) -> str:
+    if page == PAGES[1]:
+        try:
+            return top_of_work(s.work(work)) if work else st.session_state.get("top", "결재")
+        except Exception:  # noqa: BLE001
+            return "결재"
+    for t_, subs in SUBS.items():
+        if page in [p_ for _, p_ in subs]:
+            return t_
+    return "업무 요약"
 # 소명 질문을 화면에 보일 때 쓰는 열린 문장 (대리점·입금 번호 없이). 대리점 요청서에는 config.INQUIRY_QUESTIONS의 구체 문장이 나간다
 GENERIC_Q = {"관계": "대표자·주소·정산계좌 등 정보를 함께 쓰는 사유",
              "입금계좌": "입금이 다른 대리점 정산계좌에서 이루어진 사유",
@@ -92,7 +117,7 @@ def ai_of(s, wid: str):
 def go(page: str, **state) -> None:
     """화면 이동. 메뉴 위젯이 이미 그려진 뒤에는 page 값을 바꿀 수 없으므로
     이동할 곳을 적어 두고 다음 실행 맨 앞(위젯을 그리기 전)에 반영한다."""
-    st.session_state._goto = {**({"extra": page} if page in EXTRA else {"page": page, "extra": None}),
+    st.session_state._goto = {"page": page, "extra": None, "top": top_of(page, state.get("work")),
                               **({} if page == PAGES[2] else {"reply_focus": False, "fix_done": False}), **state}
     st.rerun()
 
@@ -223,49 +248,50 @@ if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work
     qp = st.query_params
     if qp.get("page", "").isdigit() and 1 <= int(qp["page"]) <= len(PAGES):
         st.session_state.page = PAGES[int(qp["page"]) - 1]
-    if st.session_state.page in EXTRA:
-        st.session_state.extra, st.session_state.page = st.session_state.page, PAGES[0]
     if qp.get("role") in ROLES:
         st.session_state.role = qp["role"]
     if qp.get("work"):
         st.session_state.work = qp["work"]
     if qp.get("scene") in SCENE_TEXT:
         st.session_state.scene = qp["scene"]
+    st.session_state.top = top_of(st.session_state.page, st.session_state.get("work"))
     st.session_state._qp_done = True
 
-# ------------------------------------------------------------------ 사이드바
+# ------------------------------------------------------------------ 위쪽 띠 (11/29 시연 영상 틀)
+st.session_state.setdefault("top", top_of(st.session_state.page, st.session_state.get("work")))
+
+
+def _top_changed() -> None:
+    t_ = st.session_state.get("top") or "업무 요약"
+    st.session_state.top = t_
+    st.session_state.page = SUBS[t_][0][1] if t_ in SUBS else PAGES[1]
+    st.session_state.update(extra=None, reply_focus=False, fix_done=False)
+    st.session_state.pop("work", None)
+
+
+with st.container(key="topbar"):
+    tb = st.columns([7.2, 1.3, 1.7], vertical_alignment="center")
+    tb[0].segmented_control("메뉴", TOP, key="top", label_visibility="collapsed", on_change=_top_changed)
+    tb[1].markdown(f'<div class="w-topdate">{today:%m-%d} ({"월화수목금토일"[today.weekday()]})</div>', unsafe_allow_html=True)
+    role = tb[2].selectbox("역할", ROLES, key="role", label_visibility="collapsed")
+top = st.session_state.get("top") or "업무 요약"
+mine = [w for w in s.open_works() if w["assignee"] == role]
+if top in SUBS:  # 하위 화면 (업무 요약: 오늘 업무·적재·판정 / 소명: 업무·입력 / 이력: 이력·조회·지급·원천)
+    labels = [x for x, _ in SUBS[top]]
+    cur_sub = next((x for x, p_ in SUBS[top] if p_ == st.session_state.page), labels[0])
+    pick = st.segmented_control("화면", labels, default=cur_sub, key=f"sub-{top}", label_visibility="collapsed")
+    if pick and pick != cur_sub:
+        st.session_state.page = dict(SUBS[top])[pick]
+        st.session_state.pop("work", None)
+        st.rerun()
+    if not pick:
+        st.session_state.page = dict(SUBS[top])[cur_sub]
+else:
+    st.session_state.page = PAGES[1]
+page = st.session_state.page
+
+# ------------------------------------------------------------------ 사이드바 (시연 도구만)
 with st.sidebar:
-    st.markdown("### 👤 접속 사용자")
-    role = st.selectbox("역할", ROLES, key="role", label_visibility="collapsed")
-    mine = [w for w in s.open_works() if w["assignee"] == role]
-    st.caption(f"대기 업무 **{len(mine)}건**")
-    side_names = {a_.agency_id: a_.name for a_ in session.dataset().agencies}
-    for w in mine[:6]:
-        if st.button(ui.short_title(w, side_names), key=f"mine-{w['work_id']}", width="stretch",
-                     help=ui.readable(w["title"])):
-            go(PAGES[1], work=w["work_id"])
-    # 11/24: 주요 기능이 아니라 접어 둔다 — 우리 부서가 처리한 일 / 다른 부서 일(열람)
-    all_w = s.q("SELECT * FROM work_item ORDER BY work_id")
-    done_mine = [w for w in all_w if w["assignee"] == role and WorkStatus(w["status"]) not in OPEN_WORK]
-    others = [w for w in all_w if w["assignee"] != role]
-    with st.expander(f"완료 업무 {len(done_mine)} · 타 부서 업무 {len(others)}"):
-        t1, t2 = st.tabs(["완료 업무", "타 부서 업무 (열람)"])
-        for tab, rows_, tag in ((t1, done_mine, "done"), (t2, others, "oth")):
-            with tab:
-                if not rows_:
-                    st.caption("없습니다.")
-                for x in rows_:
-                    lab = ui.short_title(x, side_names) + ("" if tag == "done" else f" · {x['assignee']}")
-                    if st.button(lab, key=f"{tag}-{x['work_id']}", width="stretch",
-                                 help=f"{ui.readable(x['title'])} [{x['status']}]"):
-                        go(PAGES[1], work=x["work_id"])
-    st.divider()
-    menus = MENU + ROLE_MENU.get(role, [])
-    if st.session_state.page not in menus:
-        st.session_state.page = PAGES[0]
-    menu = st.radio("메뉴", menus, key="page", on_change=lambda: st.session_state.update(extra=None, reply_focus=False, fix_done=False))
-    page = st.session_state.get("extra") or menu
-    st.divider()
     st.markdown("### 📅 업무일")
     st.markdown(f"## {today:%Y-%m-%d} ({'월화수목금토일'[today.weekday()]})")
     nxt = add_bdays(today, 1)
@@ -297,25 +323,11 @@ with st.sidebar:
         moved = session.reset()
         st.session_state.flash = ("ok", session.Effects("초기화"), "처음 상태로" + (f" · 보관 {moved.name}" if moved else ""))
         go(PAGES[0], scene="표지", role="영업지원팀", **{"reset-sure": False})
-    st.divider()
-    with st.expander("🗂 기록·근거 (관리·감사용)", expanded=page in EXTRA):
-        st.caption("매일 쓰는 화면은 아니지만, 누가 언제 무엇을 했는지와 원본을 어떻게 읽는지 확인할 때 엽니다.")
-        for x in EXTRA:
-            if st.button(("▸ " if page == x else "") + x, key=f"extra-{x}", width="stretch"):
-                go(x)
-        if page in EXTRA and st.button("← 메뉴 화면으로", width="stretch"):
-            go(menu)
 
-# ------------------------------------------------------------------ 머리
-head = st.columns([3, 2])
-with head[0]:
-    st.markdown("#### 🧾 W07 판매장려금 지급통제")
-    if page != PAGES[2]:  # ③ 사건 입력은 화면 질문 줄이 없어 제목 아래 빈 줄을 뺀다 (11/23)
-        st.caption("&nbsp;")
-with head[1]:
-    text = SCENE_TEXT[scene]
-    if text and scene != "표지":  # 11/24: 표지 장면 설명 상자는 화면에 띄우지 않는다
-        st.info(f"**{scene}**  \n{text}")
+# ------------------------------------------------------------------ 머리 (장면 안내만)
+text = SCENE_TEXT[scene]
+if text and scene != "표지":  # 11/24: 표지 장면 설명 상자는 화면에 띄우지 않는다
+    st.info(f"**{scene}**  \n{text}")
 show_flash()
 
 # ------------------------------------------------------------------ ① 오늘 할 일 (시안 1)
@@ -396,12 +408,17 @@ elif page == PAGES[1]:
         st.stop()
     # 11/24: 선택 상자에는 지금 부서가 할 일(열린 작업)만. 처리한 일·다른 부서 일은 아래 접힌 칸에서 연다
     role_now = st.session_state.get("role")
-    ids = [w["work_id"] for w in works if w["assignee"] == role_now and WorkStatus(w["status"]) in OPEN_WORK]
+    in_menu = [w for w in works if top_of_work(w) == top]  # 11/29 위쪽 메뉴별 작업 종류
+    ids = [w["work_id"] for w in in_menu if w["assignee"] == role_now and WorkStatus(w["status"]) in OPEN_WORK]
     cur = st.session_state.get("work")
     if cur in all_ids and cur not in ids:
         ids = [cur] + ids  # 링크·접힌 칸에서 연 작업은 맨 위에 함께 보인다
     if not ids:
-        ids = [all_ids[0]]
+        if not in_menu:
+            st.info(f"'{top}' 작업이 아직 없습니다.")
+            st.stop()
+        st.caption(f"{role_now}의 '{top}' 대기 업무가 없습니다. 아래는 이 메뉴의 다른 작업입니다(열람).")
+        ids = [w["work_id"] for w in in_menu]
     if st.session_state.get("work") not in ids:
         st.session_state.work = ids[0]
     by_id = {w["work_id"]: w for w in works}
@@ -596,6 +613,7 @@ elif page == PAGES[1]:
                 st.caption(f"근거 규칙 {', '.join(j['rules'])} · 검사 규칙 {v['prompt_version']} · AI 기록 {r['ai_id']} · "
                            f"입력 기록 {r['input_key']} · 신뢰도는 AI 자기 평가가 아니라 검사 결과로 코드가 계산")
 
+        ar_view.render_signals(st, s, wid, ag_names, kind.value)  # 11/29 부서 신호 종합 · 자동으로 들어온 확인할 일
         if d.get("불인정"):  # G40: 소명 불인정 결과·사유 (결재권자가 보고 다시 정함)
             st.markdown('<div class="w-ai" style="border-left:4px solid #c0392b"><b>소명 불인정으로 돌아온 건</b><ul>'
                         + "".join(f'<li>{ui.esc(r)} — {ui.esc(x["소명"])} 불인정 ({ui.esc(x["날짜"])}): {ui.esc(x["사유"] or "")}'
@@ -628,7 +646,13 @@ elif page == PAGES[1]:
                         f'<div>사유: {ui.esc(h.get("사유") or "")}</div><div>확인할 내용: {ui.esc(h.get("확인할 내용", ""))}</div>'
                         f'<div class="w-small">{ui.esc(h.get("결정자", ""))} · {ui.esc(h.get("날짜", ""))} · 소명 {ui.esc(", ".join(h.get("소명", [])))}</div></div>',
                         unsafe_allow_html=True)
-        if is_open and not allowed_decisions(w):  # 사후검토·보류: 회신을 기다리는 단계
+        def _ar_submit(payload: dict, reason: str) -> None:
+            do_submit(EventType.작업결정, payload, f"work_item#{payload['work_id']}", reason)
+        if kind == WorkKind.채권협의 and is_open and d.get("단계") != "확인 대기":  # 11/29 채권 검토 (대리점별 결정)
+            ar_view.render_ar_review(st, s, w, d, role, ag_names, _ar_submit)
+        elif kind == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK and is_open:  # 11/29 회수 계획 확인
+            ar_view.render_plan_check(st, s, w, d, role, ag_names, _ar_submit, today)
+        elif is_open and not allowed_decisions(w):  # 사후검토·보류: 회신을 기다리는 단계
             st.info("지금은 결정할 단계가 아닙니다. " + ("소명 회신이 끝나면 같은 결재자에게 다시 돌아옵니다." if stage == "보류"
                                                     else "관계 확인 회신이 오면 영업임원 결정 단계로 넘어갑니다."))
         elif is_open:

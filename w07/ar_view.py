@@ -1,0 +1,269 @@
+"""채권 검토 화면 (11/29, 시연 영상 틀 · docs/발표/시연화면 채권검토_*.png 시안).
+
+화면은 판단하지 않는다: 채권 카드·추천·전달은 처리기(workflow·arcard·signals)가 만든 저장값을 읽고,
+결정은 사건(작업결정)으로 넘긴다. 거부·사유 검사·한도 검사는 모두 처리기가 한다.
+- render_ar_review: 채권 검토(코드 이름 채권협의) — 대리점별 카드 + 결정(추천으로 미리 채움) + 보류 사유 + 대사 확인
+- render_plan_check: 정상 건 회수 계획 확인(조건 이행) — 회수 계획 카드 + 금액·날짜(추천으로 미리 채움) + 대사 확인
+- render_signals: 부서 신호 종합 (결재 화면) / 다른 결재에서 자동으로 들어온 할 일 (모든 작업)
+"""
+from __future__ import annotations
+
+import json
+from datetime import date
+from html import escape as _e
+
+from . import arcard, signals
+
+LV = {"높음": ("w-red", "● 종합 높음"), "주의": ("w-yel", "● 종합 주의"), "낮음": ("w-gry", "낮음")}
+CHOICES = ["전액 상계", "일부 상계", "그대로 지급", "회수 계획 확인 후 지급", "보류"]
+HOLD_TYPES = ["회수 계획 대기", "입금 확인 중", "금액 다툼", "기타"]
+
+
+def _man(n) -> str:
+    return f"{int(n or 0):,}"
+
+
+def _latest(s, wid: str):
+    row = s.one("SELECT facts_json, result_json, status, model FROM ai_arcard WHERE work_id=? ORDER BY card_id DESC LIMIT 1", (wid,))
+    if not row:
+        return [], {}, None
+    return json.loads(row["facts_json"]), {r["단위"]: r for r in json.loads(row["result_json"])}, row
+
+
+def _unit_title(c: dict, names: dict) -> str:
+    if c["단위"].startswith("G-"):
+        mem = " · ".join(f'{_e(names.get(a, a))} <span class="w-small">{a.replace("-", "‑")}</span>' for a in c["대리점"])
+        return f'<b>{c["단위"]} 관련자 그룹</b> <span class="w-small">{mem}</span>'
+    a = c["대리점"][0]
+    return f'<b>{_e(names.get(a, a))}</b> <span class="w-small">{a.replace("-", "‑")}</span>'
+
+
+def card_html(c: dict, rec: dict, names: dict, todo: list | None = None) -> str:
+    """채권 카드 한 장 (지표 타일 · 연령분석 막대 · AI 브리핑 · 예외)."""
+    lv = c.get("부서 신호 종합")
+    pill = f'<span class="w-chip {LV[lv][0]}">{LV[lv][1]}</span>' if lv in ("높음", "주의") else ""
+    est = c.get("추정 90일 초과 잔액")
+    tiles = [("미회수 잔액", _man(c["미회수 잔액"]), f'채권 {c["채권 건수"]}건'),
+             ("90일 초과", _man(c["90일 초과 잔액"]), f'장기연체율 {c["장기연체율%"]}%' + (f" · 7/1 이후 추정 {_man(est)}" if est is not None else "")),
+             ("연체율", f'{c["연체율%"]}%', "만기 지난 잔액 비중"), ("회수율", f'{c["회수율%"]}%', "청구 대비 회수")]
+    if c.get("용도") == "회수 계획":
+        r = c["회수 계획 추천"]
+        tiles[1] = ("회수 계획 추천", _man(r["금액"]), f'{r["날짜"]}까지 · {r["근거"]}')
+    th = "".join(f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{b}</div><div class="w-small">{_e(x)}</div></div>'
+                 for a, b, x in tiles)
+    tot = sum(c["연령분석"].values()) or 1
+    cols = {"만기 전": "#cbd5e1", "1~30": "#93c5fd", "31~60": "#fcd34d", "61~90": "#fb923c", "90 초과": "#f87171"}
+    bar = "".join(f'<div title="{k} {_man(v)}" style="width:{v / tot * 100:.1f}%;background:{cols[k]}"></div>'
+                  for k, v in c["연령분석"].items() if v)
+    legend = " · ".join(f'{k} {_man(v)}' for k, v in c["연령분석"].items() if v)
+    brief = "".join(f"<li>{_e(x)}</li>" for x in (rec or {}).get("브리핑", []))
+    src = (rec or {}).get("출처", "")
+    ex = "".join(f'<li class="w-exc">{_e(e["사실"])}</li>' for e in c.get("예외", []))
+    return (f'<div class="w-card"><div class="w-card-hd">{_unit_title(c, names)} {pill}</div>'
+            f'<div class="w-tiles">{th}</div>'
+            f'<div class="w-small" style="margin-top:6px">연령분석 (기준일 {c["기준일"]}) · 맞출 지급일 {c["맞출 지급일"]}</div>'
+            f'<div class="w-bar">{bar}</div><div class="w-small">{legend}</div>'
+            f'<div class="w-ai" style="margin-top:8px"><b>AI 브리핑</b> <span class="w-small">{_e(src)} · 참고용 · 확정은 채권관리팀</span>'
+            f'<ul>{brief}</ul>' + (f'<div class="w-small"><b>예외</b></div><ul>{ex}</ul>' if ex else "")
+            + (f'<div class="w-small"><b>부서 신호 종합에서 온 할 일</b> ' + " · ".join(_e(x) for x in todo) + '</div>' if todo else "")
+            + '</div></div>')
+
+
+def _details(st, c: dict, names: dict, key: str) -> None:
+    """접어 두는 근거: 채권·입금·대사·장려금 이력·7/1 이후 입금·회수 계획·보류 정리·대리점별."""
+    with st.expander("근거 자세히 (채권·입금·대사·장려금 이력)", expanded=False):
+        import pandas as pd
+        st.dataframe(pd.DataFrame([{"채권": r["채권"], "대리점": names.get(r["대리점"], r["대리점"]), "만기일": r["만기일"],
+                                    "청구액": _man(r["청구액"]), "잔액": _man(r["잔액"]), "연체일": r["연체일"],
+                                    "지급일 기준": r["지급일 기준 연체일"] or "-", "대사": r["대사"] or "", "확인": r.get("확인 결과") or ""}
+                                   for r in c["채권"]]), hide_index=True, width="stretch")
+        st.caption(f'입금 기록 {len(c["입금 기록"])}건 · {c["입금 안내"]}')
+        if c["입금 기록"]:
+            st.dataframe(pd.DataFrame(c["입금 기록"]), hide_index=True, width="stretch")
+        dd = c["대사 차이"]
+        st.caption(f'대사 차이 {dd["건수"]}건 (입금 기록 없음 {dd["입금 기록 없음"]}) · 날짜 안 맞는 입금 {len(dd["날짜 안 맞는 입금"])}건'
+                   + (f' · 확인됨 {len(dd["확인됨"])}건' if dd.get("확인됨") else ""))
+        if c.get("7/1 이후 입금"):
+            st.markdown("**7/1 이후 입금 (추정 반영)**  \n" + "  \n".join(
+                f'{x["입금"]} {x["입금일"]} {_man(x["금액"])}원 → ' + ", ".join(f'{p["채권"]} {_man(p["금액"])}' for p in x["반영"])
+                for x in c["7/1 이후 입금"]))
+            st.caption(c.get("추정 안내", ""))
+        if c.get("회수 계획"):
+            st.markdown("**지난 회수 계획 이행**  \n" + "  \n".join(
+                f'{p["업무"]}: {_man(p["금액"])}원 {p["날짜"]}까지 · 입금 {_man(p["입금 합"])}원 → **{p["상태"]}**' for p in c["회수 계획"]))
+        if c.get("보류 정리"):
+            h = c["보류 정리"]
+            st.markdown(f'**보류 정리** — {h["유형"]} · 해제 조건: {h["해제 조건"]} · 기한 {h["기한"]}  \n'
+                        f'그동안 들어온 입금: ' + (", ".join(f'{x["입금"]} {_man(x["금액"])}원' for x in h["그동안 들어온 입금"]) or "없음")
+                        + f'  \n확인 결과: **{h["확인 결과"]}**')
+        if c.get("대리점별"):
+            st.dataframe(pd.DataFrame([{"대리점": names.get(m["대리점"], m["대리점"]), "미회수": _man(m["미회수"]),
+                                        "90일 초과": _man(m["90일 초과"]), "회수율": f'{m["회수율%"]}%'} for m in c["대리점별"]]),
+                         hide_index=True, width="stretch")
+        st.caption("장려금 이력: " + " · ".join(f'{h["월"][5:]}월 {_man(h["장려금"])}({h["원본 상태"]})' for h in c["장려금 이력"]))
+
+
+def _recon_inputs(st, c: dict, pre: dict, key: str) -> dict[str, str]:
+    """확인할 대사 → 결과 고르기 (AI 원인 후보로 미리 채움). 결과: {키: '결과[ 대상 채권]'}."""
+    out = {}
+    items = c.get("확인할 대사", [])
+    if not items:
+        return out
+    st.markdown('<div class="w-small"><b>대사 확인</b> — 원본은 그대로, 결과만 기록 · 다르게 고르면 사유</div>', unsafe_allow_html=True)
+    for it in items:
+        p = pre.get(it["키"], {"결과": "추가 확인", "대상 채권": ""})
+        cc = st.columns([3, 2, 2], vertical_alignment="center")
+        cc[0].markdown(f'<span class="w-small">{it["키"]} · {_e(it["종류"])}<br>{_e(it["내용"])}</span>', unsafe_allow_html=True)
+        res = cc[1].selectbox("결과", arcard.RECON_RESULTS, index=arcard.RECON_RESULTS.index(p["결과"]),
+                              key=f"rc-{key}-{it['키']}", label_visibility="collapsed")
+        tgt = ""
+        if res == "연결 오류" and it["키"].startswith("DP-"):
+            cands = it.get("후보 채권") or []
+            tgt = cc[2].selectbox("맞는 채권", cands or ["(후보 없음)"], key=f"rct-{key}-{it['키']}", label_visibility="collapsed")
+            tgt = "" if tgt.startswith("(") else tgt
+        elif res != p["결과"]:
+            cc[2].markdown('<span class="w-chip w-yel">추천과 다름</span>', unsafe_allow_html=True)
+        else:
+            cc[2].markdown('<span class="w-chip w-gry">AI 추천과 같음</span>', unsafe_allow_html=True)
+        out[it["키"]] = res + (f" {tgt}" if tgt else "")
+    return out
+
+
+def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
+    """채권 검토 결정 화면 (대리점별 결정). submit(payload) 은 작업결정 사건을 넘긴다."""
+    wid = w["work_id"]
+    cards, recs, row = _latest(s, wid)
+    if not cards:
+        st.info("채권 카드가 아직 없습니다.")
+        return
+    stage = d.get("단계")
+    head = (f'<b>재검토</b> — 보류 뒤 다시 정하는 단계입니다. 보류는 다시 고를 수 없습니다. 확인 결과: {_e(d.get("확인 결과", ""))}'
+            if stage == "재검토" else "대리점별(관련자 그룹은 그룹 한 번)로 정합니다. 결정 칸은 AI 추천으로 미리 채웠고, 다르게 고르면 사유가 필요합니다.")
+    st.markdown(f'<div class="w-ai">{head}<div class="w-small">기한 {w["due_date"]} · 상계는 채권 파일 잔액 기준 · 상계액은 송금에서 빠짐 · '
+                f'AI {_e(row["status"])}</div></div>', unsafe_allow_html=True)
+    pre_rc = s.processor.recon_prefill(wid)
+    todo = {}
+    for x in signals.deliveries(s, wid):
+        todo.setdefault(x["unit"], []).append(x["task"])
+    important = [c for c in cards if c["예외"] or c.get("부서 신호 종합") == "높음" or c.get("보류 정리")]
+    rest = [c for c in cards if c not in important]
+    plan, holds, rcs = {}, {}, {}
+    choices = [x for x in CHOICES if not (stage == "재검토" and x == "보류")]
+
+    def unit_form(c, compact=False):
+        k = c["단위"]
+        rec = recs.get(k, {})
+        if not compact:
+            st.markdown(card_html(c, rec, names, todo.get(k)), unsafe_allow_html=True)
+            _details(st, c, names, f"{wid}-{k}")
+        cc = st.columns([2.2, 1.6, 3], vertical_alignment="center")
+        default = rec.get("추천", "전액 상계")
+        if default not in choices:
+            default = "전액 상계"
+        if compact:
+            cc[0].markdown(_unit_title(c, names) + f' <span class="w-small">장려금 {_man(c["장려금"])} · 90일 초과 {_man(c["90일 초과 잔액"])}</span>',
+                           unsafe_allow_html=True)
+            sel = cc[1].selectbox("결정", choices, index=choices.index(default), key=f"arsel-{wid}-{k}", label_visibility="collapsed")
+        else:
+            sel = cc[0].selectbox("결정", choices, index=choices.index(default), key=f"arsel-{wid}-{k}")
+        amt = None
+        if sel == "일부 상계":
+            amt = cc[1 if not compact else 2].number_input("상계액(원)", min_value=1, max_value=max(1, c["상계가능"] - 1),
+                                                         value=int(rec.get("금액") or max(1, c["상계가능"] // 2)) if rec.get("추천") == "일부 상계" else max(1, c["상계가능"] // 2),
+                                                         step=10000, key=f"aramt-{wid}-{k}")
+        send = c["장려금"] - (c["상계가능"] if sel == "전액 상계" else (amt or 0) if sel == "일부 상계" else 0)
+        info = (f'상계 {_man(c["상계가능"] if sel == "전액 상계" else (amt or 0) if sel == "일부 상계" else 0)} → 송금 <b>{_man(0 if sel == "보류" else send)}원</b>'
+                + (' · <span class="w-chip w-yel">대리점 상계 통지 필요</span>' if sel in ("전액 상계", "일부 상계") else "")
+                + (' · <span class="w-chip w-yel">AI 추천과 다름</span>' if sel != default or (sel == "일부 상계" and amt != rec.get("금액")) else ""))
+        (cc[2] if not compact else st).markdown(f'<span class="w-small">{info}</span>', unsafe_allow_html=True)
+        if sel == "보류":
+            hc = st.columns([1.3, 3])
+            ht = hc[0].selectbox("보류 사유 유형", HOLD_TYPES, key=f"arht-{wid}-{k}")
+            hcond = hc[1].text_input("해제 조건 (필수)", key=f"arhc-{wid}-{k}", placeholder="예: 미입금 채권 입금 여부 확인")
+            holds[k] = f"{ht}:{hcond}"
+        plan[k] = sel + (f" {amt}" if sel == "일부 상계" else "")
+        if not compact:
+            rcs.update(_recon_inputs(st, c, pre_rc, f"{wid}-{k}"))
+            st.divider()
+
+    st.markdown(f"#### 확인할 곳 {len(important)}단위")
+    for c in important:
+        unit_form(c)
+    if rest:
+        with st.expander(f"나머지 {len(rest)}단위 — 예외 없음 · AI 추천(전액 상계)으로 미리 채움 · 펼쳐서 하나씩 바꿀 수 있음"):
+            for c in rest:
+                unit_form(c, compact=True)
+                rcs.update({x["키"]: (pre_rc.get(x["키"]) or {}).get("결과", "추가 확인")
+                            + (f' {pre_rc[x["키"]]["대상 채권"]}' if (pre_rc.get(x["키"]) or {}).get("대상 채권") else "")
+                            for x in c.get("확인할 대사", [])})
+    note = st.text_input("사유 (추천과 다르게 고르거나 보류했으면 필수)", key=f"arnote-{wid}")
+    n_off = sum(1 for v in plan.values() if v.startswith(("전액", "일부")))
+    st.caption(f"상계 {n_off}단위 · 보류 {len(holds)}단위 · 대사 확인 {len(rcs)}건 기록 · 결과는 원래 결재 화면과 이력에 남습니다")
+    if st.button("검토 완료 제출 →", type="primary", key=f"arsubmit-{wid}", disabled=role != w["assignee"]):
+        submit({"work_id": wid, "decision": "대리점별 결정", "decided_by": role, "items": "", "condition": "", "note": note,
+                "checked": "", "opinion": "", "agency_plan": ";".join(f"{k}={v}" for k, v in plan.items()),
+                "holds": ";".join(f"{k}={v}" for k, v in holds.items()),
+                "recon_checks": ";".join(f"{k}={v}" for k, v in rcs.items())},
+               f"{wid} 대리점별 결정 ({role}, 화면)")
+    if role != w["assignee"]:
+        st.caption(f"담당은 {w['assignee']}입니다. 오른쪽 위에서 역할을 바꾸세요.")
+
+
+def render_plan_check(st, s, w, d: dict, role: str, names: dict, submit, today: date) -> None:
+    """정상 건 회수 계획 확인 (조건 이행, 채권관리팀)."""
+    wid = w["work_id"]
+    cards, recs, row = _latest(s, wid)
+    st.markdown('<div class="w-ai">정상 건이지만 지급일에는 90일을 넘거나 미회수가 큰 곳입니다. <b>상계 대상이 아니고</b>, '
+                '회수 계획을 확인한 뒤 장려금을 그대로 지급합니다. 회수 계획은 추천으로 미리 채웠고 다르면 사유가 필요합니다.</div>',
+                unsafe_allow_html=True)
+    rcs = {}
+    pre_rc = s.processor.recon_prefill(wid)
+    for c in cards:
+        st.markdown(card_html(c, recs.get(c["단위"], {}), names), unsafe_allow_html=True)
+        _details(st, c, names, f"{wid}-{c['단위']}")
+        rcs.update(_recon_inputs(st, c, pre_rc, f"{wid}-{c['단위']}"))
+    pre = s.processor.plan_prefill(wid)
+    amt0, day0 = (pre.split("@") + [""])[:2] if pre else ("0", today.isoformat())
+    dec = st.radio("결정", ["이행", "미이행"], horizontal=True, key=f"pcdec-{wid}")
+    plan_txt = ""
+    if dec == "이행":
+        cc = st.columns(2)
+        amt = cc[0].number_input("회수 계획 금액(원)", min_value=1, value=max(1, int(amt0 or 1)), step=100000, key=f"pcamt-{wid}")
+        day = cc[1].date_input("회수 날짜까지", value=date.fromisoformat(day0) if day0 else today, min_value=today, key=f"pcday-{wid}")
+        plan_txt = f"{amt}@{day.isoformat()}"
+        st.caption("AI 추천과 같음" if plan_txt == pre else f"추천({pre})과 다름 → 사유 필요")
+    else:
+        st.caption("회수 계획을 받지 못함 → 지급하지 않고 결재자에게 새 승인 작업이 생깁니다(R10)")
+    note = st.text_input("사유 / 확인 내용", key=f"pcnote-{wid}")
+    if st.button("확인 제출 →", type="primary", key=f"pcsubmit-{wid}", disabled=role != w["assignee"]):
+        submit({"work_id": wid, "decision": dec, "decided_by": role, "items": "", "condition": "", "note": note,
+                "checked": "", "opinion": "", "recovery_plan": plan_txt,
+                "recon_checks": ";".join(f"{k}={v}" for k, v in rcs.items())}, f"{wid} 회수 계획 확인 {dec} ({role}, 화면)")
+
+
+def render_signals(st, s, wid: str, names: dict, kind: str) -> None:
+    """결재 화면: 부서 신호 종합(주의 이상) · 모든 작업: 다른 결재에서 자동으로 들어온 할 일."""
+    if kind == "승인":
+        row = s.one("SELECT result_json, facts_json, status FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
+        if row:
+            res = [u for u in json.loads(row["result_json"]) if u["level"] != "낮음"]
+            facts = {u["unit"]: u for u in json.loads(row["facts_json"])["단위"]}
+            if res:
+                body = ""
+                for u in sorted(res, key=lambda u: (u["level"] != "높음", u["unit"]))[:6]:
+                    f = facts[u["unit"]]
+                    who = _unit_title({"단위": u["unit"], "대리점": f["members"]}, names)
+                    depts = " · ".join(f'<span class="w-chip w-gry">{d}</span>' for d, ls in f["cards"].items() if any(l["notable"] for l in ls))
+                    body += (f'<div class="w-sig"><div>{who} <span class="w-chip {LV[u["level"]][0]}">{LV[u["level"]][1]}</span> {depts}</div>'
+                             f'<div class="w-small">{_e(u["why"])}</div></div>')
+                st.markdown(f'<div class="w-ai"><b>부서 신호 종합</b> <span class="w-small">AI {_e(row["status"])} · 부서별 사실을 함께 본 판단 · 참고용</span>'
+                            f'{body}</div>', unsafe_allow_html=True)
+    if kind == "채권협의":  # 채권 검토는 대리점 카드 안에 보여 준다 (목록이 길어짐)
+        return
+    got = [x for x in signals.deliveries(s, wid)]
+    if got:
+        li = "".join(f'<li><span class="w-chip {LV.get(x["level"], ("w-gry", ""))[0]}">{x["level"]}</span> '
+                     f'<b>{_e(x["dept"])}</b> → {_e(x["task"])} <span class="w-small">({x["unit"]} · {x["from"]}'
+                     + (" · 담당 업무 없음" if x["waiting"] else "") + ")</span></li>" for x in got)
+        st.markdown(f'<div class="w-ai"><b>자동으로 들어온 확인할 일</b> <span class="w-small">부서 신호 종합에서 · 누를 것 없음</span><ul>{li}</ul></div>',
+                    unsafe_allow_html=True)
