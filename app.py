@@ -36,13 +36,14 @@ st.container.n = 0  # 실행마다 같은 순서로 같은 key
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당"]
 PAGES = ["① 대기 업무", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
-         "⑤ 은행 이체 결과", "⓪ 장려금 적재·판정"]
+         "⑤ 은행 이체 결과", "⓪ 장려금 적재·판정", "거래처 증감표"]
 MENU, EXTRA = [PAGES[7]] + PAGES[:4], PAGES[4:6]  # 11/25: 적재·판정 화면을 맨 앞에 (11/29 위쪽 메뉴로 바뀜, 아래 TOP)
 # 11/29 시연 영상 틀: 위쪽 메뉴 6개. 작업 화면(②)은 메뉴별로 작업 종류를 나눠 보여 준다. 화면 이름 '채권 검토'(코드 이름 채권협의)
 TOP = ["업무 요약", "결재", "소명", "채권 검토", "사후검토", "이력"]
 SUBS = {"업무 요약": [("오늘 업무", PAGES[0]), ("적재·판정", PAGES[7])],
         "소명": [("소명 업무", PAGES[1]), ("회신·정정 입력", PAGES[2])],
-        "이력": [("이력", PAGES[4]), ("장려금 조회", PAGES[3]), ("지급 (은행 이체 결과)", PAGES[6]), ("원천 데이터", PAGES[5])]}
+        "이력": [("이력", PAGES[4]), ("장려금 조회", PAGES[3]), ("지급 (은행 이체 결과)", PAGES[6]),
+               ("거래처 증감표", PAGES[8]), ("원천 데이터", PAGES[5])]}
 
 
 def top_of_work(w) -> str:
@@ -1423,6 +1424,11 @@ elif page == PAGES[4]:
         st.dataframe(pd.DataFrame([dict(x) for x in ev]).rename(columns={
             "event_id": "사건", "event_type": "종류", "occurred_at": "발생일", "received_at": "접수일",
             "effective_from": "적용일", "source": "출처", "reason": "생성 이유"}), hide_index=True, width="stretch")
+
+# ------------------------------------------------------------------ 거래처 증감표 (11/29)
+elif page == PAGES[8]:
+    from w07 import rollforward
+    rollforward.render(st, s, session.dataset(), ui.NAMES, ui.glabel)
 
 # ------------------------------------------------------------------ ⑥ 원천 데이터
 elif page == PAGES[5]:
