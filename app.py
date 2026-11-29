@@ -12,7 +12,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from w07 import ai, ar_view, attachments, config, item_view, report, session, ui
+from w07 import ai, ar_view, attachments, config, home_view, item_view, report, session, ui
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
@@ -338,10 +338,15 @@ show_flash()
 if page == PAGES[0]:
     opened = s.open_works()
     mine_sorted = sorted(mine, key=lambda w: (w["due_date"] or "9999", -work_amount(s, w["work_id"])[1]))
-    st.markdown(f"**{role}** · {today.month}월 {today.day}일({'월화수목금토일'[today.weekday()]})")
-    st.markdown(f"### 대기 업무 {len(mine_sorted)}건")
+    # 11/29 시연 영상 02: 생성 알림 → 업무흐름 → 장려금 상태. 내 대기 업무 목록은 그 아래 접어 둔다
+    def _ai_count(wid_):
+        pt = s.one("SELECT status, findings_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid_,))
+        return len(json.loads(pt["findings_json"])) if pt and pt["status"] in ("AI", "저장한 답") else 0
+    home_view.render(st, s, role, today, work_amount, _ai_count, lambda wid_: go(PAGES[1], work=wid_),
+                     {w["work_id"] for w in opened})
+    box = st.expander(f"{role} 대기 업무 {len(mine_sorted)}건 (소명·조건 이행 등 모든 작업)", expanded=False)
     if not mine_sorted:
-        st.success(f"{role}의 대기 업무가 없습니다. 타 부서 업무는 아래 '전체 현황 자세히'에서 볼 수 있습니다.")
+        box.success(f"{role}의 대기 업무가 없습니다. 타 부서 업무는 아래 '전체 현황 자세히'에서 볼 수 있습니다.")
     for w in mine_sorted:
         wid_ = w["work_id"]
         n_, amt_ = work_amount(s, wid_)
@@ -354,7 +359,7 @@ if page == PAGES[0]:
                 ai_part += " · " + ui.chip(f"AI 확인할 점 {len(json.loads(pt['findings_json']))}개", "gry")
         elif r:
             ai_part = (" · AI 추천 " + ui.chip(f"{r['recommendation']} · 확신 {r['rec_conf']}", ui.rec_color(r["recommendation"])))
-        with st.container(border=True):
+        with box.container(border=True):
             c1, c2 = st.columns([6, 1], vertical_alignment="center")
             c1.markdown(f'{ui.due_chip(w["due_date"], today)} <span class="w-title">{ui.esc(ui.headline(w))}</span>'
                         f'<div class="w-sub">업무: {ui.esc(ui.todo(w))} · {ui.man(amt_)} ({n_}건){ai_part}</div>',
@@ -366,12 +371,12 @@ if page == PAGES[0]:
         "SELECT status, COUNT(*) n, SUM(amount) amt FROM claim WHERE period_ym='2026-06' GROUP BY status")}
     overdue = [w for w in opened if w["status"] == WorkStatus.기한경과]
     stats = [("승인 대기", ClaimStatus.승인대기), ("소명 대기", ClaimStatus.소명대기), ("지급 예정", ClaimStatus.지급예정)]
-    cols = st.columns(4)
+    cols = st.columns(4) if False else []  # 11/29: 상태 숫자는 위 '장려금 상태' 막대로 (영상 02)
     for c, (label, stt) in zip(cols, stats):
         n_, amt_ = jun.get(stt.value, (0, 0))
         c.markdown(ui.stat(label, f"{n_}건", ui.man(amt_) if n_ else "없음"), unsafe_allow_html=True)
-    cols[3].markdown(ui.stat("기한 지남", f"{len(overdue)}건", "문제 없음" if not overdue else "상위자에게 올라감",
-                             "ok" if not overdue else "bad"), unsafe_allow_html=True)
+    if overdue:
+        st.warning(f"기한 지난 작업 {len(overdue)}건 — 상위자에게 올라갔습니다")
 
     with st.expander("전체 현황 자세히 (상태별 건수, 모든 부서 작업, 이력 수)"):
         st.markdown("**6월 장려금 40건 — 지금 어디에 있나**")

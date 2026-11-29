@@ -22,6 +22,22 @@ CSS = """
 .w-grn { color:var(--w-grn); background:var(--w-grn-bg); } .w-blu { color:var(--w-blu); background:var(--w-blu-bg); }
 .w-gry { color:var(--w-gry); background:var(--w-gry-bg); }
 .w-title { font-size:1.15rem; font-weight:700; margin:2px 0 6px 0; }
+.h-banner { display:flex; align-items:center; gap:12px; background:#EFF6FF; border:1px solid #BFDBFE; border-radius:12px; padding:12px 18px; margin:4px 0 14px; font-size:1.15rem; color:#1E3A8A; }
+.h-banner .ok { background:#2563EB; color:#fff; border-radius:999px; width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; }
+.h-banner em { color:#2563EB; font-style:normal; }
+.h-sec { font-size:1.3rem; font-weight:700; color:#1E3A8A; margin:14px 0 8px; }
+.h-left { border:1px solid #e2e8f0; border-left:4px solid #2563EB; border-radius:8px; padding:8px 12px; background:#F8FAFC; }
+.h-ttl { font-weight:700; margin:4px 0 2px; }
+.h-right { display:flex; justify-content:space-between; align-items:center; border:2px solid #e2e8f0; border-radius:10px; padding:10px 16px; min-height:74px; }
+.h-right.mine { border-color:#2563EB; background:#EFF6FF; }
+.h-left.dim, .h-right.dim { opacity:.45; }
+.h-mine { background:#2563EB; color:#fff; border-radius:999px; padding:1px 9px; font-size:.75rem; }
+.h-team { font-size:1.25rem; font-weight:700; color:#1E3A8A; margin-top:2px; }
+.h-act { font-size:1.15rem; font-weight:700; color:#2563EB; }
+.h-arrow { text-align:center; color:#94a3b8; font-size:1.3rem; }
+.h-row { display:flex; align-items:center; gap:12px; margin:6px 0; } .h-row > span { width:52px; }
+.h-bar { flex:1; display:flex; height:42px; border-radius:8px; overflow:hidden; }
+.h-bar > div { color:#fff; font-weight:700; display:flex; align-items:center; padding-left:12px; white-space:nowrap; overflow:hidden; font-size:.9rem; }
 .w-head { display:flex; justify-content:space-between; align-items:center; margin:6px 0 10px; flex-wrap:wrap; gap:8px; }
 .w-steps { display:flex; align-items:center; gap:8px; font-size:0.9rem; color:#94a3b8; }
 .w-steps .on { color:#2563EB; } .w-steps .cur { color:#fff; background:#2563EB; border-radius:999px; padding:2px 10px; }
