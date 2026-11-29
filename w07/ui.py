@@ -155,7 +155,7 @@ def run_line(d: dict, today: date) -> str:
     start, cutoff = date.fromisoformat(d["지급 회차"]), d["회차 마감"]
     if today > date.fromisoformat(cutoff):
         return (f"{start.month}월 지급 회차 마감({_md(cutoff)})이 지났습니다 — 회신·검토가 끝나면 다음 회차에 지급됩니다 (G43)")
-    return (f"기한까지 회신·검토가 끝나면 **{start.month}월 지급 회차({_md(d['지급 회차'])})**에 지급 · "
+    return (f"기한까지 회신·검토가 끝나면 **{start.month}월 지급 회차** ({_md(d['지급 회차'])})에 지급 · "
             f"회차 마감 {_md(cutoff)}, 넘기면 다음 회차 (G43)")
 
 
