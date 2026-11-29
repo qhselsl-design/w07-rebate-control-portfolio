@@ -12,7 +12,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from w07 import ai, ar_view, attachments, config, home_view, item_view, report, session, ui
+from w07 import ai, ar_view, attachments, config, fix_view, home_view, item_view, report, session, ui
 from w07.enums import OPEN_WORK, ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.loader import FILES, find_original_dir, load_mock_events
 from w07.workflow import add_bdays, allowed_decisions, final_approver
@@ -977,10 +977,9 @@ elif page == PAGES[2]:
                         prepared[(org.agency_id, k)] = (e.payload[col], e)
 
             with st.container(border=True):
-                st.markdown(f'<div class="w-q">대리점 정보가 바뀌었나요? {ui.chip("모의", "yel")} {ui.chip("입력: " + config.TEAM_MASTER, "gry")}</div>'
-                            '<div class="w-sub">원본에는 변경 이력이 없어 여기서 넣는 변경은 모의 입력으로 기록됩니다. '
-                            '정정은 덮어쓰지 않고 새 버전으로 쌓이며, 변경으로 관련자 그룹에서 빠지게 되면 확인 전까지 그룹을 유지하고 '
-                            '보류 + 소명 요청이 생깁니다(R9).</div>', unsafe_allow_html=True)
+                # 11/29 시연 영상 09: 대리점 정보 정정 (정정할 대리점 → 정정 내용 → 저장하면)
+                st.markdown(f'<div class="w-title" style="font-size:1.5rem">대리점 정보 정정 {ui.chip("모의", "yel")} {ui.chip("입력: " + config.TEAM_MASTER, "gry")}</div>'
+                            '<div class="w-small">원본에는 변경 이력이 없어 여기서 넣는 변경은 모의 입력으로 기록됩니다.</div>', unsafe_allow_html=True)
                 c = st.columns(2)
                 aid = c[0].selectbox("대리점", agencies, index=agencies.index("D-037"),
                                      format_func=lambda x: f"{x} {original[x].name}")
@@ -988,8 +987,14 @@ elif page == PAGES[2]:
                 field = c[1].selectbox("바꿀 항목", list(names), format_func=names.get)
                 fixes = [a for a in s.processor.corrections if a.agency_id == aid]
                 cur = sorted([original[aid], *fixes], key=lambda a: a.valid_from)[-1]  # 적용일이 같으면 나중 정정 (판정과 같게)
-                st.markdown(f'<div class="w-ai">현재 {names[field]} <b>{ui.esc(getattr(cur, field))}</b>'
-                            f'<div class="w-small">현재 적용 버전: {cur.valid_from}</div></div>', unsafe_allow_html=True)
+                fix_view.target_card(st, s, aid, cur, ui.NAMES)
+                st.markdown(fix_view.fields_table(cur, field, names), unsafe_allow_html=True)
+                st.caption(f"현재 적용 버전: {cur.valid_from}")
+                if fixes:  # 영상 10: 정정 직후 자동 재판정 결과
+                    vers = sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a_: a_.valid_from)
+                    after = {a_.agency_id: a_ for a_ in vers if a_.valid_from <= max(today, fixes[-1].valid_from)}
+                    changed_k = [names[k] for k in names if getattr(original[aid], k) != getattr(cur, k)]
+                    fix_view.rejudge_panel(st, s, aid, original, after, ui.NAMES, "·".join(changed_k) or "정보")
                 # 이미 접수된 정정 안내: 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부되므로 먼저 알려 준다
                 prev = original[aid]
                 done = []
@@ -1022,7 +1027,8 @@ elif page == PAGES[2]:
                         effective = c[1].date_input("적용일 (판정에 반영할 날)", value=effective_default,
                                                     key=f"fix-effective-{k_}")
                         st.caption("접수일은 오늘 업무일로 자동 기록됩니다.")
-                    if st.form_submit_button("정정 접수", type="primary"):
+                    st.markdown(fix_view.AFTER, unsafe_allow_html=True)
+                    if st.form_submit_button("정정 저장 → 재판정", type="primary"):
                         if not reason.strip():
                             st.error("사유를 적어 주세요. 접수하지 않았습니다.")
                         elif mock and value.strip() != fill_value and reason.strip() == mock.reason.strip():
