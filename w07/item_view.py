@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from html import escape as _e
 
+from .ui import risk_chip
+
 PASS, COND, HOLD, REJ = "통과", "건별 조건", "건별 보류", "반려"
 COLOR = {PASS: "w-grn", COND: "w-yel", HOLD: "w-red", REJ: "w-red"}
 SHOW = {PASS: "승인", COND: "조건부 승인", HOLD: "건별 보류", REJ: "반려"}  # 11/29 시연 영상 말 (값은 그대로)
@@ -84,7 +86,7 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                         f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{_e(str(b))}</div>'
                         f'<div class="w-small">{_e(str(x))}</div></div>' for a, b, x in tiles) + '</div>'
                     f'<div class="w-small" style="margin-top:6px"><b>판정 표시</b> {flags_fn(ev.get("flags") or "") or "없음"}</div>'
-                    + (f'<div class="w-ai" style="margin-top:8px"><b>AI가 찾은 확인할 점</b> <span class="w-small">{_e(f.get("kind", ""))} · 참고용</span>'
+                    + (f'<div class="w-ai" style="margin-top:8px"><b>AI가 찾은 확인할 점</b> {risk_chip(f.get("kind"))} <span class="w-small">· 참고용</span>'
                        f'<div>{_e(f.get("point", ""))}</div><div class="w-small">근거: {_e(f.get("evidence", ""))}</div>'
                        f'<div class="w-small">확인 필요: {_e(f.get("check", ""))}</div></div>' if f else
                        '<div class="w-small" style="margin-top:6px">AI가 찾은 확인할 점 없음</div>')
@@ -134,7 +136,7 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                 cc = st.columns([2.6, 1.3, 3.2, 1.6, 0.9], vertical_alignment="center")
                 cc[0].markdown(label(l), unsafe_allow_html=True)
                 cc[1].markdown(won_fn(l["amount"]))
-                cc[2].markdown((f'<span class="w-chip w-yel">{_e(f.get("kind", "확인할 점"))}</span> ' if f else "")
+                cc[2].markdown((risk_chip(f.get("kind"), detail=False) + " " if f else "")
                                + (flags_fn(evals.get(rid, {}).get("flags") or "") or '<span class="w-small">표시 없음</span>'),
                                unsafe_allow_html=True)
                 cc[3].markdown(f'<span class="w-chip {COLOR[sel]}">{"✓ " if rid in stt["ok"] else "AI "}{SHOW[sel]}</span>',

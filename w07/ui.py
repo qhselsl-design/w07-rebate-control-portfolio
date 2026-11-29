@@ -488,6 +488,26 @@ def head(q: str, sub: str = "") -> str:
     return f'<div class="w-q">{esc(q)}</div>' + (f'<div class="w-sub">{esc(sub)}</div>' if sub else "")
 
 
+# 11/29 AI 확인할 점 두 갈래 (화면 표시만. AI가 고르는 세부 종류·검사는 그대로)
+# 채권 위험(파랑): 돈을 받을 수 있나 → 채권관리팀 / 지급 적정성 위험(자주): 지급해도 되는 상대·금액인가 → 영업지원팀·영업임원
+RISK_GROUP = {"시점 위험": "채권 위험", "규모 위험": "채권 위험"}
+RISK_STYLE = {"채권 위험": "color:#1D4ED8;background:#EEF4FF;border:1px solid #BFD3FB",
+              "지급 적정성 위험": "color:#9D174D;background:#FDF2F8;border:1px solid #F4C2DC"}
+RISK_SHORT = {"시점 위험": "지급일 연체", "규모 위험": "미회수 큼", "관계 위험": "관계 의심", "마스터 변경": "마스터 변경",
+              "지난 회차 처리 결과": "지난 회차", "금액·매출 흐름": "금액 흐름", "기타": "기타"}
+
+
+def risk_group(kind: str | None) -> str:
+    return RISK_GROUP.get(kind or "", "지급 적정성 위험")
+
+
+def risk_chip(kind: str | None, detail: bool = True) -> str:
+    """큰 분류 색 칩 + 세부 종류(작게). 예: [채권 위험] 지급일 연체."""
+    g = risk_group(kind)
+    sub = f' <span class="w-small">{esc(RISK_SHORT.get(kind or "", kind or ""))}</span>' if detail and kind else ""
+    return (f'<span class="w-chip" style="{RISK_STYLE[g]};font-weight:600">{g}</span>{sub}')
+
+
 KIND_ICON = {  # 단색 선 아이콘 (근거 종류 표시용, 등급이 아님)
     "마스터 변경": '<svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>',
     "지난 회차 처리 결과": '<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9.5 10.5l5 5M14.5 10.5l-5 5"/></svg>',
@@ -574,17 +594,17 @@ def points_html(row, names: dict | None = None, final: dict | None = None, links
     if items:
         counts: dict[str, int] = {}
         for f in items:
-            counts[f.get("kind", "기타")] = counts.get(f.get("kind", "기타"), 0) + 1
+            counts[risk_group(f.get("kind"))] = counts.get(risk_group(f.get("kind")), 0) + 1
         head = ('<div class="w-pt"><div class="hd"><b>AI가 찾은 확인할 점</b>'
                 f'<span class="n">{len(items)}건</span>'
-                + "".join(f'<span class="sum">{KIND_ICON.get(k, KIND_ICON["기타"])}{esc(k)} {n}</span>' for k, n in counts.items())
+                + "".join(f'<span class="w-chip" style="{RISK_STYLE[k]}">{esc(k)} {n}</span>' for k, n in sorted(counts.items()))
                 + '<span class="w-small">참고용 · 결정은 담당자</span></div>')
         # 11/24: 항목마다 한 줄(종류·대리점·AI 추천·핵심 한 문장)만 보이고, 근거·동일인 판단·확인 필요는 눌러서 펼친다.
         # 관련 결재 링크(🔗)는 처리가 엇갈리지 않게 접지 않는다.
         body = "".join(
             f'<div class="row"><div class="ic">{KIND_ICON.get(f.get("kind"), KIND_ICON["기타"])}</div><div style="flex:1">'
             f'<details><summary>'
-            f'<div class="k">{esc(f.get("kind", "기타"))}{who(f["agency"], names)} '
+            f'<div class="k">{risk_chip(f.get("kind", "기타"))}{who(f["agency"], names)} '
             + (chip("AI 추천: " + STAGE_WORDS[rec[f["agency"]]["stage"]] + (" — " + rec[f["agency"]]["condition"] if rec[f["agency"]].get("condition") else ""), STAGE_COLOR[rec[f["agency"]]["stage"]])
                if f["agency"] in rec else "")
             + f'</div><div class="p">{emph(named(f["point"], names))}<span class="more">근거 ▸</span></div></summary>'

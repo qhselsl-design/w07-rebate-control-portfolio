@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from html import escape
 
+from .ui import risk_chip
+
 PERIOD = "2026-06"
 SRC_FILES = ["sales_rebate_payment_cv.csv", "m_agency_cv.csv", "fin_ar_aging_cv.csv"]
 LVL = {1: ("확인 표시", "#C2700A"), 2: ("건별 조건", "#C2410C"), 3: ("건별 보류", "#B91C1C")}
@@ -113,7 +115,7 @@ def table_html(rows) -> str:
         dot = ""
         if r["ai"]:
             _lv, col = LVL.get(r["ai"].get("limit") or 1, LVL[1])
-            ai = f'<span style="color:{col}">{escape(r["ai"].get("point", ""))}</span>'
+            ai = risk_chip(r["ai"].get("kind"), detail=False) + f' <span style="color:{col}">{escape(r["ai"].get("point", ""))}</span>'
             dot = '<span class="ik-dot">●</span>' if r["ai"].get("kind") == "관계 위험" else ""
         color_amt = r["gsum"] if r["rel"] else r["amt"]
         out.append(f'<tr class="{"rel" if r["rel"] else ""}"><td>{dot}{escape(r["name"])}<span class="ik-code">{r["ag"].replace("-", "‑")}</span></td>'
@@ -121,7 +123,7 @@ def table_html(rows) -> str:
     out.append("</table>")
     out.append('<div class="ik-legend">금액 색: 130만↑ 빨강 · 95~130만 노랑 · 95만↓ 초록 (관련자는 합산 기준) · '
                'AI 글자색: <span style="color:#C2700A">확인 표시</span> · <span style="color:#C2410C">건별 조건</span> · '
-               '<span style="color:#B91C1C">건별 보류</span> · ● 관계 위험</div>')
+               '<span style="color:#B91C1C">건별 보류</span> · ● 관계 위험 · 분류 ' + risk_chip("시점 위험", False) + ' 돈을 받을 수 있나 ' + risk_chip("관계 위험", False) + ' 지급해도 되는 상대·금액인가</div>')
     return "".join(out)
 
 
