@@ -131,7 +131,7 @@ def ai_of(s, wid: str):
 def go(page: str, **state) -> None:
     """화면 이동. 메뉴 위젯이 이미 그려진 뒤에는 page 값을 바꿀 수 없으므로
     이동할 곳을 적어 두고 다음 실행 맨 앞(위젯을 그리기 전)에 반영한다."""
-    st.session_state._goto = {"page": page, "extra": None, "top": top_of(page, state.get("work")),
+    st.session_state._goto = {"page": page, "extra": None, "top": top_of(page, state.get("work")), "iq_review": False,
                               **({} if page in (PAGES[2], PAGES[9]) else {"reply_focus": False, "fix_done": False}), **state}
     st.rerun()
 
@@ -286,7 +286,7 @@ def _top_changed() -> None:
     t_ = st.session_state.get("top") or "업무 요약"
     st.session_state.top = t_
     st.session_state.page = SUBS[t_][0][1] if t_ in SUBS else PAGES[1]
-    st.session_state.update(extra=None, reply_focus=False, fix_done=False)
+    st.session_state.update(extra=None, reply_focus=False, fix_done=False, iq_review=False)
     st.session_state.pop("work", None)
 
 
@@ -300,6 +300,8 @@ mine = [w for w in s.open_works() if w["assignee"] == role]
 if top in SUBS:  # 하위 화면 (업무 요약: 오늘 업무·적재·판정 / 소명: 업무·입력 / 이력: 이력·조회·지급·원천)
     labels = [x for x, _ in SUBS[top]]
     cur_sub = next((x for x, p_ in SUBS[top] if p_ == st.session_state.page), labels[0])
+    if top == "소명" and st.session_state.page == PAGES[1] and st.session_state.get("iq_review"):
+        cur_sub = "소명 회신"  # 11/29 회신 검토·결정은 소명 회신 단계
     # 11/29: key에 지금 화면을 넣는다. 같은 key면 버튼 이동(go) 뒤에도 브라우저가 예전 선택을 기억했다가
     # 다음 실행(파일 올리기 등)에 돌려보내 이전 화면으로 튕겼다
     pick = st.segmented_control("화면", labels, default=cur_sub, key=f"sub-{top}-{labels.index(cur_sub)}",
@@ -307,6 +309,7 @@ if top in SUBS:  # 하위 화면 (업무 요약: 오늘 업무·적재·판정 /
     if pick and pick != cur_sub:
         st.session_state.page = dict(SUBS[top])[pick]
         st.session_state.pop("work", None)
+        st.session_state.iq_review = False
         st.rerun()
     if not pick:
         st.session_state.page = dict(SUBS[top])[cur_sub]
@@ -563,7 +566,7 @@ elif page == PAGES[1]:
         head_ = (f"{top} › 조건 확인", ("결재", "조건부 승인", "조건 확인"), "조건 요약", "조건이 이행돼야 지급예정",
                  [("대상", f"{n}건", f"{amt:,.0f}원"), ("조건", w["condition"] or "-", f"담당 {w['assignee']}"),
                   ("기한", (w["due_date"] or "-")[5:].replace("-", "/"), "기한 지나면 상위자에게")])
-    elif kind == WorkKind.소명요청 and not d.get("questions"):
+    elif kind == WorkKind.소명요청 and (not d.get("questions") or not st.session_state.get("iq_review") or not is_open):
         head_ = ("소명 › 소명 요청", ("규칙 판정", "소명 요청", "회신 확인"), "소명 요약", "회신 전까지 해당 건 지급 보류",
                  [("대상", f"{n}건", f"{amt:,.0f}원"), ("단계", stage or ("회신 대기" if is_open else "닫힘"), f"담당 {w['assignee']}"),
                   ("AI 추천", rec_, "추천만 · 결정은 사람")])
@@ -577,9 +580,28 @@ elif page == PAGES[1]:
                                unsafe_allow_html=True)
     if kind == WorkKind.에스컬레이션:  # 11/29 시연 영상 12: 기한 경과 · 멈춘 업무
         item_view.escalation_panel(st, s, w, s.work(w["parent_work_id"]) if w["parent_work_id"] else None, ag_names)
-    if kind == WorkKind.소명요청 and d.get("questions"):  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
+    iq_review = kind == WorkKind.소명요청 and bool(st.session_state.get("iq_review"))
+    iq_hide = kind == WorkKind.소명요청 and is_open and not iq_review  # 11/29 소명 요청 탭에는 결정 없음
+    if iq_hide:
+        _got = ui.replied(d)
+        with st.container(border=True):
+            st.markdown(ui.sec("회신 상태", "검토·결정은 소명 회신 단계에서"), unsafe_allow_html=True)
+            if _got:
+                st.markdown(f'{ui.chip("회신 들어옴", "grn")} 질문 {len(d.get("questions", []))}개 중 '
+                            f'{sum(q["status"] == "답함" for q in d.get("questions", []))}개 답함 · 검토를 기다립니다',
+                            unsafe_allow_html=True)
+                if st.button("회신 검토하고 결정 ▸", type="primary", key=f"iq-review-{wid}"):
+                    go(PAGES[1], work=wid, iq_review=True)
+            else:
+                st.markdown(f'{ui.chip("회신 대기", "yel")} 기한 {ui.esc(w["due_date"] or "-")} · '
+                            '받은 자료는 위 "받은 회신·증빙 넣기"로 올립니다', unsafe_allow_html=True)
+    if iq_review and is_open:
+        if st.button("← 소명 회신으로", key=f"iq-back-{wid}"):
+            go(PAGES[2])
+    if kind == WorkKind.소명요청 and d.get("questions") and not iq_hide:  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
         item_view.reply_panel(st, ui.readable(w["title"]), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
-    with st.container(border=True):
+    _dec_slot = st.empty()  # 11/29 소명 요청 탭에서는 결정 상자를 그린 뒤 비운다 (회신 검토 단계에서만 보임)
+    with (_dec_slot.container() if iq_hide else st.container(border=True)):
         # 결정하면 어떻게 되는지는 열린 작업이면 선택지 바로 아래에서 보여 준다
         if is_open:  # 11/29: 결정 뒤에는 질문 대신 '결정을 제출했습니다' 화면(영상 05)
             st.markdown(f'<div class="w-q">{ui.esc(q)}</div>', unsafe_allow_html=True)
@@ -1013,6 +1035,8 @@ elif page == PAGES[1]:
                        + (f" · 조건: {w['condition']}" if w["condition"] else "") + (f" · 사유: {w['note']}" if w["note"] else ""))
         else:
             st.info(f"닫힌 작업입니다 ({w['status']}).")
+    if iq_hide:
+        _dec_slot.empty()
 
     # ---------- 근거: 질문·정정·상계는 상자로, 그 밖에는 건별 목록만(접힘). 숫자 요약은 맨 위 결정 상자에 있다
     listed_above = False
@@ -1127,6 +1151,17 @@ elif page in (PAGES[2], PAGES[9]):  # 11/29 소명 회신 / 대리점 정보변�
     # C14 입력 권한(11/23): 역할에 맞는 상자만 보인다. 검사가 꺼져 있으면(개발 중) 모두 보인다
     fix_ok = on_fix and session.can_input(EventType.마스터정정, role)
     reply_ok = not on_fix and session.can_input(EventType.소명회신, role)
+    if not on_fix:  # 11/29 회신이 들어와 검토를 기다리는 소명 → 검토·결정으로
+        _wait = [w_ for w_ in iqs if ui.replied(json.loads(w_["detail"]))]
+        if _wait:
+            with st.container(border=True):
+                st.markdown(ui.sec(f"검토할 회신 {len(_wait)}건", "AI가 질문별로 대조한 결과를 보고 인정·추가자료 요청 등을 정함"),
+                            unsafe_allow_html=True)
+                for w_ in _wait:
+                    c1_, c2_ = st.columns([5, 1.4], vertical_alignment="center")
+                    c1_.markdown(f'{ui.due_chip(w_["due_date"], today)} <b>{ui.esc(ui.readable(w_["title"]))}</b>', unsafe_allow_html=True)
+                    if c2_.button("검토·결정 ▸", type="primary", key=f"rv-{w_['work_id']}", width="stretch"):
+                        go(PAGES[1], work=w_["work_id"], iq_review=True)
     if not (fix_ok or reply_ok):
         st.info(f"이 화면은 {config.TEAM_MASTER if on_fix else config.TEAM_SALES_SUPPORT}이(가) 입력합니다. 오른쪽 위에서 역할을 바꾸세요.")
     with t1:
@@ -1237,7 +1272,7 @@ elif page in (PAGES[2], PAGES[9]):  # 11/29 소명 회신 / 대리점 정보변�
                             if st.form_submit_button("회신 접수", type="primary"):
                                 do_submit(EventType.소명회신, {"work_id": iq, "text": text, "attachments": attach},
                                           f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면)",
-                                          then={"page": PAGES[1], "top": "소명", "work": iq})
+                                          then={"page": PAGES[1], "top": "소명", "work": iq, "iq_review": True})
                     else:
                         # 11/23: 질문마다 칸을 채우지 않는다. 자료를 올리면 AI가 서류 종류를 보고 어느 질문의 답인지 나누고,
                         # 사람이 나눈 결과를 확인·수정한 뒤 접수한다 (docs/재배치계획.md 4-1)
@@ -1326,7 +1361,7 @@ elif page in (PAGES[2], PAGES[9]):  # 11/29 소명 회신 / 대리점 정보변�
                                 do_submit(EventType.소명회신,
                                           {"work_id": iq, "answers": json.dumps(answers, ensure_ascii=False)},
                                           f"work_item#{iq}", f"{iq} 소명 회신 (모의, 화면, AI 질문 배정)",
-                                          then={"page": PAGES[1], "top": "소명", "work": iq})  # 11/29 회신 대조·결정 화면으로
+                                          then={"page": PAGES[1], "top": "소명", "work": iq, "iq_review": True})  # 11/29 회신 대조·결정 화면으로
                             if c2.button("다시 분류", key=f"reclassify-{iq}", width="stretch"):
                                 st.session_state.pop(sk, None)
                                 st.rerun()

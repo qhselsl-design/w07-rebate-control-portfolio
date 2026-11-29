@@ -376,7 +376,7 @@ def reply_panel(st, title: str, d: dict, ai_items: dict, display) -> None:
         ("회신", (last.get("date") or "-")[5:] or "아직 없음",
          ("기한 후 회신" if last.get("late") else "기한 안에 회신") + f" · 증빙 {n_files}건" if reps else "회신 기다리는 중"),
         ("AI 대조 · 일치", f"{ok}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c == "변경 사유 확인") or "-"),
-        ("AI 대조 · 불일치·부족", f"{bad}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c != "변경 사유 확인") or "-")]).replace(
+        ("AI 대조 · 불일치·부족", f"{bad}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c != "변경 사유 확인") or "-")], crumb="소명 › 소명 회신 › 회신 검토").replace(
         "<b>결재 요약</b>", "<b>회신 요약</b>").replace(
         '<span class="cur">3 결재</span>', '<span class="cur">3 회신 확인</span>'), unsafe_allow_html=True)
     rows = ""

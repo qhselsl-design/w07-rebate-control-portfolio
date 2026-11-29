@@ -314,37 +314,89 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
 
 
 def render_plan_check(st, s, w, d: dict, role: str, names: dict, submit, today: date) -> None:
-    """정상 건 회수 계획 확인 (조건 이행, 채권관리팀)."""
+    """정상 건 회수 계획 확인 (조건 이행, 채권관리팀). 11/29: 요약 목록 → 대리점 확인(상세) → 모두 확인하면 결정."""
     wid = w["work_id"]
     cards, recs, row = _latest(s, wid)
-    st.markdown('<div class="w-ai">정상 건이지만 지급일에는 90일을 넘거나 미회수가 큰 곳입니다. <b>상계 대상이 아니고</b>, '
-                '회수 계획을 확인한 뒤 장려금을 그대로 지급합니다. 회수 계획은 추천으로 미리 채웠고 다르면 사유가 필요합니다.</div>',
-                unsafe_allow_html=True)
-    rcs = {}
+    stt = st.session_state.setdefault(f"pcst-{wid}", {"open": None, "ok": [], "rc": {}})
+    by_unit = {c["단위"]: c for c in cards}
     pre_rc = s.processor.recon_prefill(wid)
-    for c in cards:
+    if stt["open"] in by_unit:
+        # ---------------- 상세 (한 단위): 채권 카드 · 증감 · 근거 · 대사 확인
+        c = by_unit[stt["open"]]
+        if st.button("← 요약 목록으로", key=f"pcback-{wid}"):
+            stt["open"] = None
+            st.rerun()
         st.markdown(card_html(c, recs.get(c["단위"], {}), names), unsafe_allow_html=True)
         st.markdown(rollforward.mini_html(c["대리점"], ("장려금", "채권"), f'{_unit_title(c, names)} 장려금·채권 증감 (1~6월, 천원)'),
-                    unsafe_allow_html=True)  # 11/29
+                    unsafe_allow_html=True)
         _details(st, c, names, f"{wid}-{c['단위']}")
-        rcs.update(_recon_inputs(st, c, pre_rc, f"{wid}-{c['단위']}"))
+        def _back(v):  # 저장한 결과 문자열 '결과[ AR-…]' → 미리 채움 모양
+            r_, _, x_ = v.partition(" AR-")
+            return {"결과": r_, "대상 채권": ("AR-" + x_) if x_ else ""}
+        rc = _recon_inputs(st, c, {**pre_rc, **{k: _back(v) for k, v in stt["rc"].items()}}, f"{wid}-{c['단위']}")
+        order = [x["단위"] for x in cards]
+        i = order.index(c["단위"])
+        nxt = order[i + 1] if i + 1 < len(order) else None
+        b1, b2 = st.columns(2)
+        if b1.button("확인 → 목록", type="primary", key=f"pcok-{wid}", width="stretch"):
+            stt["rc"].update(rc)
+            if c["단위"] not in stt["ok"]:
+                stt["ok"].append(c["단위"])
+            stt["open"] = None
+            st.rerun()
+        if nxt and b2.button("확인하고 다음 곳 →", key=f"pcnext-{wid}", width="stretch"):
+            stt["rc"].update(rc)
+            if c["단위"] not in stt["ok"]:
+                stt["ok"].append(c["단위"])
+            stt["open"] = nxt
+            st.rerun()
+        return
+    # ---------------- 요약 목록
+    st.markdown('<div class="w-ai">정상 건이지만 지급일에는 90일을 넘거나 미회수가 큰 곳입니다. <b>상계 대상이 아니고</b>, '
+                '회수 계획을 확인한 뒤 장려금을 그대로 지급합니다. 곳마다 <b>확인</b>을 눌러 채권 카드를 보고, 모두 확인하면 결정합니다.</div>',
+                unsafe_allow_html=True)
+    tot_plan = sum((c.get("회수 계획 추천") or {}).get("금액", 0) for c in cards)
+    st.markdown(f'<div class="v-sec"><b>회수 계획 확인 {len(cards)}곳</b><span>확인 {len(stt["ok"])}/{len(cards)} · '
+                f'추천 회수 계획 합계 {tot_plan:,}원</span></div>', unsafe_allow_html=True)
+    for c in cards:
+        plan = c.get("회수 계획 추천") or {}
+        late = max((r.get("지급일 기준 연체일") or 0 for r in c.get("채권", [])), default=0)
+        done = c["단위"] in stt["ok"]
+        with st.container(border=True):
+            cc = st.columns([2.6, 1.6, 1.6, 2.2, 1.0], vertical_alignment="center")
+            cc[0].markdown(_unit_title(c, names), unsafe_allow_html=True)
+            cc[1].markdown(f'<div class="w-small">지급일 기준 연체</div><b>{late}일</b>', unsafe_allow_html=True)
+            cc[2].markdown(f'<div class="w-small">미회수 · 회수율</div><b>{_man(c.get("미회수 잔액", 0))}</b> · {c.get("회수율%", "-")}%',
+                           unsafe_allow_html=True)
+            cc[3].markdown(f'<div class="w-small">AI 추천 회수 계획</div><b>{plan.get("금액", 0):,}원</b> · {plan.get("날짜", "-")[5:]}까지'
+                           + (' <span class="w-chip w-grn">✓ 확인</span>' if done else ""), unsafe_allow_html=True)
+            if cc[4].button("다시 확인" if done else "확인", key=f"pcopen-{wid}-{c['단위']}", type="secondary" if done else "primary"):
+                stt["open"] = c["단위"]
+                st.rerun()
+    all_ok = len(stt["ok"]) >= len(cards)
+    if not all_ok:
+        st.info(f"모든 곳을 확인하면 결정 칸이 나타납니다 (남은 확인 {len(cards) - len(stt['ok'])}곳).")
+        return
+    rcs = dict(stt["rc"])  # 곳마다 확인할 때 고른 대사 결과
     pre = s.processor.plan_prefill(wid)
     amt0, day0 = (pre.split("@") + [""])[:2] if pre else ("0", today.isoformat())
-    dec = st.radio("결정", ["이행", "미이행"], horizontal=True, key=f"pcdec-{wid}")
-    plan_txt = ""
-    if dec == "이행":
-        cc = st.columns(2)
-        amt = cc[0].number_input("회수 계획 금액(원)", min_value=1, value=max(1, int(amt0 or 1)), step=100000, key=f"pcamt-{wid}")
-        day = cc[1].date_input("회수 날짜까지", value=date.fromisoformat(day0) if day0 else today, min_value=today, key=f"pcday-{wid}")
-        plan_txt = f"{amt}@{day.isoformat()}"
-        st.caption("AI 추천과 같음" if plan_txt == pre else f"추천({pre})과 다름 → 사유 필요")
-    else:
-        st.caption("회수 계획을 받지 못함 → 지급하지 않고 결재자에게 새 승인 작업이 생깁니다(R10)")
-    note = st.text_input("사유 / 확인 내용", key=f"pcnote-{wid}")
-    if st.button("확인 제출 →", type="primary", key=f"pcsubmit-{wid}", disabled=role != w["assignee"]):
-        submit({"work_id": wid, "decision": dec, "decided_by": role, "items": "", "condition": "", "note": note,
-                "checked": "", "opinion": "", "recovery_plan": plan_txt,
-                "recon_checks": ";".join(f"{k}={v}" for k, v in rcs.items())}, f"{wid} 회수 계획 확인 {dec} ({role}, 화면)")
+    with st.container(border=True):
+        st.markdown('<div class="v-sec"><b>결정</b><span>AI 추천으로 미리 채움 · 다르면 사유</span></div>', unsafe_allow_html=True)
+        dec = st.radio("결정", ["이행", "미이행"], horizontal=True, key=f"pcdec-{wid}")
+        plan_txt = ""
+        if dec == "이행":
+            cc = st.columns(2)
+            amt = cc[0].number_input("회수 계획 금액(원, 합계)", min_value=1, value=max(1, int(amt0 or 1)), step=100000, key=f"pcamt-{wid}")
+            day = cc[1].date_input("회수 날짜까지", value=date.fromisoformat(day0) if day0 else today, min_value=today, key=f"pcday-{wid}")
+            plan_txt = f"{amt}@{day.isoformat()}"
+            st.caption("AI 추천과 같음" if plan_txt == pre else f"추천({pre})과 다름 → 사유 필요")
+        else:
+            st.caption("회수 계획을 받지 못함 → 지급하지 않고 결재자에게 새 승인 작업이 생깁니다(R10)")
+        note = st.text_input("사유 / 확인 내용", key=f"pcnote-{wid}")
+        if st.button("확인 제출 →", type="primary", key=f"pcsubmit-{wid}", disabled=role != w["assignee"]):
+            submit({"work_id": wid, "decision": dec, "decided_by": role, "items": "", "condition": "", "note": note,
+                    "checked": "", "opinion": "", "recovery_plan": plan_txt,
+                    "recon_checks": ";".join(f"{k}={v}" for k, v in rcs.items())}, f"{wid} 회수 계획 확인 {dec} ({role}, 화면)")
 
 
 def render_signals(st, s, wid: str, names: dict, kind: str, box=None) -> None:
