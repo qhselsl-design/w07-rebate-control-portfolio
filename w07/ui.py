@@ -100,7 +100,8 @@ CSS = """
 [data-testid="stHeader"] { background:transparent; height:64px; pointer-events:none; }
 [data-testid="stHeader"] button { pointer-events:auto; }
 [data-testid="stToolbarActions"], [data-testid="stMainMenu"], [data-testid="stAppDeployButton"] { display:none; }
-[data-testid="stToolbar"] { background:transparent; }
+[data-testid="stToolbar"], [data-testid="stToolbar"] * { background:transparent; pointer-events:none; }
+[data-testid="stToolbar"] [data-testid="stExpandSidebarButton"], [data-testid="stToolbar"] [data-testid="stExpandSidebarButton"] * { pointer-events:auto; }
 [data-testid="stExpandSidebarButton"], [data-testid="stHeader"] [data-testid="stBaseButton-headerNoPadding"] {
   background:#3B82F6 !important; color:#fff !important; border-radius:8px !important; width:32px; height:32px; margin:16px 0 0 8px; }
 [data-testid="stMainBlockContainer"] { max-width:1180px; padding-top:88px; padding-bottom:64px; }
