@@ -14,6 +14,11 @@ from html import escape as _e
 
 from . import arcard, signals
 
+
+def ui_named(text: str, names: dict) -> str:
+    from .ui import named
+    return named(text, names)
+
 LV = {"높음": ("w-red", "● 종합 높음"), "주의": ("w-yel", "● 종합 주의"), "낮음": ("w-gry", "낮음")}
 CHOICES = ["전액 상계", "일부 상계", "그대로 지급", "회수 계획 확인 후 지급", "보류"]
 HOLD_TYPES = ["회수 계획 대기", "입금 확인 중", "금액 다툼", "기타"]
@@ -346,15 +351,38 @@ def render_signals(st, s, wid: str, names: dict, kind: str) -> None:
             res = [u for u in json.loads(row["result_json"]) if u["level"] != "낮음"]
             facts = {u["unit"]: u for u in json.loads(row["facts_json"])["단위"]}
             if res:
-                body = ""
-                for u in sorted(res, key=lambda u: (u["level"] != "높음", u["unit"]))[:6]:
+                # 11/29: 규칙 판정·AI 확인할 점과 같은 내용뿐인 곳은 접고, 다른 부서만 아는 사실이 있는 곳만 펼친다
+                ai_kinds, overdue = {}, set()
+                fr = s.one("SELECT findings_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))
+                for it in (json.loads(fr["findings_json"] or "[]") if fr else []):
+                    ai_kinds.setdefault(it.get("agency"), set()).add(it.get("kind"))
+                for l in s.q("SELECT c.agency_id, e.overdue_ar FROM work_claim l JOIN claim c ON c.rebate_id=l.rebate_id "
+                             "JOIN claim_eval e ON e.rebate_id=c.rebate_id AND e.run_id=c.last_run_id WHERE l.work_id=?", (wid,)):
+                    if l["overdue_ar"]:
+                        overdue.add(l["agency_id"])
+                body, body_all, n_same = "", "", 0
+                for u in sorted(res, key=lambda u: (u["level"] != "높음", u["unit"])):
                     f = facts[u["unit"]]
                     who = _unit_title({"단위": u["unit"], "대리점": f["members"]}, names)
+                    new, same = signals.split_new(f, ai_kinds, overdue)
                     depts = " · ".join(f'<span class="w-chip w-gry">{d}</span>' for d, ls in f["cards"].items() if any(l["notable"] for l in ls))
-                    body += (f'<div class="w-sig"><div>{who} <span class="w-chip {LV[u["level"]][0]}">{LV[u["level"]][1]}</span> {depts}</div>'
-                             f'<div class="w-small">{_e(u["why"])}</div></div>')
-                st.markdown(f'<div class="w-ai"><b>부서 신호 종합</b> <span class="w-small">AI {_e(row["status"])} · 부서별 사실을 함께 본 판단 · 참고용</span>'
-                            f'{body}</div>', unsafe_allow_html=True)
+                    one = (f'<div class="w-sig"><div>{who} <span class="w-chip {LV[u["level"]][0]}">{LV[u["level"]][1]}</span> {depts}</div>'
+                           f'<div class="w-small">{_e(u["why"])}</div></div>')
+                    body_all += one
+                    if not new:
+                        n_same += 1
+                        continue
+                    news = "".join(f'<li><span class="w-chip w-blu">새로 알게 된 것</span> <b>{_e(l["dept"])}</b> '
+                                   f'{_e(ui_named(l["text"], names))}</li>' for l in new)
+                    body += (f'<div class="w-sig"><div>{who} <span class="w-chip {LV[u["level"]][0]}">{LV[u["level"]][1]}</span></div>'
+                             f'<ul style="margin:4px 0 2px;padding-left:18px">{news}</ul>'
+                             f'<div class="w-small">AI 종합: {_e(u["why"])}</div></div>')
+                if body:
+                    st.markdown(f'<div class="w-ai"><b>부서 신호 종합 — 판정·AI에 없는 사실</b> '
+                                f'<span class="w-small">AI {_e(row["status"])} · 다른 부서만 아는 사실 · 참고용</span>{body}</div>',
+                                unsafe_allow_html=True)
+                with st.expander(f"부서 신호 종합 전체 {len(res)}곳" + (f" — {n_same}곳은 판정·AI와 같은 내용이라 접음" if n_same else "")):
+                    st.markdown(f'<div class="w-ai" style="margin:0">{body_all}</div>', unsafe_allow_html=True)
     if kind == "채권협의":  # 채권 검토는 대리점 카드 안에 보여 준다 (목록이 길어짐)
         return
     got = [x for x in signals.deliveries(s, wid)]

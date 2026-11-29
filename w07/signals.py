@@ -101,6 +101,34 @@ def _ar(ctx: dict) -> list[tuple[str, bool]]:
     return out
 
 
+# 11/29 결재 화면 중복 줄이기: 눈에 띄는 줄 중 규칙 판정·AI 확인할 점이 이미 보여 주는 것은 '같음', 나머지는 '새로 알게 된 것'
+_RULE_SHOWN = ("영업임원 결재", "관련자 연결", "관련자 그룹", "R9 보류", "장려금 대상 아님", " 계좌에서")  # 판정 표시·결재 요약에 이미 있음
+_AI_SHOWN = {"원본 반려": {"지난 회차 처리 결과"}, " 변경": {"마스터 변경", "관계 위험"},
+             "(그룹 아님)": {"관계 위험"}, " 미회수 ": {"시점 위험", "규모 위험"}}
+_AID = re.compile(r"^(D-\d{3})")
+
+
+def split_new(unit: dict, ai_kinds: dict[str, set], overdue: set) -> tuple[list[dict], list[dict]]:
+    """부서 칸의 눈에 띄는 줄을 (새로 알게 된 것, 판정·AI와 같은 것)으로 나눈다. 판단은 없고 출처만 맞춰 본다.
+    ai_kinds: 대리점 → 이 결재의 AI 확인할 점 종류 / overdue: 규칙(R7)이 90일 초과 연체로 표시한 대리점."""
+    new, same = [], []
+    for dept, ls in unit["cards"].items():
+        for l in ls:
+            if not l["notable"]:
+                continue
+            text, m = l["text"], _AID.match(l["text"])
+            aid = m.group(1) if m else None
+            covered = any(k in text for k in _RULE_SHOWN)
+            if not covered and aid:
+                if " 미회수 " in text and aid in overdue:
+                    covered = True
+                for k, kinds in _AI_SHOWN.items():
+                    if k in text and ai_kinds.get(aid, set()) & kinds:
+                        covered = True
+            (same if covered else new).append(dict(l, dept=dept))
+    return new, same
+
+
 def card_lines(aid: str, ref: Optional[dict]) -> list[tuple[str, bool]]:
     """11/29 채권 카드 참고 줄 (사실만): 카드 지표 · 카드 예외 · 회수 계획 이행 · 채권 검토 결과.
     눈에 띄는 줄은 '약속을 안 지킴(회수 계획 미이행·일부 이행)'과 '채권 검토 보류·확인 대기'뿐. 나머지는 참고."""

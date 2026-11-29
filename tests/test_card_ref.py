@@ -38,5 +38,23 @@ class InSignalFacts(unittest.TestCase):
         self.assertTrue(any("D-024 채권 카드 예외" in t for t in texts))
 
 
+class SplitNew(unittest.TestCase):
+    """11/29 결재 화면: 판정·AI와 같은 줄은 접고, 다른 부서만 아는 사실만 '새로 알게 된 것'."""
+    U = {"cards": {"마스터관리": [{"text": "관련자 연결 D-011·D-024 대표자", "notable": True},
+                                   {"text": "D-018 2026-06-25 정산계좌 변경", "notable": True}],
+                   "채권관리팀": [{"text": "D-013 미회수 100원 · 최대 연체 72일", "notable": True},
+                                 {"text": "D-001 채권 카드: 연체율 10%", "notable": False}],
+                   "영업지원팀": [{"text": "D-011 한도 바로 아래(150만~200만원) 3개월 (01·04·05월)", "notable": True}]}}
+
+    def test_rule_and_ai_lines_are_same(self):
+        new, same = signals.split_new(self.U, {"D-018": {"마스터 변경"}}, {"D-013"})
+        self.assertEqual({l["text"][:5] for l in same}, {"관련자 연", "D-018", "D-013"})
+        self.assertEqual([l["dept"] for l in new], ["영업지원팀"])
+
+    def test_without_ai_point_line_is_new(self):
+        new, _ = signals.split_new(self.U, {}, set())
+        self.assertEqual(len(new), 3)  # 마스터 변경 · 미회수 · 한도 근접 (관련자 연결은 규칙 판정에 있음)
+
+
 if __name__ == "__main__":
     unittest.main()
