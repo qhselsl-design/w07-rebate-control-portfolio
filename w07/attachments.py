@@ -20,7 +20,7 @@ from . import config
 ALLOWED = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
            ".txt": "text/plain"}
 MAX_BYTES = 5 * 1024 * 1024  # 한 파일 5MB. Gemini에 한 번에 넘길 수 있는 크기 안에서 넉넉히
-MAX_FILES = 5
+MAX_AI_BYTES = 18 * 1024 * 1024  # 11/30 첨부 개수 제한은 없앰. AI에는 한 번에 이 크기까지만 보내고 나머지는 사람이 확인
 
 OK, MISSING, TAMPERED = "보관됨", "파일 없음", "변조 의심"
 _REF = re.compile(r"^([0-9a-f]{64}):(.+)$")
@@ -81,8 +81,6 @@ def parse(refs: str) -> list[dict]:
             size = len(data)
             status = OK if hashlib.sha256(data).hexdigest() == sha else TAMPERED
         out.append({"sha256": sha, "name": name, "mime": ALLOWED[ext], "path": str(path), "status": status, "size": size})
-    if len(out) > MAX_FILES:
-        raise ValueError(f"첨부 파일은 {MAX_FILES}개까지입니다")
     return out
 
 

@@ -133,6 +133,8 @@ def go(page: str, **state) -> None:
     """화면 이동. 메뉴 위젯이 이미 그려진 뒤에는 page 값을 바꿀 수 없으므로
     이동할 곳을 적어 두고 다음 실행 맨 앞(위젯을 그리기 전)에 반영한다."""
     st.session_state._goto = {"page": page, "extra": None, "top": top_of(page, state.get("work")), "iq_review": False,
+                              "iq_pick": state.get("work") if str(state.get("work") or "").startswith("IQ-")
+                              and not state.get("iq_review") else None,  # 11/30 소명 업무 열기 = 그 건 상세
                               **({} if page in (PAGES[2], PAGES[9]) else {"reply_focus": False, "fix_done": False}), **state}
     st.rerun()
 
@@ -282,6 +284,8 @@ if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work
         st.session_state.role = qp["role"]
     if qp.get("work"):
         st.session_state.work = qp["work"]
+        if qp["work"].startswith("IQ-"):
+            st.session_state.iq_pick = qp["work"]  # 11/30 소명 요청은 목록 → 상세
     if qp.get("scene") in SCENE_TEXT:
         st.session_state.scene = qp["scene"]
     st.session_state.top = top_of(st.session_state.page, st.session_state.get("work"))
@@ -295,7 +299,7 @@ def _top_changed() -> None:
     t_ = st.session_state.get("top") or "업무 요약"
     st.session_state.top = t_
     st.session_state.page = SUBS[t_][0][1] if t_ in SUBS else PAGES[1]
-    st.session_state.update(extra=None, reply_focus=False, fix_done=False, iq_review=False)
+    st.session_state.update(extra=None, reply_focus=False, fix_done=False, iq_review=False, iq_pick=None)
     st.session_state.pop("work", None)
 
 
@@ -319,6 +323,7 @@ if top in SUBS:  # 하위 화면 (업무 요약: 오늘 업무·적재·판정 /
         st.session_state.page = dict(SUBS[top])[pick]
         st.session_state.pop("work", None)
         st.session_state.iq_review = False
+        st.session_state.iq_pick = None
         st.rerun()
     if not pick:
         st.session_state.page = dict(SUBS[top])[cur_sub]
@@ -441,6 +446,42 @@ if page == PAGES[0]:
                 go(PAGES[1], work=pick)
 
 # ------------------------------------------------------------------ ② 결재·작업 (시안 2)
+elif page == PAGES[1] and top == "소명" and not st.session_state.get("iq_review") and not st.session_state.get("iq_pick"):
+    # 11/30 소명 요청 목록: 건마다 한 줄(상태·질문·기한) → 열기(상세: 요청서·미리보기·요청 완료) → 소명 회신 → 소명 완료
+    iqs_ = [w_ for w_ in s.open_works() if w_["kind"] == WorkKind.소명요청]
+    st.markdown(ui.page_head("소명 › 소명 요청", "소명 요청", "요청서를 보내면 회신 대기 → 소명 회신에서 증빙·검토 → 소명 완료"),
+                unsafe_allow_html=True)
+
+    def _iq_state(d_):
+        return "회신 들어옴" if ui.replied(d_) else "회신 대기" if d_.get("발송일") else "요청 전"
+    _ds = {w_["work_id"]: json.loads(w_["detail"]) for w_ in iqs_}
+    _n = {k_: sum(1 for x in _ds.values() if _iq_state(x) == k_) for k_ in ("요청 전", "회신 대기", "회신 들어옴")}
+    st.markdown(ui.card("소명 요약", f"열린 소명 {len(iqs_)}건 · 담당 {config.TEAM_SALES_SUPPORT}",
+                        ui.tiles([("요청 전", f"{_n['요청 전']}건", "요청서를 보내야 함", "warn" if _n["요청 전"] else ""),
+                                  ("회신 대기", f"{_n['회신 대기']}건", "대리점 회신을 기다림"),
+                                  ("회신 들어옴", f"{_n['회신 들어옴']}건", "소명 회신에서 검토·결정", "blu" if _n["회신 들어옴"] else "")])),
+                unsafe_allow_html=True)
+    if not iqs_:
+        st.info("열린 소명 요청이 없습니다. 끝난 소명은 소명 완료 탭에서 봅니다.")
+    for w_ in iqs_:
+        d_ = _ds[w_["work_id"]]
+        stt_ = _iq_state(d_)
+        qs_ = d_.get("questions", [])
+        with st.container(border=True):
+            cc = st.columns([3.6, 1.6, 1.4, 1.4, 1.2], vertical_alignment="center")
+            cc[0].markdown(f'<b>{ui.esc(ui.readable(w_["title"]))}</b>'
+                           + (f'<div class="w-small">조건부 승인 조건 포함 ({ui.esc(cond_of_iq(s, w_["work_id"]))})</div>'
+                              if cond_of_iq(s, w_["work_id"]) else ""), unsafe_allow_html=True)
+            cc[1].markdown(f'<div class="w-small">질문</div>{len(qs_)}개 · 답함 {sum(q["status"] == "답함" for q in qs_)}',
+                           unsafe_allow_html=True)
+            cc[2].markdown(ui.due_chip(w_["due_date"], today), unsafe_allow_html=True)
+            cc[3].markdown(ui.chip(stt_, {"요청 전": "gry", "회신 대기": "yel", "회신 들어옴": "grn"}[stt_]), unsafe_allow_html=True)
+            if stt_ == "회신 들어옴":
+                if cc[4].button("검토", key=f"iql-rv-{w_['work_id']}", type="primary"):
+                    go(PAGES[1], work=w_["work_id"], iq_review=True)
+            elif cc[4].button("열기", key=f"iql-{w_['work_id']}", type="primary" if stt_ == "요청 전" else "secondary"):
+                go(PAGES[1], work=w_["work_id"], iq_pick=w_["work_id"])
+
 elif page == PAGES[1]:
     works = s.q("SELECT * FROM work_item ORDER BY CASE WHEN status IN ('열림','검토중','기한경과') THEN 0 ELSE 1 END, work_id")
     all_ids = [w["work_id"] for w in works]
@@ -595,20 +636,24 @@ elif page == PAGES[1]:
     if iq_hide:
         _got = ui.replied(d)
         with st.container(border=True):
-            st.markdown(ui.sec("회신 상태", "검토·결정은 소명 회신 단계에서"), unsafe_allow_html=True)
+            st.markdown(ui.sec("소명 요청서", "질문·제출 자료는 요청서에 모두 있음 · 검토·결정은 소명 회신 단계에서"),
+                        unsafe_allow_html=True)
+            _letter = pdfdoc.md_to_pdf(report.inquiry_letter(s, wid))  # 11/30 요청서 PDF를 위로, 미리보기로 질문 목록 대신
+            st.download_button("소명 요청서 PDF 내려받기 (대리점 발송용)", _letter, file_name=f"소명요청서_{wid}_{today:%Y%m%d}.pdf",
+                               mime="application/pdf", key=f"iq-letter-top-{wid}")
+            with st.expander("소명 요청서 미리보기", expanded=False):
+                for _img in pdfdoc.preview_png(_letter, dpi=60):
+                    st.image(_img, width=460)
             if not _got and not d.get("발송일"):  # 11/30 요청 전: 요청서를 내려받아 보내고 '보냄'을 누른다
                 st.markdown(f'{ui.chip("요청 전", "gry")} 질문 {len(d.get("questions", []))}개 · 회신 기한 {ui.esc(w["due_date"] or "-")}'
                             + (f' · 조건부 승인 조건 확인 포함 ({ui.esc(cond_of_iq(s, wid))})' if cond_of_iq(s, wid) else ""),
                             unsafe_allow_html=True)
-                c1_, c2_ = st.columns(2)
-                c1_.download_button("① 소명 요청서 PDF 내려받기", pdfdoc.md_to_pdf(report.inquiry_letter(s, wid)),
-                                    file_name=f"소명요청서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf",
-                                    key=f"iq-letter-top-{wid}", width="stretch")
-                if c2_.button("② 소명 요청 보냄 → 회신 대기", type="primary", key=f"iq-send-{wid}", width="stretch",
-                              disabled=role != w["assignee"]):
+                if st.button("소명 요청 완료 → 소명대기 · 이 건 소명 회신으로", type="primary", key=f"iq-send-{wid}",
+                             disabled=role != w["assignee"]):
                     do_submit(EventType.작업결정, {"work_id": wid, "decision": "요청 발송", "decided_by": role, "items": "",
                                                    "condition": "", "note": "", "form": "c19"},
-                              f"work_item#{wid}", f"{wid} 소명 요청서 발송 ({role}, 화면)")
+                              f"work_item#{wid}", f"{wid} 소명 요청서 발송 ({role}, 화면)",
+                              then={"page": PAGES[2], "top": "소명", "reply_iq": wid, "reply_focus": True})  # 그 건 소명 회신으로
             elif not _got:
                 st.markdown(f'{ui.chip("회신 대기", "yel")} {ui.esc(d["발송일"])} 발송 · 회신 기한 {ui.esc(w["due_date"] or "-")} · '
                             '회신이 오면 소명 회신 탭에서 증빙을 넣습니다', unsafe_allow_html=True)
@@ -622,6 +667,9 @@ elif page == PAGES[1]:
     if iq_review and is_open:
         if st.button("← 소명 회신으로", key=f"iq-back-{wid}"):
             go(PAGES[2])
+    if iq_hide and st.session_state.get("iq_pick"):
+        if st.button("← 소명 요청 목록", key=f"iq-list-{wid}"):
+            go(PAGES[1], iq_pick=None)
     if kind == WorkKind.소명요청 and d.get("questions") and not iq_hide:  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
         item_view.reply_panel(st, ui.readable(w["title"]), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
     _dec_slot = st.empty()  # 11/29 소명 요청 탭에서는 결정 상자를 그린 뒤 비운다 (회신 검토 단계에서만 보임)
@@ -1069,8 +1117,23 @@ elif page == PAGES[1]:
     corrections = [a for a in s.processor.corrections if a.event_id in set(d.get("correction_events") or [])]
     if d.get("reason"):
         st.caption(f"사유: {d['reason']}")
-    with st.container(border=bool(d.get("questions") or corrections or "offset" in d)):
-        if d.get("questions"):  # G39 그룹 합본 소명: 질문마다 답함/미답
+    with st.container(border=bool((d.get("questions") and not iq_hide) or corrections or "offset" in d)):
+        if d.get("questions") and kind == WorkKind.소명요청:  # 11/30 질문별 내용은 위 '질문별 대조'에 있음 → 증빙 원본만 한 칸에
+            _refs = list(dict.fromkeys(f_ for q_ in d["questions"] for f_ in q_["files"] if attachments.is_ref(f_)))
+            if _refs and not iq_hide:
+                with st.expander(f"증빙 파일 원본 보기 ({len(_refs)}개)"):
+                    for k_, item in enumerate(attachments.parse(";".join(_refs))):
+                        data = attachments.read(item)
+                        c1_, c2_ = st.columns([4, 1], vertical_alignment="center")
+                        c1_.markdown(f'📎 <b>{ui.esc(item["name"])}</b> <span class="w-small">{item["size"] // 1024 + 1}KB · {ui.esc(item["status"])} · '
+                                     f'질문 {", ".join(q_["id"] for q_ in d["questions"] if any(item["sha256"] in f_ for f_ in q_["files"]))}</span>',
+                                     unsafe_allow_html=True)
+                        if data is not None:
+                            c2_.download_button("내려받기", data, file_name=item["name"], mime=item["mime"], key=f"ev-{wid}-{k_}")
+            if not iq_hide:
+                st.download_button("소명 요청서 PDF (보낸 문서)", pdfdoc.md_to_pdf(report.inquiry_letter(s, wid)),
+                                   file_name=f"소명요청서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf", key=f"letter-{wid}")
+        elif d.get("questions") and not iq_hide:  # G39 그룹 합본 소명: 질문마다 답함/미답 (11/30 소명 요청 단계에서는 요청서로 대신)
             ai_items = {i["id"]: i for i in (j or {}).get("items", [])}
             st.markdown(f'<div class="w-small">무엇을 물었나 · 질문 {len(d["questions"])}개 '
                         f'(답함 {sum(q["status"] == "답함" for q in d["questions"])}개)</div>', unsafe_allow_html=True)
@@ -1130,8 +1193,8 @@ elif page == PAGES[1]:
                              hide_index=True, width="stretch", height=min(38 + 35 * len(lines), 260))
 
     # ---------- 접어 두는 것: 회신·증빙, 연결 건 전체, 기타, 이력
-    if d.get("replies"):
-        with st.expander(f"대리점 회신 원문과 증빙 파일 ({len(d['replies'])}건)", expanded=kind == WorkKind.소명요청):
+    if d.get("replies") and kind != WorkKind.소명요청:  # 11/30 소명은 '질문별 대조'·'증빙 파일 원본 보기'로 대신
+        with st.expander(f"대리점 회신 원문과 증빙 파일 ({len(d['replies'])}건)", expanded=False):
             for rp in d["replies"]:
                 st.markdown(f"**{rp.get('date', '')}** {'(기한 후)' if rp.get('late') else ''} — {rp.get('text', '')}")
                 st.caption("증빙: " + (", ".join(attachments.display(a) for a in rp.get("attachments", [])) or "없음"))
