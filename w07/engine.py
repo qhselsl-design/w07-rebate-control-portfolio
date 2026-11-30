@@ -222,6 +222,42 @@ def merge_evidence(items: Iterable[DepositEvidence]) -> list[DepositEvidence]:
     return [found[k] for k in sorted(found)]
 
 
+def deposit_pattern(evidence: Iterable[DepositEvidence], deposits: Iterable[Deposit], group_of: dict[str, str],
+                    today: date, window_days: int = 183, min_months: int = 2) -> dict[str, dict]:
+    """11/30 C21: 입금한 대리점별 '다른 대리점 계좌 입금' 패턴 (사실만, 판정 표시는 바꾸지 않음).
+    그룹: 입금한 곳과 계좌 주인이 모두 같은 관련자 그룹이면 '안'(자금 이동·합산 근거 강화), 아니면 '밖'(숨은 관계 가능성).
+    반복: 최근 window_days 안 서로 다른 min_months개 달 이상 ([가정] G3). 비중: 그 대리점 입금(파일 기록) 금액 중 몫."""
+    by = defaultdict(dict)
+    for e in evidence:
+        by[e.payer_agency][e.deposit_id] = e
+    mine = defaultdict(int)
+    for d in deposits:
+        mine[d.agency_id] += d.amount
+    out = {}
+    for payer, evs in sorted(by.items()):
+        evs = sorted(evs.values(), key=lambda e: (e.deposit_date, e.deposit_id))
+        owners = sorted({o for e in evs for o in e.account_owners})
+        g = group_of.get(payer)
+        inside = bool(g) and all(group_of.get(o) == g for o in owners)
+        recent = sorted({e.deposit_date.strftime("%Y-%m") for e in evs if (today - e.deposit_date).days <= window_days})
+        amt = sum(e.amount for e in evs)
+        out[payer] = {"건수": len(evs), "달": sorted({e.deposit_date.strftime("%Y-%m") for e in evs}), "금액": amt,
+                      "비중%": round(100 * amt / mine[payer]) if mine[payer] else None, "계좌 주인": owners,
+                      "그룹": "안" if inside else "밖", "반복": len(recent) >= min_months, "입금": [e.deposit_id for e in evs]}
+    return out
+
+
+def pattern_line(payer: str, p: dict, coverage_pct: int | None) -> str:
+    """사실 한 줄. 입금 파일 한계는 이 줄에만 짧게 붙인다 (숫자가 하한이라는 뜻)."""
+    kind = "그룹 안 자금 이동 · 합산 근거 강화" if p["그룹"] == "안" else "그룹 밖 계좌 · 숨은 관계 가능성"
+    months = "·".join(str(int(m[5:])) for m in p["달"])
+    return (f"{payer} 다른 대리점 계좌 입금 {p['건수']}건 {p['금액']:,}원 ({'·'.join(p['입금'])}) · {months}월"
+            + (f" · {len(p['달'])}개 달 반복" if p["반복"] else "")
+            + (f" · 입금 중 비중 {p['비중%']}%" if p["비중%"] is not None else "")
+            + f" · 계좌 주인 {'·'.join(p['계좌 주인'])} · {kind}"
+            + (f" (입금 기록은 회수의 {coverage_pct}%만 있음)" if coverage_pct is not None else ""))
+
+
 # ---------------------------------------------------------------- R9 정보 변경 우회 방지
 
 def held_after_change(

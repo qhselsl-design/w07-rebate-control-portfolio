@@ -582,6 +582,9 @@ def handling_limit(hist: dict, item: dict) -> tuple[int, str]:
     """(상한 단계, 이유). 1 확인 표시 / 2 조건부 승인 / 3 건별 보류."""
     row = next((a for a in hist.get("대리점 이력", []) if a["대리점"] == str(item.get("agency", "")).strip()), {})
     sig = signals_of(row)
+    dp = row.get("입금 정황") or {}
+    if dp.get("그룹") == "밖" and dp.get("반복"):  # 11/30 C21: 관계없는 대리점 계좌로 여러 달 입금
+        return 3, f"그룹 밖 계좌 입금이 {len(dp.get('달', []))}개 달 반복 → 건별 보류까지 가능 (정황 ≠ 부정, M6)"
     if len(sig) >= 2:
         return 3, f"서로 다른 신호 {len(sig)}개 겹침({', '.join(sig)}) → 건별 보류까지 가능"
     if sig == ["채권"]:

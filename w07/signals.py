@@ -102,7 +102,7 @@ def _ar(ctx: dict) -> list[tuple[str, bool]]:
 
 
 # 11/29 결재 화면 중복 줄이기: 눈에 띄는 줄 중 규칙 판정·AI 확인할 점이 이미 보여 주는 것은 '같음', 나머지는 '새로 알게 된 것'
-_RULE_SHOWN = ("영업임원 결재", "관련자 연결", "관련자 그룹", "R9 보류", "장려금 대상 아님", " 계좌에서")  # 판정 표시·결재 요약에 이미 있음
+_RULE_SHOWN = ("영업임원 결재", "관련자 연결", "관련자 그룹", "R9 보류", "장려금 대상 아님", " 계좌에서", "다른 대리점 계좌 입금")  # 판정 표시·결재 요약에 이미 있음
 _AI_SHOWN = {"원본 반려": {"지난 회차 처리 결과"}, " 변경": {"마스터 변경", "관계 위험"},
              "(그룹 아님)": {"관계 위험"}, " 미회수 ": {"시점 위험", "규모 위험"}}
 _AID = re.compile(r"^(D-\d{3})")
@@ -151,9 +151,14 @@ def card_lines(aid: str, ref: Optional[dict]) -> list[tuple[str, bool]]:
 
 
 def _acc(ctx: dict) -> list[tuple[str, bool]]:
-    out, members = [], set(ctx["unit"]["members"])
+    out, members, seen = [], set(ctx["unit"]["members"]), set()
     for d in ctx["deposits"]:
         if d["payer"] in members or set(d["account_owners"]) & members:
+            if d.get("요약"):  # 11/30 C21: 입금한 대리점마다 요약 한 줄 (건수·달·비중·계좌 주인·그룹 안/밖·반복)
+                if d["요약"] not in seen:
+                    seen.add(d["요약"])
+                    out.append((d["요약"], True))
+                continue
             out.append((f"{d['deposit_id']} {d['payer']} 입금 {d['amount']:,}원이 {'·'.join(d['account_owners'])} 계좌에서", True))
     for aid in sorted(members):
         n = ctx["deposit_count"].get(aid, 0)

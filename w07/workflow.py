@@ -1370,6 +1370,10 @@ class Processor:
                                                         [x for x, p_ in deps if p_ == payer], False))
                 if self._gaps_by_group().get(gid) and not pr:  # 사후검토 요청이면 결정 항목이 같은 내용을 묻는다
                     questions.append(self._question("과거관계", agency, rebate_ids, reason, members, [], False))
+            pat_ = self._deposit_patterns()[0]
+            for payer in sorted({p_ for _, p_ in (deps or [])} | ({agency} if typ == "입금계좌" else set())):
+                if (pat_.get(payer) or {}).get("그룹") == "밖":  # 11/30 C21: 그룹 밖 계좌면 관계도 묻는다
+                    questions.append(self._question("입금계좌관계", payer, rebate_ids, reason, pat_[payer]["계좌 주인"], [], False))
             questions.append(trig)
         for i, q in enumerate(questions, 1):
             q["id"] = f"Q{i}"
@@ -1836,8 +1840,21 @@ class Processor:
                          w["work_id"], None, f"{len(res['recs'])}단위", "G49",
                          (" / ".join(f"{r['단위']} {r['추천']}" for r in odd) or "모두 기본안(전액 상계)")[:200])
 
+    def _deposit_patterns(self) -> tuple[dict[str, dict], int | None]:
+        """11/30 C21: 입금한 대리점별 다른 계좌 입금 패턴 + 입금 기록 비율(회수 대비 %, 숫자가 하한이라는 표시용)."""
+        if not self.result:
+            return {}, None
+        latest = sorted(self.result.groups_by_period)[-1] if self.result.groups_by_period else None
+        group_of = {m: g.group_id for g in (self.result.groups_by_period.get(latest, []) if latest else []) for m in g.members}
+        evs = [e for p in sorted(self.result.evidence_by_period) for e in self.result.evidence_by_period[p]]
+        pat = engine.deposit_pattern(evs, self.deposits, group_of, self.today, config.DEPOSIT_REPEAT_WINDOW_DAYS,
+                                     config.DEPOSIT_REPEAT_MONTHS)
+        collected = sum(r.amount - r.outstanding for r in self.ds.receivables)
+        cov = round(100 * sum(d.amount for d in self.deposits if d.source == "원본") / collected) if collected else None
+        return pat, cov
+
     def _plan_deadlines(self) -> dict[str, str]:
-        """[가정] G51 회수 계획 기한: 1차 = 이번 지급 회차 마감, 최종 = 다음 회차 마감."""
+        """[가정] G54 회수 계획 기한: 1차 = 이번 지급 회차 마감, 최종 = 다음 회차 마감."""
         pay, cut1 = target_run(self.today)
         ny, nm = (pay.year + 1, 1) if pay.month == 12 else (pay.year, pay.month + 1)
         return {"오늘": self.today.isoformat(), "1차": cut1.isoformat(), "최종": pay_run(ny, nm)[1].isoformat()}
@@ -1864,14 +1881,14 @@ class Processor:
                 ok = arcard.check_schedule(sent[key], rem, dl["1차"], dl["최종"], dl["오늘"])
                 if not ok:
                     raise WorkflowError(f"{wid}: {key} 회수 계획은 합계 {rem:,}원(90일 초과 − 상계), 기한 {dl['최종']} 이내, "
-                                        f"{dl['1차']}까지 절반 이상이어야 합니다 ([가정] G51)")
+                                        f"{dl['1차']}까지 절반 이상이어야 합니다 ([가정] G54)")
                 src = "채권관리팀 수정" if ok != draft.get("분할") else f"{draft.get('출처', 'AI')} 초안 그대로"
             else:
                 ok = arcard.rescale(draft.get("분할") or [], rem, dl["1차"], dl["최종"])
                 src = f"{draft.get('출처', '코드 기본안')} 초안 그대로"
             u["회수 계획"] = {"남은 90일 초과": rem, "분할": ok, "출처": src, "메모": draft.get("메모", "")}
             self.s.audit(Actor.사람, by, "회수 계획 확정", "대리점", key, None,
-                         " / ".join(f"{x['기한']} {x['금액']:,}원" for x in ok), "G51", f"{wid} · {src}")
+                         " / ".join(f"{x['기한']} {x['금액']:,}원" for x in ok), "G54", f"{wid} · {src}")
 
     def _dept_lines(self) -> dict[str, list[str]]:
         """대리점 → 다른 부서 칸의 눈에 띄는 사실 (결재별 최신 부서 신호에서, 코드가 모은 사실만).
@@ -2007,6 +2024,10 @@ class Processor:
                     if (d.payer_agency in agencies or set(d.account_owners) & agencies) and                             d.deposit_id not in {x["deposit_id"] for x in deposits}:
                         deposits.append({"deposit_id": d.deposit_id, "payer": d.payer_agency,
                                          "amount": d.amount, "account_owners": list(d.account_owners)})
+            pat, cov = self._deposit_patterns()  # 11/30 C21: 건수·달·비중·계좌 주인·그룹 안/밖·반복 (사실)
+            for x in deposits:
+                if x["payer"] in pat:
+                    x["요약"] = engine.pattern_line(x["payer"], pat[x["payer"]], cov)
         signals = ["입금계좌 정황"] if deposits else []
         limits = []
         past = sum(g["gap_count"] for g in groups.values())
@@ -2220,6 +2241,7 @@ class Processor:
         names = {"name": "상호", "representative": "대표자", "business_reg_no": "사업자번호", "address": "주소",
                  "bank_account": "정산계좌", "rebate_eligible": "장려금 대상 여부"}
         now = {c["rebate_id"] for c in claims}
+        dep_pat = self._deposit_patterns()[0]
         table = []
         for aid in agencies:
             vs = sorted((v for v in versions if v.agency_id == aid and v.valid_from <= self.today), key=lambda v: v.valid_from)
@@ -2234,8 +2256,11 @@ class Processor:
                      "200만원까지": engine.THRESHOLD_KRW - r["amount"], "원본 상태": r["orig_status"],
                      "원본 결재자": r["orig_approver"] or "없음", "지급일": r["payment_date"] or "없음",
                      "이번 결재 대상": r["rebate_id"] in now} for r in rows if r["agency_id"] == aid]
-            table.append({"대리점": aid, "등록일": vs[0].valid_from.isoformat() if vs else None,
-                          "회차": hist, "마스터 변경": changes})
+            row_ = {"대리점": aid, "등록일": vs[0].valid_from.isoformat() if vs else None, "회차": hist, "마스터 변경": changes}
+            dp_ = dep_pat.get(aid)
+            if dp_:  # 11/30 C21: 다른 대리점 계좌 입금 패턴 (처리 상한: 그룹 밖 + 반복이면 건별 보류까지)
+                row_["입금 정황"] = {k: dp_[k] for k in ("건수", "달", "금액", "비중%", "계좌 주인", "그룹", "반복")}
+            table.append(row_)
         near = self._near_candidates(agencies, period, {c["agency_id"]: c["amount"] for c in claims}, table)
         return {"이번 결재": f"{period} 장려금", "전체 장려율 중앙값%": median,
                 "영업임원 결재 기준": f"그룹 월 합산 {engine.THRESHOLD_KRW:,}원 초과", "대리점 이력": table, **near}
