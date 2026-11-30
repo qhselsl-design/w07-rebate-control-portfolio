@@ -93,3 +93,9 @@ def md_to_pdf(md: str, band: str = "W07 판매장려금 지급통제 · 교육�
     doc = fitz.open("pdf", buf.getvalue())
     doc.subset_fonts()  # 쓰는 글자만 (전체 글꼴이면 수십 MB)
     return doc.tobytes(garbage=4, deflate=True)
+
+
+def preview_png(pdf: bytes, dpi: int = 90, max_pages: int = 3) -> list[bytes]:
+    """PDF 미리보기: 쪽마다 PNG (화면에 그대로 보임)."""
+    doc = fitz.open("pdf", pdf)
+    return [doc[i].get_pixmap(dpi=dpi).tobytes("png") for i in range(min(len(doc), max_pages))]

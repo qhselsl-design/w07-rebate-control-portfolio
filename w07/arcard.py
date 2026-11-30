@@ -20,7 +20,7 @@ from typing import Callable, Optional
 
 from . import config, verify
 
-PROMPT_VERSION = "c3-20261129"  # c3: 부서 신호(다른 부서의 눈에 띄는 사실)도 재료로  # c2: 7/1 이후 입금 추정·회수 계획·보류 정리·원인 분류
+PROMPT_VERSION = "c4b-20261130"  # c4: 상계 뒤 남은 90일 초과 채권의 회수 계획 초안(분할)  # c3: 부서 신호(다른 부서의 눈에 띄는 사실)도 재료로  # c2: 7/1 이후 입금 추정·회수 계획·보류 정리·원인 분류
 BASE_DATE = date(2026, 6, 30)   # X3: aging_days 기준일
 RECENT_DAYS = 30                # [가정] 기준일 전 30일 안 입금 = 최근 입금
 LOW_LONG_PCT = 30               # [가정] 장기연체율이 이 값 이하면 '장기연체 비중 낮음' 예외 (대부분 정상 회수 중)
@@ -249,6 +249,123 @@ def rule_causes(c: dict) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- 회수 계획 초안 (11/30, [가정] G51)
+# 상계(또는 지급) 뒤에도 남는 90일 초과 채권은 회수 계획을 받는다. 기한: 채권 검토는 1차(이번 회차 마감)까지 절반 이상,
+# 최종(다음 회차 마감)까지 전액 / 회수 계획 확인(지급일 90일 초과)은 이번 회차 마감까지 전액(바닥선).
+
+def remaining(c: dict, offset_amt: int) -> int:
+    """상계 뒤 남는 90일 초과 채권 (채권 파일 잔액 기준)."""
+    return max(0, int(c.get("90일 초과 잔액") or 0) - int(offset_amt or 0))
+
+
+def default_schedule(rem: int, d1: str, d2: str | None) -> list[dict]:
+    if rem <= 0:
+        return []
+    if not d2:
+        return [{"기한": d1, "금액": rem}]
+    half = -(-rem // 2000) * 1000  # 절반 이상, 천원 단위 올림
+    half = min(half, rem)
+    return [{"기한": d1, "금액": half}] + ([{"기한": d2, "금액": rem - half}] if rem - half else [])
+
+
+def check_schedule(sched, rem: int, d1: str, d2: str | None, today: str) -> list[dict] | None:
+    """분할 일정 검사: 합계 = 남은 금액, 기한은 오늘 뒤 ~ 최종(없으면 1차) 이내·오름차순, 1차까지 절반 이상. 틀리면 None."""
+    try:
+        out = [{"기한": str(x["기한"])[:10], "금액": int(x["금액"])} for x in sched or []]
+    except (KeyError, TypeError, ValueError):
+        return None
+    last = d2 or d1
+    if not out or sum(x["금액"] for x in out) != rem or any(x["금액"] <= 0 for x in out):
+        return None
+    if any(not (today < x["기한"] <= last) for x in out) or [x["기한"] for x in out] != sorted(x["기한"] for x in out):
+        return None
+    if sum(x["금액"] for x in out if x["기한"] <= d1) * 2 < rem:
+        return None
+    return out
+
+
+def rescale(sched: list[dict], rem: int, d1: str, d2: str | None) -> list[dict]:
+    """상계 선택이 바뀌어 남은 금액이 달라지면 기한은 두고 금액만 비례로 맞춘다 (마지막 회가 끝수)."""
+    if rem <= 0:
+        return []
+    tot = sum(x["금액"] for x in sched or [])
+    if not sched or tot <= 0:
+        return default_schedule(rem, d1, d2)
+    out = [{"기한": x["기한"], "금액": rem * x["금액"] // tot} for x in sched]
+    out[-1]["금액"] += rem - sum(x["금액"] for x in out)
+    out = [x for x in out if x["금액"] > 0]
+    return out if check_schedule(out, rem, d1, d2, "0000-00-00") else default_schedule(rem, d1, d2)
+
+
+def plan_letter_md(c: dict, names: dict, sched: list[dict], offset_amt: int, memo: str = "", final: bool = False,
+                   internal: bool = False) -> str:
+    """대리점 발송용 '판매장려금 상계 및 매출채권 회수 계획 안내' (마크다운 → PDF). 11/30: 상계 통지와 회수 계획을 한 문서로.
+    무슨 문제(만기 지난 대금) → 그래서 장려금에서 얼마 상계(대상 채권) → 남은 대금을 언제 얼마씩. 숫자는 확정값·초안 그대로(AI가 다시 쓰지 않음).
+    대외 문서라 내부 판단·규칙 이름은 쓰지 않는다."""
+    aids = c["대리점"]
+    head = names.get(aids[0], aids[0])
+    who = ", ".join(f"{names.get(a, a)} ({a})" for a in aids)
+    period = next((h["월"] for h in reversed(c.get("장려금 이력", [])) if h.get("원본 상태") != "승인"), "")
+    period_txt = f"{int(period[:4])}년 {int(period[5:])}월분 " if period else ""
+    rebate, pay = int(c.get("장려금") or 0), c.get("맞출 지급일", "")
+    late = [r for r in c.get("채권", []) if r.get("잔액", 0) > 0 and (r.get("구간") == "90 초과" or (r.get("지급일 기준 연체일") or 0) > 90)]
+    late.sort(key=lambda r: (r["만기일"], r["채권"]))
+    late_sum = sum(r["잔액"] for r in late)
+    take, alloc = offset_amt, []
+    for r in late:  # 상계는 만기가 오래된 채권부터 ([가정] G49 ④와 같은 순서)
+        if take <= 0:
+            break
+        n = min(take, r["잔액"])
+        alloc.append((r, n))
+        take -= n
+    rem = sum(x["금액"] for x in sched)
+    out = [f"# 판매장려금 상계 및 매출채권 회수 계획 안내 ({'확정' if final else '초안 · 대리점 확인 전'})", "",
+           f"{head} 대표님께", "",
+           "## 1. 안내 드리는 이유", "",
+           f"{c.get('기준일', '')} 기준 귀사의 외상 매출 대금 중 만기가 지나 90일을 넘었거나 지급일({pay})까지 90일을 넘게 되는 "
+           f"대금이 **{late_sum:,}원** 있습니다.", "",
+           "| 매출채권 | 만기일 | 연체일(지급일 기준) | 잔액 |", "|---|---|---|---|"]
+    out += [f"| {r['채권']} | {r['만기일']} | {r.get('지급일 기준 연체일') or r['연체일']}일 | {r['잔액']:,}원 |" for r in late]
+    out += ["", "## 2. 판매장려금 상계", ""]
+    if offset_amt > 0:
+        out += [f"{period_txt}판매장려금 {rebate:,}원 중 **{offset_amt:,}원**을 위 대금과 상계"
+                + (f"하고, 남은 {rebate - offset_amt:,}원을 {pay} 지급 회차에 송금합니다." if rebate > offset_amt
+                   else f"합니다. 판매장려금 전액을 상계하므로 {pay} 지급 회차에 송금할 금액은 없습니다.")
+                + " (민법 제492조·제493조에 따른 상계 의사 표시)", "",
+                "| 상계 대상 매출채권 | 만기일 | 상계 금액 |", "|---|---|---|"]
+        out += [f"| {r['채권']} | {r['만기일']} | {n:,}원 |" for r, n in alloc]
+    else:
+        out += [f"{period_txt}판매장려금 {rebate:,}원은 상계하지 않고 {pay} 지급 회차에 지급합니다. "
+                "아래 회수 일정을 확인해 주시면 지급 절차를 진행합니다."]
+    out += ["", "## 3. 남은 대금 회수 일정", "",
+            f"상계 뒤에도 남는 대금 **{rem:,}원**은 아래 일정으로 입금해 주시기 바랍니다.", "",
+            "| 회차 | 기한 | 금액 |", "|---|---|---|"]
+    out += [f"| {i} | {x['기한']} | {x['금액']:,}원 |" for i, x in enumerate(sched, 1)]
+    out += ["", "기한 안에 입금되지 않으면 다음 지급 회차의 판매장려금에서 상계하거나 지급을 미룰 수 있습니다. "
+            "상계 금액·대상 채권·일정에 이견이 있으시면 지급일 전까지 회신해 주시기 바랍니다.", "",
+            "## 4. 확인", "", f"- 대리점: {who}", "", "대리점 대표자: ________________ (서명)   날짜: ____________", "",
+            "— 채권관리팀 · 이 문서는 시스템이 만든 초안이며 발송 전 담당자가 확인합니다 (교육용 모의 문서)"]
+    if internal:  # 11/30 내부 보관용: 대외 문서에 쓰지 않는 판단 근거 (지표·대사 차이·예외·AI 근거)
+        dd = c.get("대사 차이") or {}
+        out[0] = out[0].replace("안내 (", "안내 — 내부 보관용 (")
+        out += ["", "## 5. 상계·회수 계획 판단 근거 (내부 보관 · 대리점 발송 제외)", "",
+                "| 지표 | 값 |", "|---|---|",
+                f"| 미회수 잔액 | {c.get('미회수 잔액', 0):,}원 |",
+                f"| 90일 초과 잔액 | {c.get('90일 초과 잔액', 0):,}원 |",
+                f"| 연체율 · 장기연체율 | {c.get('연체율%', '-')}% · {c.get('장기연체율%', '-')}% |",
+                f"| 회수율 | {c.get('회수율%', '-')}% |",
+                f"| 상계가능 (장려금과 90일 초과 중 작은 값) | {c.get('상계가능', 0):,}원 |",
+                f"| 대사 차이 | {dd.get('건수', 0)}건 (입금 기록 없음 {dd.get('입금 기록 없음', 0)}건, "
+                f"날짜 안 맞는 입금 {len(dd.get('날짜 안 맞는 입금', []))}건) · 입금 파일은 일부 기록 |"]
+        ex = c.get("예외") or []
+        if ex:
+            out += ["", "**예외**"] + [f"- {e['종류']}: {e['사실']}" for e in ex]
+        if memo:
+            out += ["", f"**AI 회수 일정 근거**: {memo}"]
+        out += ["", "상계액은 채권 파일 잔액 기준이며, 대사 차이가 있는 채권은 상계 전 잔액 확인 대상입니다 (원본은 고치지 않음)."]
+    return "\n".join(out)
+
+
 # ---------------------------------------------------------------- 규칙 문장 (AI 미연결·실패 대체)
 
 def fake(c: dict) -> dict:
@@ -257,7 +374,21 @@ def fake(c: dict) -> dict:
              f"90일 초과 {c['90일 초과 잔액']:,}원 · 장려금 {c['장려금']:,}원 → 상계가능 {c['상계가능']:,}원",
              ("예외: " + " / ".join(e["사실"] for e in c["예외"])) if c["예외"] else "예외 없음 → 기본안"]
     return {"단위": c["단위"], "추천": b, "금액": bamt, "브리핑": lines, "예외 인용": [], "원인": rule_causes(c),
-            "출처": "규칙 문장"}
+            "출처": "규칙 문장", "회수 계획 초안": _draft(c, b, bamt, None, "")}
+
+
+def _draft(c: dict, choice: str, offset_amt: int, ai_sched, memo: str) -> dict | None:
+    """선택(상계액)에 맞춘 회수 계획 초안. AI 일정이 검사를 통과하면 AI, 아니면 코드 기본안. 보류·남는 연체 없음이면 None."""
+    if choice == "보류":
+        return None
+    rem = remaining(c, offset_amt)
+    if rem <= 0:
+        return None
+    dl = c.get("회수 기한") or {}
+    d1, d2, today = dl.get("1차") or c.get("맞출 지급일"), dl.get("최종"), dl.get("오늘") or c.get("기준일", "")
+    ok = check_schedule(ai_sched, rem, d1, d2, today) if ai_sched else None
+    return {"남은 90일 초과": rem, "분할": ok or default_schedule(rem, d1, d2), "메모": memo if ok else "",
+            "출처": "AI" if ok else "코드 기본안", "1차 기한": d1, "최종 기한": d2}
 
 
 # ---------------------------------------------------------------- AI (Gemini)
@@ -274,6 +405,11 @@ SYSTEM = """당신은 대리점 판매장려금 지급 전 '채권 검토'를 �
 - '부서 신호'(마스터관리·회계팀·영업지원팀·내부통제가 가진 눈에 띄는 사실: 관련자 연결, 다른 대리점 계좌 입금, 정보 변경, 반려,
   한도 바로 아래 금액, 1~5월 권한 미달 지급 등)가 있으면 브리핑에 '부서 신호: …' 한 줄로 넣고 추천을 정할 때 함께 봅니다.
   다만 기본안과 다르게 추천하는 근거는 여전히 예외 목록의 id입니다. 부서 신호만으로 기본안을 바꾸지 않습니다.
+- 회수 계획 초안(plan): 추천한 결정대로 상계한 뒤에도 남는 90일 초과 채권(= 90일 초과 잔액 − 상계액)을 언제 얼마씩 받을지 나눕니다.
+  전액 상계를 추천하면 '회수 계획 기준'의 '전액 상계 시 남는 90일 초과'가 남는 금액이고 1차 금액은 '1차 최소' 이상입니다(직접 계산하지 않음).
+  '회수 기한'의 1차(이번 회차 마감)까지 남는 금액의 절반 이상, 최종(다음 회차 마감)까지 전액. 합계는 남는 금액과 정확히 같게,
+  금액은 원 단위 정수. 최근 입금 주기·회수율을 보고 1~3회로 나눕니다. 보류를 추천하거나 남는 금액이 없으면 plan은 빈 목록.
+  plan_memo에는 그렇게 나눈 근거 한 줄(카드에 있는 사실만).
 - '회수 계획'이 미이행·일부 이행이면 그 사실을 브리핑에 넣습니다. '보류 정리'가 있으면 그동안 들어온 것과 확인 결과를 한 줄로 씁니다.
 - causes: 대사 차이 상위와 날짜 안 맞는 입금의 채권마다 원인 후보(목록에서)와 근거 한 줄. 후보 채권이 있으면 근거에 적습니다.
   원인은 '가능성'일 뿐이며 확정하지 않습니다.
@@ -288,6 +424,9 @@ def schema(units: list[str]) -> dict:
         "unit": {"type": "string", "enum": units}, "brief": {"type": "array", "items": {"type": "string"}},
         "choice": {"type": "string", "enum": CHOICES}, "amount": {"type": "integer"},
         "cite": {"type": "array", "items": {"type": "string"}},
+        "plan": {"type": "array", "items": {"type": "object", "properties": {
+            "by": {"type": "string"}, "amount": {"type": "integer"}}, "required": ["by", "amount"]}},
+        "plan_memo": {"type": "string"},
         "causes": {"type": "array", "items": {"type": "object", "properties": {
             "ar": {"type": "string"}, "cause": {"type": "string", "enum": CAUSES}, "why": {"type": "string"}},
             "required": ["ar", "cause", "why"]}}},
@@ -362,7 +501,15 @@ def check(cards: list[dict], got) -> tuple[list[dict], list[dict]]:
             amt = amount if a.get("choice") == "일부 상계" and amount else bamt
         else:
             amt = 0
-        out.append({"단위": key, "추천": choice, "금액": amt, "브리핑": brief, "예외 인용": cite, "원인": causes, "출처": "AI"})
+        sched = [{"기한": x.get("by"), "금액": x.get("amount")} for x in a.get("plan") or [] if isinstance(x, dict)]
+        memo = str(a.get("plan_memo") or "")
+        if memo and (_bad(memo) or not _nums_ok(memo, c)):
+            memo = ""
+        draft = _draft(c, choice, amt, sched if choice == a.get("choice") else None, memo)
+        if sched and choice == a.get("choice") and draft and draft["출처"] != "AI":
+            dropped.append({"단위": key, "why": "회수 계획 초안이 검사(합계·기한·1차 절반) 밖 → 코드 기본안"})
+        out.append({"단위": key, "추천": choice, "금액": amt, "브리핑": brief, "예외 인용": cite, "원인": causes, "출처": "AI",
+                    "회수 계획 초안": draft})
     return out, dropped
 
 
@@ -459,11 +606,15 @@ def hold_letter(name: str, aid: str, rebate: int, hold: dict, period: str) -> st
 PLAN_SYSTEM = """당신은 대리점 판매장려금 지급 전 '회수 계획 확인'을 돕는 검토자입니다. 채권관리팀이 바로 읽을 한국어로 씁니다.
 이 대리점들은 지금은 90일 이내라 상계 대상이 아니지만, 지급일에는 90일을 넘거나 미회수가 큰 곳입니다.
 [할 일] 단위마다 요약체 3줄 브리핑: 왜 회수 계획이 필요한지(지급일 기준 연체, 미회수, 회수율), 코드가 계산한 회수 계획 추천(금액·날짜)의 근거,
+회수 계획 초안(plan): 회수 계획 추천 금액을 추천 날짜까지 1~3회로 나눈 일정(합계는 추천 금액과 같게, 모든 기한은 추천 날짜 이내), plan_memo 한 줄.
 최근 입금·지난 회수 계획 이행 같은 참고 사실. '부서 신호'가 있으면 '부서 신호: …' 한 줄로 넣습니다. 상계를 권하지 않습니다.
 [쓰는 법] 카드에 있는 숫자·번호만 씁니다. 새 숫자를 계산하지 않습니다. '부정', '횡령', '사기', '불법' 같은 단정 표현을 쓰지 않습니다."""
 
 PLAN_SCHEMA = {"type": "object", "properties": {"cards": {"type": "array", "items": {"type": "object", "properties": {
-    "unit": {"type": "string"}, "brief": {"type": "array", "items": {"type": "string"}}},
+    "unit": {"type": "string"}, "brief": {"type": "array", "items": {"type": "string"}},
+    "plan": {"type": "array", "items": {"type": "object", "properties": {
+        "by": {"type": "string"}, "amount": {"type": "integer"}}, "required": ["by", "amount"]}},
+    "plan_memo": {"type": "string"}},
     "required": ["unit", "brief"]}}}, "required": ["cards"]}
 
 
@@ -491,7 +642,17 @@ def plan_fake(c: dict) -> dict:
     lines = [f"미회수 {c['미회수 잔액']:,}원 · {r['근거']} {r['금액']:,}원",
              f"회수율 {c['회수율%']}% · 장기연체율 {c['장기연체율%']}%",
              ("참고: " + " / ".join(e["사실"] for e in c["예외"])) if c["예외"] else f"추천: {r['금액']:,}원을 {r['날짜']}까지 회수 계획 확인"]
-    return {"단위": c["단위"], "추천": "이행", "금액": r["금액"], "날짜": r["날짜"], "브리핑": lines, "출처": "규칙 문장"}
+    return {"단위": c["단위"], "추천": "이행", "금액": r["금액"], "날짜": r["날짜"], "브리핑": lines, "출처": "규칙 문장",
+            "회수 계획 초안": _plan_draft(c, None, "")}
+
+
+def _plan_draft(c: dict, ai_sched, memo: str) -> dict:
+    """회수 계획 확인(지급일 90일 초과): 추천 금액을 회차 마감까지 전액 (바닥선)."""
+    r = c["회수 계획 추천"]
+    today = (c.get("회수 기한") or {}).get("오늘") or c.get("기준일", "")
+    ok = check_schedule(ai_sched, r["금액"], r["날짜"], None, today) if ai_sched else None
+    return {"남은 90일 초과": r["금액"], "분할": ok or default_schedule(r["금액"], r["날짜"], None),
+            "메모": memo if ok else "", "출처": "AI" if ok else "코드 기본안", "1차 기한": r["날짜"], "최종 기한": None}
 
 
 def plan_judge(cards: list[dict], call: Optional[Callable] = None) -> dict:
@@ -517,7 +678,12 @@ def plan_judge(cards: list[dict], call: Optional[Callable] = None) -> dict:
     by = {a.get("unit"): a for a in (got.get("cards") if isinstance(got, dict) else None) or [] if isinstance(a, dict)}
     recs, dropped = [], []
     for c, b in zip(cards, base):
-        brief = [str(x) for x in (by.get(c["단위"]) or {}).get("brief") or []][:3]
+        a_ = by.get(c["단위"]) or {}
+        brief = [str(x) for x in a_.get("brief") or []][:3]
+        memo = str(a_.get("plan_memo") or "")
+        memo = "" if (_bad(memo) or not _nums_ok(memo, c)) else memo
+        b = dict(b, **{"회수 계획 초안": _plan_draft(c, [{"기한": x.get("by"), "금액": x.get("amount")}
+                                                         for x in a_.get("plan") or [] if isinstance(x, dict)], memo)})
         if brief and not any(_bad(x) or not _nums_ok(x, c) or "상계" in x for x in brief):
             recs.append(dict(b, 브리핑=brief, 출처="AI"))
         else:

@@ -600,6 +600,7 @@ class Processor:
             if rc_:
                 self.s.update_work_detail(wid, 대사확인=rc_)
         if ar_plan is not None:
+            self._unit_recovery_plans(wid, p, ar_plan, by)  # 11/30 상계 뒤 남는 90일 초과 채권 회수 계획
             self.s.update_work_detail(wid, 상계결정=ar_plan)
             rc_ = self._parse_recon_checks(wid, p, note)  # X4·X5 확인 결과 (원본은 그대로, 결과만 기록)
             if rc_:
@@ -1808,6 +1809,12 @@ class Processor:
             if w["kind"] != WorkKind.채권협의 and not plan_mode:
                 continue
             raw = self._plan_cards(w["work_id"]) if plan_mode else self._ar_cards(w["work_id"])
+            dl = self._plan_deadlines()  # 11/30 회수 계획 초안 기한 (1차 = 이번 회차 마감, 최종 = 다음 회차 마감)
+            for c in raw:
+                c["회수 기한"] = dl
+                if not plan_mode:  # AI가 빼기·나누기를 하지 않게 숫자로 준다 (전액 상계 기준)
+                    rem_ = arcard.remaining(c, c["상계가능"])
+                    c["회수 계획 기준"] = {"전액 상계 시 남는 90일 초과": rem_, "1차 최소": -(-rem_ // 2)}
             dept = self._dept_lines()  # 11/29 결재와 같은 방식: 다른 부서의 눈에 띄는 사실도 AI 재료로
             for c in raw:
                 got = sorted({x for aid in c.get("대리점", []) for x in dept.get(aid, [])})
@@ -1828,6 +1835,43 @@ class Processor:
             self.s.audit(Actor.AI if by_ai else Actor.시스템, res["model"] if by_ai else "시스템", "채권 카드 추천", "작업",
                          w["work_id"], None, f"{len(res['recs'])}단위", "G49",
                          (" / ".join(f"{r['단위']} {r['추천']}" for r in odd) or "모두 기본안(전액 상계)")[:200])
+
+    def _plan_deadlines(self) -> dict[str, str]:
+        """[가정] G51 회수 계획 기한: 1차 = 이번 지급 회차 마감, 최종 = 다음 회차 마감."""
+        pay, cut1 = target_run(self.today)
+        ny, nm = (pay.year + 1, 1) if pay.month == 12 else (pay.year, pay.month + 1)
+        return {"오늘": self.today.isoformat(), "1차": cut1.isoformat(), "최종": pay_run(ny, nm)[1].isoformat()}
+
+    def _unit_recovery_plans(self, wid: str, p: dict, plan: dict, by: str) -> None:
+        """11/30 상계 뒤 남는 90일 초과 채권의 회수 계획을 단위마다 저장한다 (recovery_plans = {단위: [{기한, 금액}]}).
+        화면이 보낸 일정은 코드가 다시 검사한다(합계 = 남은 금액, 기한 범위, 1차까지 절반). 보내지 않은 단위는 AI 초안(또는 코드 기본안)."""
+        cards, recs = self._latest_cards(wid)
+        by_c = {c["단위"]: c for c in cards}
+        try:
+            sent = json.loads(p.get("recovery_plans") or "{}")
+        except json.JSONDecodeError:
+            raise WorkflowError(f"{wid}: recovery_plans 형식이 틀립니다 (JSON {{단위: [{{기한, 금액}}]}})")
+        dl = self._plan_deadlines()
+        for key, u in plan.items():
+            c = by_c.get(key)
+            if not c or u["선택"] == "보류":
+                continue
+            rem = arcard.remaining(c, u["상계액"])
+            if rem <= 0:
+                continue
+            draft = (recs.get(key) or {}).get("회수 계획 초안") or {}
+            if key in sent:
+                ok = arcard.check_schedule(sent[key], rem, dl["1차"], dl["최종"], dl["오늘"])
+                if not ok:
+                    raise WorkflowError(f"{wid}: {key} 회수 계획은 합계 {rem:,}원(90일 초과 − 상계), 기한 {dl['최종']} 이내, "
+                                        f"{dl['1차']}까지 절반 이상이어야 합니다 ([가정] G51)")
+                src = "채권관리팀 수정" if ok != draft.get("분할") else f"{draft.get('출처', 'AI')} 초안 그대로"
+            else:
+                ok = arcard.rescale(draft.get("분할") or [], rem, dl["1차"], dl["최종"])
+                src = f"{draft.get('출처', '코드 기본안')} 초안 그대로"
+            u["회수 계획"] = {"남은 90일 초과": rem, "분할": ok, "출처": src, "메모": draft.get("메모", "")}
+            self.s.audit(Actor.사람, by, "회수 계획 확정", "대리점", key, None,
+                         " / ".join(f"{x['기한']} {x['금액']:,}원" for x in ok), "G51", f"{wid} · {src}")
 
     def _dept_lines(self) -> dict[str, list[str]]:
         """대리점 → 다른 부서 칸의 눈에 띄는 사실 (결재별 최신 부서 신호에서, 코드가 모은 사실만).

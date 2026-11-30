@@ -12,7 +12,7 @@ import json
 from datetime import date
 from html import escape as _e
 
-from . import arcard, rollforward, signals
+from . import arcard, pdfdoc, rollforward, signals
 
 
 def ui_named(text: str, names: dict) -> str:
@@ -134,6 +134,46 @@ def _recon_inputs(st, c: dict, pre: dict, key: str) -> dict[str, str]:
     return out
 
 
+def plan_box(st, c: dict, draft: dict, rem: int, offset_amt: int, names: dict, key: str, cur: list | None = None,
+             editable: bool = True):
+    """11/30 상계 뒤 남는 90일 초과 채권의 회수 계획: AI 초안을 미리 채우고 채권관리팀이 고친다. 돌려줌: 검사 통과한 일정 또는 None."""
+    import pandas as pd
+    dl = c.get("회수 기한") or {}
+    d1, d2 = draft.get("1차 기한") or dl.get("1차"), draft.get("최종 기한") if "최종 기한" in draft else dl.get("최종")
+    today = dl.get("오늘") or c.get("기준일", "")
+    base = cur or (draft.get("분할") if draft.get("남은 90일 초과") == rem else arcard.rescale(draft.get("분할") or [], rem, d1, d2))
+    src = draft.get("출처", "코드 기본안")
+    st.markdown(f'<div class="v-sec" style="margin-top:10px"><b>회수 계획 — 남는 90일 초과 {rem:,}원</b>'
+                f'<span>{"AI 초안" if src == "AI" else "코드 기본안"} · 1차 {d1}까지 절반 이상'
+                + (f" · 최종 {d2}까지 전액" if d2 else " · 회차 마감까지 전액") + '</span></div>', unsafe_allow_html=True)
+    if draft.get("메모"):
+        st.markdown(f'<div class="w-small">AI 근거: {_e(draft["메모"])}</div>', unsafe_allow_html=True)
+    if editable:
+        df = pd.DataFrame([{"기한": date.fromisoformat(x["기한"]), "금액": int(x["금액"])} for x in base])
+        ed = st.data_editor(df, num_rows="dynamic", key=f"plan-{key}-{rem}", width="stretch",
+                            column_config={"기한": st.column_config.DateColumn("기한", format="YYYY-MM-DD"),
+                                           "금액": st.column_config.NumberColumn("금액(원)", min_value=1, step=10000, format="%d")})
+        sched = [{"기한": str(r["기한"])[:10], "금액": int(r["금액"])} for _, r in ed.iterrows()
+                 if pd.notna(r["기한"]) and pd.notna(r["금액"])]
+    else:
+        sched = base  # 11/30 표 대신 아래 PDF 미리보기로 보여 준다
+    ok = arcard.check_schedule(sched, rem, d1, d2, today)
+    tot = sum(x["금액"] for x in sched)
+    st.caption((f"합계 {tot:,}원 · 검사 통과" if ok else f"합계 {tot:,}원 — 합계는 {rem:,}원, 기한 범위·1차 절반 이상이어야 합니다")
+               + ("" if not ok or ok == draft.get("분할") else " · AI 초안과 다름(이력에 남음)"))
+    pdf = pdfdoc.md_to_pdf(arcard.plan_letter_md(c, names, ok or base, offset_amt, draft.get("메모", "")))
+    st.download_button("상계·회수 계획 안내 PDF 내려받기 (대리점 발송용 초안)", pdf,
+                       file_name=f"상계회수계획안내_{c['단위']}.pdf", mime="application/pdf", key=f"planpdf-{key}-{rem}")
+    st.download_button("내부 보관용 PDF (판단 근거: 연체율·회수율·대사 차이·예외·AI 근거)",
+                       pdfdoc.md_to_pdf(arcard.plan_letter_md(c, names, ok or base, offset_amt, draft.get("메모", ""), internal=True),
+                                        band="W07 판매장려금 지급통제 · 내부 보관용 (대리점 발송 금지) · 교육용 모의 문서"),
+                       file_name=f"상계회수계획_내부근거_{c['단위']}.pdf", mime="application/pdf", key=f"planpdfi-{key}-{rem}")
+    with st.expander("PDF 미리보기 (대리점 발송용)", expanded=False):  # 11/30 다운로드 바로 아래, 접을 수 있게
+        for img in pdfdoc.preview_png(pdf, dpi=60):
+            st.image(img, width=460)
+    return ok
+
+
 def _why(c: dict) -> list[str]:
     """확인할 곳으로 뽑힌 이유 (짧은 이름)."""
     out = [e["종류"] for e in c.get("예외", [])]
@@ -219,12 +259,19 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
             new["ht"] = hc[0].selectbox("보류 사유 유형", HOLD_TYPES, index=HOLD_TYPES.index(cur["ht"]), key=f"arht-{wid}-{k}")
             new["hc"] = hc[1].text_input("해제 조건 (필수)", value=cur["hc"], key=f"arhc-{wid}-{k}",
                                          placeholder="예: 미입금 채권 입금 여부 확인")
+        rem = arcard.remaining(c, off)
+        if ch != "보류" and rem > 0:  # 11/30 상계 뒤 남는 90일 초과 채권 → 회수 계획 (AI 초안 미리 채움)
+            got = plan_box(st, c, rec.get("회수 계획 초안") or {}, rem, off, names, f"{wid}-{k}",
+                           cur.get("plan") if cur.get("plan_rem") == rem else None)
+            new["plan"], new["plan_rem"] = got, rem
+        else:
+            new["plan"], new["plan_rem"] = None, 0
         pre = dict(pre_rc)
         for x, v in stt["rc"].items():
             parts = v.split(" ", 1)
             pre[x] = {"결과": parts[0], "대상 채권": parts[1] if len(parts) > 1 else ""}
         rcs = _recon_inputs(st, c, pre, f"{wid}-{k}")
-        blocked = ch == "보류" and not new["hc"].strip()
+        blocked = (ch == "보류" and not new["hc"].strip()) or (new["plan_rem"] > 0 and not new["plan"])
         nxt = next((u for u in order[idx + 1:] if u not in stt["ok"]), None)
 
         def _save():
@@ -243,7 +290,7 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
             stt["open"] = nxt
             st.rerun()
         if blocked:
-            st.caption("보류는 해제 조건을 적어야 확인됩니다.")
+            st.caption("보류는 해제 조건을, 회수 계획은 검사를 통과해야 확인됩니다.")
         return
 
     # ---------------- 요약 목록
@@ -307,6 +354,8 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
         submit({"work_id": wid, "decision": "대리점별 결정", "decided_by": role, "items": "", "condition": "", "note": note,
                 "checked": "", "opinion": "", "agency_plan": ";".join(f"{k}={v}" for k, v in plan.items()),
                 "holds": ";".join(f"{k}={v}" for k, v in holds.items()),
+                "recovery_plans": json.dumps({k_: v_["plan"] for k_, v_ in stt["sel"].items()
+                                              if v_.get("plan") and v_["choice"] != "보류"}, ensure_ascii=False),
                 "recon_checks": ";".join(f"{k}={v}" for k, v in rcs.items())},
                f"{wid} 대리점별 결정 ({role}, 화면)")
     if role != w["assignee"]:
@@ -329,6 +378,9 @@ def render_plan_check(st, s, w, d: dict, role: str, names: dict, submit, today: 
         st.markdown(card_html(c, recs.get(c["단위"], {}), names), unsafe_allow_html=True)
         st.markdown(rollforward.mini_html(c["대리점"], ("장려금", "채권"), f'{_unit_title(c, names)} 장려금·채권 증감 (1~6월, 천원)'),
                     unsafe_allow_html=True)
+        _dr = recs.get(c["단위"], {}).get("회수 계획 초안") or {}
+        if _dr.get("분할"):  # 11/30 AI 회수 계획 초안 (지급일 90일 초과분, 회차 마감까지 전액)
+            plan_box(st, c, _dr, _dr["남은 90일 초과"], 0, names, f"{wid}-{c['단위']}", editable=False)
         _details(st, c, names, f"{wid}-{c['단위']}")
         def _back(v):  # 저장한 결과 문자열 '결과[ AR-…]' → 미리 채움 모양
             r_, _, x_ = v.partition(" AR-")
