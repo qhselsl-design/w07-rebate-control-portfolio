@@ -35,11 +35,11 @@ JUDGE = "직접 판단: G-01 합산 3,888,097원과 1~5월 권한 미달 이력,
 G01_CHECKED = "F1;F2;F3;F4"
 
 
-def decide(seq, work_id, decision, by, items="", condition="", note="", received=JUL1, checked=None, opinion=""):
+def decide(seq, work_id, decision, by, items="", condition="", note="", received=JUL1, checked=None, opinion="", **extra):
     if checked is None:  # 영업임원 결재 단계는 사실 확인이 필요하다 (거부 시험은 checked=""로 뺀다)
         checked = G01_CHECKED if by == "영업임원" and work_id.startswith("AP") else ""
     return ev(seq, "작업결정", {"work_id": work_id, "decision": decision, "decided_by": by, "items": items,
-                              "condition": condition, "note": note, "checked": checked, "opinion": opinion}, received)
+                              "condition": condition, "note": note, "checked": checked, "opinion": opinion, **extra}, received)
 
 
 def submit(seq, work_id="AP-0003", items="", note="", received=JUL1, opinion=""):

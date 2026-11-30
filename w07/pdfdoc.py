@@ -99,3 +99,12 @@ def preview_png(pdf: bytes, dpi: int = 90, max_pages: int = 3) -> list[bytes]:
     """PDF 미리보기: 쪽마다 PNG (화면에 그대로 보임)."""
     doc = fitz.open("pdf", pdf)
     return [doc[i].get_pixmap(dpi=dpi).tobytes("png") for i in range(min(len(doc), max_pages))]
+
+
+def show_preview(st, pdf: bytes, dpi: int = 60) -> None:
+    """11/30 미리보기: 두 쪽씩 나란히 (1쪽 왼쪽, 2쪽 오른쪽 …). 한 쪽짜리는 왼쪽에만."""
+    imgs = preview_png(pdf, dpi=dpi)
+    for i in range(0, len(imgs), 2):
+        cols = st.columns(2)
+        for c, img in zip(cols, imgs[i:i + 2]):
+            c.image(img, width="stretch")

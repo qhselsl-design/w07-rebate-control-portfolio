@@ -135,6 +135,18 @@ class TestDecide(unittest.TestCase):
         self.assertEqual((s.work(PR)["status"], s.work(PR)["decision"]), ("완료", "사후 승인"))
         self.assertEqual(statuses(s), {"사후승인완료"})
         self.assertEqual(s.one("SELECT after FROM audit_log WHERE action='사후검토 결정 기록'")["after"], "AI 권고와 같음")
+        # 11/30 B안: 사후검토 질문만 있는 소명은 영업임원 결정이 회신 판단을 겸해 함께 닫힌다
+        self.assertEqual((s.work("IQ-0001")["status"], s.work("IQ-0001")["decision"]), ("완료", "인정"))
+
+    def test_post_only_inquiry_not_decided_by_sales_support(self):
+        s, ev = flow(pr_submit(2), answered())
+        with self.assertRaises(WorkflowError):  # 11/30 B안: 1~5월 회신 판단은 영업임원 (전결 부서가 인정하지 않음)
+            build(*ev, decide(12, "IQ-0001", "인정", "영업지원팀", note="증빙 확인"))
+
+    def test_statement_goes_to_report(self):
+        s, _ = flow(decide(2, PR, "상신", "영업지원팀", note=PR_JUDGE, stmt_sum="없었음", stmt_known="몰랐음"), answered())
+        self.assertEqual(detail(s)["상신진술"], {"합산액 기재": "없었음", "관계 인지": "몰랐음"})
+        self.assertIn("결재 부서 진술 '없었음'", " ".join(review(s)[1]["report"]["원인 분석"]))
 
     def test_recovery_needs_reason_then_opens_work(self):
         s, ev = flow(pr_submit(2), answered())
@@ -159,6 +171,21 @@ class TestDecide(unittest.TestCase):
         s2, _ = flow(*ev, pr_decide(12, "추가 확인 요청", note="당시 임대차계약서 추가 요청"),
                      answered(13, iq=new, ans={"text": "임대차계약서 첨부", "files": ["계약서.pdf"]}))
         self.assertEqual(detail(s2)["단계"], "결정")
+
+
+class TestNoReask(unittest.TestCase):
+    """11/30 재요청 없애기: 같은 그룹 소명에서 1~5월 관계 답이 이미 인정됐으면 상신 뒤 다시 묻지 않고 바로 영업임원 결정."""
+
+    def test_linked_when_june_inquiry_already_accepted(self):
+        def all_answered(s):
+            return reply(10, {q["id"]: ANSWER for q in detail(s, "IQ-0001")["questions"]})
+        s, _ = flow(HOLD, all_answered, decide(11, "IQ-0001", "인정", "영업지원팀", note="증빙 확인"), pr_submit(12))
+        d = detail(s)
+        self.assertEqual(d["단계"], "결정")
+        self.assertNotIn("관계 확인", d)  # 새 소명 없음
+        self.assertEqual(s.one("SELECT COUNT(*) n FROM work_item WHERE kind='소명요청'")["n"], 1)
+        self.assertEqual([k["type"] for k in d["관계 확인 근거"]], ["과거관계"])
+        self.assertEqual(review(s)[0]["recommendation"], "사후 승인")
 
 
 class TestSameReplyAsJune(unittest.TestCase):

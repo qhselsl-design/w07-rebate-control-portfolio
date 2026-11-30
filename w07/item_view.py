@@ -445,7 +445,7 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
              ("회차 제외", f"{len(out)}건", _won(out) + " · 확인 끝나면 다음 회차")]
     body = "".join(f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{b}</div><div class="w-small">{x}</div></div>'
                    for a, b, x in tiles)
-    st.markdown('<div class="v-crumb">이력 › 지급</div><div class="w-head"><div class="w-title">지급 회차 이체 결과</div></div>'
+    st.markdown('<div class="v-crumb">지급 › 이체 결과</div><div class="w-head"><div class="w-title">지급 회차 이체 결과</div></div>'
                 f'<div class="w-card"><div class="w-card-hd"><b>지급 회차 요약</b></div><div class="w-tiles">{body}</div></div>',
                 unsafe_allow_html=True)
     cnt = {k: sum(1 for c in cl if c["status"] in sts) for k, sts in PAY_STEPS}

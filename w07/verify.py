@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from typing import Callable, Optional
@@ -391,8 +392,11 @@ def run_checked(kind: str, facts: dict, produce: Callable[[Optional[list[str]]],
     answer: Optional[dict] = None
     saved: dict = {}
     if path and path.exists():
-        saved = json.loads(path.read_text(encoding="utf-8"))
-        answer, source = saved["answer"], "저장한 답"
+        try:  # 11/30 두 프로세스가 같은 파일을 동시에 써서 깨진 저장 답은 없는 것으로 보고 다시 부른다
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            answer, source = saved["answer"], "저장한 답"
+        except (ValueError, KeyError):
+            saved = {}
     if answer is None:
         try:
             answer = produce(None)
@@ -443,8 +447,10 @@ def run_checked(kind: str, facts: dict, produce: Callable[[Optional[list[str]]],
     # 검사에 걸린 답도 저장한다: 화면을 누를 때마다 다시 만들어지므로(S1) 같은 입력으로 AI를 계속 부르지 않게
     if path and live:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"kind": kind, "model": model, "prompt": PROMPT_VERSION, "answer": answer,
-                                    "l2": l2, "repeats": reps}, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")  # 11/30 다 쓴 뒤 한 번에 바꿔 끼움 (동시에 써도 깨지지 않게)
+        tmp.write_text(json.dumps({"kind": kind, "model": model, "prompt": PROMPT_VERSION, "answer": answer,
+                                   "l2": l2, "repeats": reps}, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
     if v["verdict"] == "수정 필요":
         v["verdict"] = "사람 확인"
         v["reasons"].insert(0, "검사 지적이 남아 사람 확인으로 넘김")
