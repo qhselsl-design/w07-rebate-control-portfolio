@@ -75,7 +75,8 @@ def render(st, s, role: str, today, work_amount, ai_count, open_work, open_ids: 
 
     # 새로 들어온 내 업무 (결재 뒤 생긴 소명·조건 확인·기한 경과 등)
     kids = [w for w in s.q("SELECT * FROM work_item ORDER BY due_date, work_id")
-            if w["kind"] not in ROUTE_KINDS and w["work_id"] in open_ids and w["assignee"] == role]
+            if w["kind"] not in ROUTE_KINDS and w["work_id"] in open_ids and w["assignee"] == role
+            and not (w["kind"] == "조건이행" and json.loads(w["detail"] or "{}").get("소명"))]  # 11/30 조건 소명은 소명 요청으로 보임
     if kids:
         st.markdown(f'<div class="h-sec">새로 들어온 내 업무 <span class="w-small" style="font-weight:400">{len(kids)}건 · 결재 뒤 자동으로 생김</span></div>',
                     unsafe_allow_html=True)

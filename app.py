@@ -36,12 +36,13 @@ st.container.n = 0  # 실행마다 같은 순서로 같은 key
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당"]
 PAGES = ["① 대기 업무", "② 결재·작업", "③ 사건 입력", "④ 장려금 조회", "이력 (누가·언제·무엇을)", "원천 데이터",
-         "⑤ 은행 이체 결과", "⓪ 장려금 적재·판정", "거래처 증감표", "대리점 정보변경"]
+         "⑤ 은행 이체 결과", "⓪ 장려금 적재·판정", "거래처 증감표", "대리점 정보변경", "소명 완료"]
 MENU, EXTRA = [PAGES[7]] + PAGES[:4], PAGES[4:6]  # 11/25: 적재·판정 화면을 맨 앞에 (11/29 위쪽 메뉴로 바뀜, 아래 TOP)
 # 11/29 시연 영상 틀: 위쪽 메뉴 6개. 작업 화면(②)은 메뉴별로 작업 종류를 나눠 보여 준다. 화면 이름 '채권 검토'(코드 이름 채권협의)
 TOP = ["업무 요약", "결재", "소명", "채권 검토", "사후검토", "이력"]
 SUBS = {"업무 요약": [("오늘 업무", PAGES[0]), ("적재·판정", PAGES[7])],
-        "소명": [("소명 요청", PAGES[1]), ("소명 회신", PAGES[2]), ("대리점 정보변경", PAGES[9])],  # 11/29 셋으로
+        "소명": [("소명 요청", PAGES[1]), ("소명 회신", PAGES[2]), ("소명 완료", PAGES[10]),
+                 ("대리점 정보변경", PAGES[9])],  # 11/30 요청 → 회신 → 완료 + 정보변경
         "이력": [("이력", PAGES[4]), ("장려금 조회", PAGES[3]), ("지급 (은행 이체 결과)", PAGES[6]),
                ("거래처 증감표", PAGES[8]), ("원천 데이터", PAGES[5])]}
 
@@ -134,6 +135,14 @@ def go(page: str, **state) -> None:
     st.session_state._goto = {"page": page, "extra": None, "top": top_of(page, state.get("work")), "iq_review": False,
                               **({} if page in (PAGES[2], PAGES[9]) else {"reply_focus": False, "fix_done": False}), **state}
     st.rerun()
+
+
+def cond_of_iq(s, iq: str) -> str | None:
+    """11/30 이 소명과 연결된 조건 이행 작업 (조건부 승인 조건 '소명 회신 제출')."""
+    for w_ in s.q("SELECT work_id, detail FROM work_item WHERE kind='조건이행' ORDER BY work_id DESC"):
+        if json.loads(w_["detail"]).get("소명") == iq:
+            return w_["work_id"]
+    return json.loads(s.work(iq)["detail"]).get("조건")
 
 
 def reply_iq_for(s, wid: str):
@@ -440,7 +449,8 @@ elif page == PAGES[1]:
         st.stop()
     # 11/24: 선택 상자에는 지금 부서가 할 일(열린 작업)만. 처리한 일·다른 부서 일은 아래 접힌 칸에서 연다
     role_now = st.session_state.get("role")
-    in_menu = [w for w in works if top_of_work(w) == top]  # 11/29 위쪽 메뉴별 작업 종류
+    in_menu = [w for w in works if top_of_work(w) == top  # 11/29 위쪽 메뉴별 작업 종류
+               and not (w["kind"] == WorkKind.조건이행 and json.loads(w["detail"]).get("소명"))]  # 11/30 조건 소명은 소명 탭에서
     ids = [w["work_id"] for w in in_menu if w["assignee"] == role_now and WorkStatus(w["status"]) in OPEN_WORK]
     cur = st.session_state.get("work")
     if cur in all_ids and cur not in ids:
@@ -586,15 +596,29 @@ elif page == PAGES[1]:
         _got = ui.replied(d)
         with st.container(border=True):
             st.markdown(ui.sec("회신 상태", "검토·결정은 소명 회신 단계에서"), unsafe_allow_html=True)
+            if not _got and not d.get("발송일"):  # 11/30 요청 전: 요청서를 내려받아 보내고 '보냄'을 누른다
+                st.markdown(f'{ui.chip("요청 전", "gry")} 질문 {len(d.get("questions", []))}개 · 회신 기한 {ui.esc(w["due_date"] or "-")}'
+                            + (f' · 조건부 승인 조건 확인 포함 ({ui.esc(cond_of_iq(s, wid))})' if cond_of_iq(s, wid) else ""),
+                            unsafe_allow_html=True)
+                c1_, c2_ = st.columns(2)
+                c1_.download_button("① 소명 요청서 PDF 내려받기", pdfdoc.md_to_pdf(report.inquiry_letter(s, wid)),
+                                    file_name=f"소명요청서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf",
+                                    key=f"iq-letter-top-{wid}", width="stretch")
+                if c2_.button("② 소명 요청 보냄 → 회신 대기", type="primary", key=f"iq-send-{wid}", width="stretch",
+                              disabled=role != w["assignee"]):
+                    do_submit(EventType.작업결정, {"work_id": wid, "decision": "요청 발송", "decided_by": role, "items": "",
+                                                   "condition": "", "note": "", "form": "c19"},
+                              f"work_item#{wid}", f"{wid} 소명 요청서 발송 ({role}, 화면)")
+            elif not _got:
+                st.markdown(f'{ui.chip("회신 대기", "yel")} {ui.esc(d["발송일"])} 발송 · 회신 기한 {ui.esc(w["due_date"] or "-")} · '
+                            '회신이 오면 소명 회신 탭에서 증빙을 넣습니다', unsafe_allow_html=True)
             if _got:
                 st.markdown(f'{ui.chip("회신 들어옴", "grn")} 질문 {len(d.get("questions", []))}개 중 '
                             f'{sum(q["status"] == "답함" for q in d.get("questions", []))}개 답함 · 검토를 기다립니다',
                             unsafe_allow_html=True)
                 if st.button("회신 검토하고 결정 ▸", type="primary", key=f"iq-review-{wid}"):
                     go(PAGES[1], work=wid, iq_review=True)
-            else:
-                st.markdown(f'{ui.chip("회신 대기", "yel")} 기한 {ui.esc(w["due_date"] or "-")} · '
-                            '받은 자료는 위 "받은 회신·증빙 넣기"로 올립니다', unsafe_allow_html=True)
+
     if iq_review and is_open:
         if st.button("← 소명 회신으로", key=f"iq-back-{wid}"):
             go(PAGES[2])
@@ -1027,7 +1051,9 @@ elif page == PAGES[1]:
                                "opinion": opinion or "", "checked": ";".join(checked), "form": "c19", "check": check,
                                "item_conditions": ";".join(f"{k}={v}" for k, v in item_cond.items()),
                                "draft": draft if stage == "상신" and decision == "상신" else ""},
-                              f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
+                              f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)",
+                              then=({"page": PAGES[10], "top": "소명", "done_iq": wid}
+                                    if kind == WorkKind.소명요청 and decision != "추가자료 요청" else None))
         elif w["decision"] and kind in (WorkKind.승인, WorkKind.채권협의, WorkKind.사후검토):  # 11/29 영상 05·08 결정 뒤 화면
             item_view.render_done(st, s, w, lines, ag_names, lambda wid_: go(PAGES[1], work=wid_))
         elif w["decision"]:
@@ -1365,16 +1391,50 @@ elif page in (PAGES[2], PAGES[9]):  # 11/29 소명 회신 / 대리점 정보변�
                             if c2.button("다시 분류", key=f"reclassify-{iq}", width="stretch"):
                                 st.session_state.pop(sk, None)
                                 st.rerun()
-            closed = s.q("SELECT * FROM work_item WHERE kind='소명요청' AND status NOT IN ('열림','검토중','기한경과') ORDER BY work_id")
-            with st.expander(f"끝난 소명 {len(closed)}건"):
-                if closed:
-                    st.dataframe(pd.DataFrame([{"작업": x["work_id"], "제목": ui.readable(x["title"]), "결정": x["decision"] or x["status"],
-                                                "결정자": x["decided_by"] or "", "사유": x["note"] or ""} for x in closed]),
-                                 hide_index=True, width="stretch")
-                else:
-                    st.caption("아직 없습니다.")
         else:
             st.caption(f"소명 회신은 {config.TEAM_SALES_SUPPORT}이 접수합니다.")
+# ------------------------------------------------------------------ 소명 완료 (11/30)
+elif page == PAGES[10]:
+    closed = s.q("SELECT * FROM work_item WHERE kind='소명요청' AND status NOT IN ('열림','검토중','기한경과') ORDER BY work_id DESC")
+    st.markdown(ui.page_head("소명 › 소명 완료", "소명 완료", "끝난 소명의 회신·대조·결정·결과 요약"), unsafe_allow_html=True)
+    if not closed:
+        st.info("아직 끝난 소명이 없습니다. 소명 회신 탭에서 회신을 검토하고 결정하면 여기에 요약이 남습니다.")
+    else:
+        _ids = [x["work_id"] for x in closed]
+        _pre = st.session_state.get("done_iq")
+        _pick = st.selectbox("끝난 소명", _ids, index=_ids.index(_pre) if _pre in _ids else 0, key="done-pick",
+                             format_func=lambda x: next(f'{ui.readable(c["title"])} · {c["decision"] or c["status"]} · {c["decided_at"] or ""}'
+                                                        for c in closed if c["work_id"] == x))
+        w_ = s.work(_pick)
+        d_ = json.loads(w_["detail"])
+        r_ = ai_of(s, _pick)
+        j_ = json.loads(r_["raw_json"]) if r_ else {}
+        if d_.get("questions"):
+            item_view.reply_panel(st, ui.readable(w_["title"]), d_, {i["id"]: i for i in (j_ or {}).get("items", [])},
+                                  attachments.display)
+        lines_ = s.q("SELECT l.rebate_id, c.agency_id, c.amount, c.status FROM work_claim l JOIN claim c ON c.rebate_id=l.rebate_id "
+                     "WHERE l.work_id=? ORDER BY l.rebate_id", (_pick,))
+        cd_ = cond_of_iq(s, _pick)
+        cdw = s.work(cd_) if cd_ else None
+        res_ = ({"인정": "보류 해제 · 지급 절차로", "불인정": "원래 결재로 돌아가 결재권자가 다시 정함 (G40)",
+                 "관계 해소 상신": "영업임원 관계 해소 확인으로", "추가자료 요청": "새 소명으로 이어짐"}.get(w_["decision"] or "", w_["status"]))
+        st.markdown(ui.card("결정", f'{w_["decided_by"] or "-"} · {w_["decided_at"] or "-"}',
+                            ui.tiles([("결정", w_["decision"] or w_["status"], res_,
+                                       "ok" if w_["decision"] == "인정" else "bad" if w_["decision"] == "불인정" else ""),
+                                      ("조건부 승인 조건", (cdw["decision"] or cdw["status"]) if cdw else "해당 없음",
+                                       f'{cdw["work_id"]} · {ui.readable(cdw["title"])[:30]}' if cdw else "일반 소명"),
+                                      ("회신", (d_.get("replies") or [{}])[-1].get("date", "-"),
+                                       f'발송 {d_.get("발송일", "-")} · 증빙 {sum(len(r.get("attachments", [])) for r in d_.get("replies", []))}건')])
+                            + (f'<div class="w-small" style="margin-top:8px"><b>사유</b> {ui.esc(w_["note"] or "-")}</div>')),
+                    unsafe_allow_html=True)
+        if lines_:
+            st.markdown(ui.card("지금 장려금 상태", f"{len(lines_)}건", "<table class='v-tbl'><tr><th>대리점</th><th style='text-align:right'>금액</th><th>상태</th></tr>"
+                                + "".join(f"<tr><td>{ui.esc(ui.NAMES.get(l['agency_id'], l['agency_id']))}</td>"
+                                          f"<td style='text-align:right'>{ui.won(l['amount'])}</td><td>{ui.status_chip(l['status'])}</td></tr>"
+                                          for l in lines_) + "</table>"), unsafe_allow_html=True)
+        st.download_button("소명 요청서 PDF (보낸 문서)", pdfdoc.md_to_pdf(report.inquiry_letter(s, _pick)),
+                           file_name=f"소명요청서_{_pick}.pdf", mime="application/pdf", key=f"done-letter-{_pick}")
+
 # ------------------------------------------------------------------ ⑤ 은행 이체 결과 (회계팀 전용)
 elif page == PAGES[7]:  # 11/25 시연 영상 1번 화면을 실제 화면으로 (판정·AI 결과를 모아 보여 줌)
     from w07 import intake_view

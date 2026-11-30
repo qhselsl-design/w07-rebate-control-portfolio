@@ -62,6 +62,8 @@ def allowed_decisions(work) -> tuple:
     detail = json.loads(work["detail"])
     if kind == WorkKind.에스컬레이션 and detail.get("type") == "관계해소":
         return RELEASE_DECISIONS
+    if kind == WorkKind.소명요청 and not detail.get("발송일") and not detail.get("replies"):
+        return (Decision.요청발송,) + tuple(DECISIONS_BY_KIND[kind])  # 11/30 요청서를 보냈다는 기록 (회신 전)
     if kind == WorkKind.승인 and detail.get("단계") == "상신":
         return SUBMIT_DECISIONS  # C12: 영업지원팀은 검토 후 상신(또는 반려)만, 승인은 영업임원
     if kind == WorkKind.승인 and detail.get("단계") == "보류":
@@ -461,7 +463,8 @@ class Processor:
         attachments = list(dict.fromkeys(f for v in answers.values() for f in v.get("files", []) if f.strip()))  # 합본 파일 한 번만
         replies = d.get("replies", []) + [{"event_id": ev.event_id, "date": self.today.isoformat(), "text": all_text,
                                            "attachments": attachments, "late": late}]
-        self.s.update_work_detail(w["work_id"], replies=replies, questions=qs, **{"다시 요청": False})
+        self.s.update_work_detail(w["work_id"], replies=replies, questions=qs, **{"다시 요청": False},
+                                  **({} if d.get("발송일") else {"발송일": self.today.isoformat()}))  # 11/30 회신이 먼저 오면 보낸 것으로
         answered = sum(q["status"] == "답함" for q in qs)
         self.s.audit(Actor.사람, d.get("agency", "대리점"), "소명 회신 접수", "작업", w["work_id"], None, None, "P4·G39",
                      ("기한 후 회신 · " if late else "") + f"질문 {len(qs)}개 중 답함 {answered}개 · 증빙 {len(attachments)}건")
@@ -537,6 +540,11 @@ class Processor:
             raise WorkflowError(f"{wid}: 결정자 '{by}'는 담당 '{w['assignee']}'와 다릅니다 (권한 확인)")
         note = p.get("note", "").strip() or None
         condition = p.get("condition", "").strip() or None
+        if decision == Decision.요청발송:
+            self.s.update_work_detail(wid, 발송일=self.today.isoformat(), 발송자=by)
+            self.s.audit(Actor.사람, by, "소명 요청서 발송", "작업", wid, None, "회신 대기", "P4",
+                         f"{wid} 대리점에 소명 요청서 발송 · 회신 기한 {w['due_date']}")
+            return
         if decision == Decision.확인완료:
             if not note:
                 raise WorkflowError(f"{wid}: 확인 완료에는 무엇을 확인했는지(note)가 필요합니다 (G49 ⑤)")
@@ -613,6 +621,11 @@ class Processor:
                 self.s.audit(Actor.사람, by, "채권 협의 대리점별 결정", "대리점", key, None, u["선택"], "R7",
                              f"{wid} 상계 {u['상계액']:,}원 · 지급 {u['지급액']:,}원" + (f" · {note}" if u["사유 필요"] and note else ""))
         self.s.record_decision(wid, decision.value, by, condition, note, results)
+        if kind == WorkKind.조건이행 and self.s.detail(wid).get("소명"):  # 11/30 조건을 직접 결정하면 그 조건 소명도 닫는다
+            iq = self.s.detail(wid)["소명"]
+            iw = self.s.work(iq)
+            if WorkStatus(iw["status"]) in OPEN_WORK and self.s.detail(iq).get("조건") == wid:
+                self.s.set_work_status(iq, WorkStatus.취소, Actor.사람, by, "R10", f"{wid} 조건 {decision.value} 결정으로 조건 소명 종료")
         if kind == WorkKind.승인 and self.pending_c19:
             self.s.audit(Actor.사람, by, "C19 결재 기록", "작업", wid, None, self.pending_c19["일치"], "C19",
                          self.pending_c19["내용"])
@@ -634,15 +647,17 @@ class Processor:
                     by_cond[c_].append((l["rebate_id"], l["run_id"]))
             for c_, ls in sorted(by_cond.items()):
                 team = config.TEAM_AR if c_ == config.AR_PLAN_CHECK else config.TEAM_SALES_SUPPORT
-                self.s.create_work(WorkKind.조건이행, f"{wid} 건별 조건 확인: {c_}", team, ls,
-                                   due_date=add_bdays(self.today, config.CONDITION_DAYS), parent_work_id=wid,
-                                   condition=c_, detail={"reason": f"{wid} 건별 조건 ({', '.join(r for r, _ in ls)})",
-                                                         "건별 조건": True}, rule="R10·G46")
+                cd = self.s.create_work(WorkKind.조건이행, f"{wid} 건별 조건 확인: {c_}", team, ls,
+                                        due_date=add_bdays(self.today, config.CONDITION_DAYS), parent_work_id=wid,
+                                        condition=c_, detail={"reason": f"{wid} 건별 조건 ({', '.join(r for r, _ in ls)})",
+                                                              "건별 조건": True}, rule="R10·G46")
+                self._condition_inquiry(cd, c_, [r for r, _ in ls], wid)
             if decision == Decision.조건부승인:
                 passed = [(l["rebate_id"], l["run_id"]) for l in lines if results.get(l["rebate_id"]) == ItemResult.통과]
-                self.s.create_work(WorkKind.조건이행, f"{wid} 조건 이행 확인: {condition}", config.TEAM_SALES_SUPPORT,
-                                   passed, due_date=add_bdays(self.today, config.CONDITION_DAYS), parent_work_id=wid,
-                                   condition=condition, detail={"reason": f"{wid} 조건부 승인"}, rule="R10")
+                cd = self.s.create_work(WorkKind.조건이행, f"{wid} 조건 이행 확인: {condition}", config.TEAM_SALES_SUPPORT,
+                                        passed, due_date=add_bdays(self.today, config.CONDITION_DAYS), parent_work_id=wid,
+                                        condition=condition, detail={"reason": f"{wid} 조건부 승인"}, rule="R10")
+                self._condition_inquiry(cd, condition, [r for r, _ in passed], wid)
         elif kind == WorkKind.소명요청:
             d = self.s.detail(wid)
             if decision == Decision.불인정:  # G40: 불인정 ≠ 반려. 결과·사유를 붙여 원래 결재로 돌아가고 결재권자가 다시 정한다
@@ -678,6 +693,7 @@ class Processor:
                                    carry=[q | {"trigger": False} for q in d.get("questions", [])])
             if decision != Decision.추가자료요청:  # 추가자료 요청은 질문을 이어받으므로 따로 넘기지 않는다
                 self._rehome_post_questions(wid)
+            self._close_condition_by_inquiry(wid, decision, by, note)
         elif kind == WorkKind.채권협의:
             held = [(l["rebate_id"], l["run_id"]) for l in lines if results.get(l["rebate_id"]) == ItemResult.보류]
             if held:  # G49 ⑤: 보류 → 확인 대기(해제 조건 충족 또는 기한) → 재검토(보류 불가)
@@ -1840,6 +1856,40 @@ class Processor:
                          w["work_id"], None, f"{len(res['recs'])}단위", "G49",
                          (" / ".join(f"{r['단위']} {r['추천']}" for r in odd) or "모두 기본안(전액 상계)")[:200])
 
+    def _condition_inquiry(self, cd: str, condition: str, rids: list[str], approval: str) -> None:
+        """11/30 조건 '소명 회신 제출'이면 소명 요청을 만들어(그룹은 합본) 조건 이행 작업과 연결한다.
+        영업지원팀은 소명 탭에서 요청서 발송 → 회신 접수·검토 → 인정/불인정, 그 결정이 조건 이행/미이행이 된다."""
+        if "소명 회신 제출" not in (condition or "") or not rids:
+            return
+        before = {w["work_id"] for w in self.s.open_works() if w["kind"] == WorkKind.소명요청}
+        agency = self.s.claim(rids[0])["agency_id"]
+        iq = self._open_inquiry(agency, "조건소명", rids, f"{approval} 조건부 승인", parent=cd)
+        self.s.update_work_detail(cd, 소명=iq)
+        if iq not in before:  # 새로 만든 조건 소명은 지급 상태를 '조건이행대기'로 둔다 (이미 열린 합본에 더한 질문이면 그대로)
+            self.s.update_work_detail(iq, 조건=cd)
+        self.s.audit(Actor.시스템, "시스템", "조건 소명 요청 생성", "작업", cd, None, iq, "R10·P4",
+                     f"{approval} 조건 '소명 회신 제출' → {iq} (소명 탭에서 요청·회신·결정)")
+
+    def _close_condition_by_inquiry(self, iq: str, decision: Decision, by: str, note: Optional[str]) -> None:
+        """11/30 소명 결정 → 연결된 조건 이행 작업: 인정 = 이행, 불인정 = 미이행, 추가자료 요청 = 새 소명으로 연결만 옮김."""
+        for cd in self.s.q("SELECT * FROM work_item WHERE kind=? AND status IN ('열림','검토중','기한경과')",
+                           (str(WorkKind.조건이행),)):
+            if self.s.detail(cd["work_id"]).get("소명") != iq:
+                continue
+            if decision == Decision.추가자료요청:
+                nxt = self.s.one("SELECT work_id FROM work_item WHERE kind=? AND parent_work_id=? ORDER BY work_id DESC LIMIT 1",
+                                 (str(WorkKind.소명요청), iq))
+                if nxt:
+                    self.s.update_work_detail(cd["work_id"], 소명=nxt["work_id"])
+                    if self.s.detail(iq).get("조건"):  # 조건 전용 소명이었을 때만 (R9 등이 섞인 합본은 소명대기 그대로)
+                        self.s.update_work_detail(nxt["work_id"], 조건=cd["work_id"])
+                continue
+            res = {Decision.인정: Decision.이행, Decision.불인정: Decision.미이행}.get(decision)
+            if not res:
+                continue
+            self.s.record_decision(cd["work_id"], res.value, by, None, f"{iq} 소명 {decision.value} → 조건 {res.value}"
+                                   + (f" · {note}" if note else ""), {})
+
     def _deposit_patterns(self) -> tuple[dict[str, dict], int | None]:
         """11/30 C21: 입금한 대리점별 다른 계좌 입금 패턴 + 입금 기록 비율(회수 대비 %, 숫자가 하한이라는 표시용)."""
         if not self.result:
@@ -2390,6 +2440,8 @@ class Processor:
             kinds = set()
             for w in works:
                 k = WorkKind(w["kind"])
+                if k == WorkKind.소명요청 and self.s.detail(w["work_id"]).get("조건"):
+                    k = WorkKind.조건이행  # 11/30 조건 '소명 회신 제출'의 소명 → 조건이행대기
                 if k == WorkKind.에스컬레이션 and w["parent_work_id"]:
                     k = WorkKind(self.s.work(w["parent_work_id"])["kind"])
                 kinds.add(k)
