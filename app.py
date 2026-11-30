@@ -233,6 +233,8 @@ def show_flash() -> None:
 # ------------------------------------------------------------------ 데이터
 s = session.build()
 today = s.processor.today
+from w07 import rollforward as _rf
+_rf.set_live(s)  # 11/30 증감표에 7월 이후 시연 중 생긴 일(지급·상계·입금)을 넣는다
 # 11/24: 화면에 쓰는 모든 글(markdown·caption·info·warning·success·error)에서 대리점 번호 → 상호.
 # 저장값·AI 원문·내려받는 문서는 번호 그대로. 상호 옆 작은 번호는 다른 하이픈(‑)이라 바뀌지 않는다.
 from streamlit.delta_generator import DeltaGenerator as _DG

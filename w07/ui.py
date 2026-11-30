@@ -109,7 +109,8 @@ CSS = """
   justify-content:center; padding:0 max(20px, calc((100vw - 1180px) / 2 + 16px)) 0 max(64px, calc((100vw - 1180px) / 2 + 48px)); }
 .st-key-topbar button[role="radio"] { font-size:1.02rem; padding:6px 16px !important; }
 /* 11/30 사이드바를 열면 위쪽 띠를 사이드바 오른쪽부터 (메뉴 '업무 요약'이 가려지지 않게) */
-body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topbar { left:300px; padding-left:24px; padding-right:20px; }
+body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topbar { left:300px; width:calc(100vw - 300px) !important;
+  max-width:calc(100vw - 300px); box-sizing:border-box; padding-left:24px; padding-right:20px; }  /* 폭도 줄여야 오른쪽 부서 선택이 밖으로 안 나감 */
 [class*="st-key-sub-"] button[role="radio"] { background:transparent !important; border:none !important; border-radius:0 !important;
   color:#64748B !important; border-bottom:2px solid transparent !important; padding:4px 14px !important; }
 [class*="st-key-sub-"] button[role="radio"][aria-checked="true"] { color:#1E3A8A !important; border-bottom-color:#2563EB !important; font-weight:700; }

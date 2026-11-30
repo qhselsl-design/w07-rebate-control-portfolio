@@ -47,3 +47,30 @@ class RollForward(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveMonths(unittest.TestCase):
+    """11/30 7월 이후: 6월 기말(채권은 원장)에서 시연 중 생긴 지급·상계·입금으로 이어서 계산."""
+
+    def tearDown(self):
+        from w07 import rollforward as rf
+        rf._LIVE.clear()
+
+    def test_july_continues_from_june(self):
+        from w07 import rollforward as rf, session
+        ds = session.dataset()
+        june = rf.agency_rows(ds.rebates, ds.receivables, ds.deposits, "2026-06")["D-011"]
+        rf._LIVE.update(today="2026-08-04", pays=[("D-011", "2026-08", 100_000, 50_000)], rejects=[],
+                        deps=[("D-011", "2026-07", 30_000)])
+        self.assertEqual(rf.months_all()[-2:], ["2026-07", "2026-08"])
+        jul = rf.agency_rows(ds.rebates, ds.receivables, ds.deposits, "2026-07")["D-011"]
+        aug = rf.agency_rows(ds.rebates, ds.receivables, ds.deposits, "2026-08")["D-011"]
+        self.assertEqual(jul["장려금 기초"], june["장려금 기말"])
+        self.assertEqual(jul["채권 기초(상한)"], june["채권 기말(하한)"])
+        self.assertEqual(jul["채권 기말(하한)"], june["채권 기말(하한)"] - 30_000)
+        self.assertEqual(aug["장려금 기말"], june["장려금 기말"] - 150_000)
+        self.assertEqual(aug["채권 기말(하한)"], june["채권 기말(하한)"] - 30_000 - 50_000)
+
+    def test_no_live_months_without_session(self):
+        from w07 import rollforward as rf
+        self.assertEqual(rf.months_all()[-1], "2026-06")

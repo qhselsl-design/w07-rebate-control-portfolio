@@ -3,7 +3,9 @@
 판단은 하지 않는다. 원본(장려금·매출채권·입금)을 월별로 더하고 빼서 보여 주고, 표 합계가 원장과 맞는지 대사한다.
 - 거래처 단위: 관련자 그룹은 한 줄(현재 판정 기준 구성원), 나머지는 대리점 한 줄. 그룹은 구성원 줄을 함께 낸다.
 - 장려금: 증가 = 그 달 귀속 장려금 / 감소 = 지급(지급일 기준) + 반려(원본 결재 회차 = 귀속 다음 달에 반영, [가정])
-          기말 = 미지급. 원본 1~6월만 (7월 이후 상계·지급은 시연 사건이라 이 표에 넣지 않음).
+          기말 = 미지급.
+- 11/30 7월 이후(시연 중 생긴 일): 6월 기말(채권은 원장 잔액)에서 이어서 — 장려금 감소 = 은행 회신 성공(송금) + 상계 + 반려,
+  채권 감소 = 시연 입금(날짜 있음) + 상계. 회수 시점이 모두 알려져 있어 상한 = 하한. 업무일이 속한 달까지 보인다.
 - 채권: 증가 = 그 달 청구 / 감소(날짜 있음) = 입금 기록이 연결된 회수(입금일 기준, 채권별 회수액을 넘는 입금은 뺌)
         회수(시점 미상) = 채권별 회수액(청구 − 잔액) 중 입금 기록이 없는 부분(X5)과, 입금일이 청구일보다 앞선 입금(X4)
         그래서 1~5월 기말은 범위로만 낸다: 상한 = 날짜 있는 회수만 뺀 값, 하한 = 그 달까지 청구분의 시점 미상 회수도 모두 뺀 값.
@@ -15,8 +17,43 @@ from collections import defaultdict
 from datetime import date
 
 MONTHS = ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"]
-COLS = ["장려금 기초", "장려금 증가", "장려금 감소(지급)", "장려금 감소(반려)", "장려금 기말",
-        "채권 기초(상한)", "채권 증가(청구)", "채권 감소(날짜 있음)", "채권 기말(상한)", "회수(시점 미상) 누계", "채권 기말(하한)"]
+COLS = ["장려금 기초", "장려금 증가", "장려금 감소(지급)", "장려금 감소(상계)", "장려금 감소(반려)", "장려금 기말",
+        "채권 기초(상한)", "채권 증가(청구)", "채권 감소(날짜 있음)", "채권 감소(상계)", "채권 기말(상한)", "회수(시점 미상) 누계",
+        "채권 기말(하한)"]
+_LIVE: dict = {}  # 11/30 시연 중 생긴 일 (app이 실행마다 set_live로 넣음). 비어 있으면 원본 1~6월만
+
+
+def set_live(s) -> None:
+    """저장소에서 7월 이후 일을 모은다: 지급(송금·상계), 반려, 시연 입금. 판단 없이 기록된 사실만."""
+    from . import session
+    ds = session.dataset()
+    ar_agency = {a.ar_id: a.agency_id for a in ds.receivables}
+    pays, rejects, deps = [], [], []
+    for r in s.q("SELECT p.amount sent, p.biz_date, c.agency_id, c.amount FROM payment p JOIN claim c ON c.rebate_id=p.rebate_id "
+                 "WHERE p.result='성공'"):
+        pays.append((r["agency_id"], r["biz_date"][:7], int(r["sent"]), int(r["amount"]) - int(r["sent"])))
+    # 지금 상태가 반려인 장려금만, 반려로 바뀐 마지막 날짜로 (건별 결과 표시·뒤집힌 반려는 세지 않음)
+    for r in s.q("SELECT c.rebate_id, MAX(a.biz_date) biz_date, c.agency_id, c.amount FROM claim c JOIN audit_log a "
+                 "ON a.target_id=c.rebate_id AND a.target_type='장려금' AND a.action='상태 변경' AND a.after='반려' "
+                 "WHERE c.status='반려' AND a.biz_date>=? GROUP BY c.rebate_id", (LIVE_FROM,)):
+        rejects.append((r["agency_id"], r["biz_date"][:7], int(r["amount"])))
+    for d in s.processor.deposits:
+        if d.source != "원본":
+            deps.append((ar_agency.get(d.matched_ar_id, d.agency_id), d.deposit_date.isoformat()[:7], int(d.amount)))
+    _LIVE.clear()
+    _LIVE.update(today=s.processor.today.isoformat(), pays=pays, rejects=rejects, deps=deps)
+
+
+LIVE_FROM = "2026-07-01"
+
+
+def months_all() -> list[str]:
+    """원본 1~6월 + 업무일이 7월 이후면 그 달까지."""
+    out = list(MONTHS)
+    if _LIVE.get("today", "") >= LIVE_FROM:
+        while out[-1] < _LIVE["today"][:7]:
+            out.append(_next(out[-1]))
+    return out
 
 
 def _ym(d: date) -> str:
@@ -29,7 +66,45 @@ def _next(ym: str) -> str:
 
 
 def agency_rows(rebates, receivables, deposits, month: str) -> dict[str, dict]:
-    """대리점별 한 달 증감. month는 'YYYY-MM'."""
+    """대리점별 한 달 증감. month는 'YYYY-MM'. 7월 이후는 6월 기말에서 시연 중 생긴 일로 이어서 계산."""
+    if month > MONTHS[-1]:
+        return _live_rows(rebates, receivables, deposits, month)
+    return _orig_rows(rebates, receivables, deposits, month)
+
+
+def _live_rows(rebates, receivables, deposits, month: str) -> dict[str, dict]:
+    base = _orig_rows(rebates, receivables, deposits, MONTHS[-1])
+    reb = {a: r["장려금 기말"] for a, r in base.items()}
+    ar = {a: r["채권 기말(하한)"] for a, r in base.items()}  # 6월 하한 = 원장 잔액
+    m, out = _next(MONTHS[-1]), {}
+    while True:
+        out = defaultdict(lambda: {c: 0 for c in COLS})
+        for a in set(reb) | set(ar):
+            out[a]["장려금 기초"], out[a]["채권 기초(상한)"] = reb.get(a, 0), ar.get(a, 0)
+        for a, ym, sent, off in _LIVE.get("pays", []):
+            if ym == m:
+                out[a]["장려금 감소(지급)"] += sent
+                out[a]["장려금 감소(상계)"] += off
+                out[a]["채권 감소(상계)"] += off
+        for a, ym, amt in _LIVE.get("rejects", []):
+            if ym == m:
+                out[a]["장려금 감소(반려)"] += amt
+        for a, ym, amt in _LIVE.get("deps", []):
+            if ym == m:
+                out[a]["채권 감소(날짜 있음)"] += amt
+        for row in out.values():
+            row["장려금 기말"] = (row["장려금 기초"] - row["장려금 감소(지급)"] - row["장려금 감소(상계)"]
+                              - row["장려금 감소(반려)"])
+            row["채권 기말(상한)"] = row["채권 기초(상한)"] - row["채권 감소(날짜 있음)"] - row["채권 감소(상계)"]
+            row["채권 기말(하한)"] = row["채권 기말(상한)"]  # 7월 이후 회수는 날짜가 모두 있음
+        if m >= month:
+            return dict(out)
+        reb = {a: r["장려금 기말"] for a, r in out.items()}
+        ar = {a: r["채권 기말(하한)"] for a, r in out.items()}
+        m = _next(m)
+
+
+def _orig_rows(rebates, receivables, deposits, month: str) -> dict[str, dict]:
     out: dict[str, dict] = defaultdict(lambda: {c: 0 for c in COLS})
     # ---- 장려금 (미지급 잔액의 증감)
     for r in rebates:
@@ -74,8 +149,9 @@ def agency_rows(rebates, receivables, deposits, month: str) -> dict[str, dict]:
         if a.invoice_date.isoformat() <= end:
             row["회수(시점 미상) 누계"] += undated
     for row in out.values():
-        row["장려금 기말"] = row["장려금 기초"] + row["장려금 증가"] - row["장려금 감소(지급)"] - row["장려금 감소(반려)"]
-        row["채권 기말(상한)"] = row["채권 기초(상한)"] + row["채권 증가(청구)"] - row["채권 감소(날짜 있음)"]
+        row["장려금 기말"] = (row["장려금 기초"] + row["장려금 증가"] - row["장려금 감소(지급)"] - row["장려금 감소(상계)"]
+                          - row["장려금 감소(반려)"])
+        row["채권 기말(상한)"] = row["채권 기초(상한)"] + row["채권 증가(청구)"] - row["채권 감소(날짜 있음)"] - row["채권 감소(상계)"]
         row["채권 기말(하한)"] = row["채권 기말(상한)"] - row["회수(시점 미상) 누계"]
     return dict(out)
 
@@ -100,6 +176,8 @@ def tie_out(rows: list[dict], rebates, receivables, month: str) -> list[tuple[st
     top = [r for r in rows if not r["구성원"]]
     unpaid = sum(r.amount for r in rebates if r.period_ym <= month and not (
         (r.payment_date and _ym(r.payment_date) <= month) or (r.status == "반려" and _next(r.period_ym) <= month)))
+    if month > MONTHS[-1]:  # 11/30 시연 달: 원장은 6월 기준뿐 → 대사 대신 이어짐 확인 (6월 기말 = 이 달 기초 흐름)
+        return []
     out = [("장려금 기말 = 미지급 장려금", sum(r["장려금 기말"] for r in top), unpaid)]
     if month == MONTHS[-1]:  # 원본 채권 잔액은 7/1 기준 한 번뿐
         out.append(("채권 기말(하한) = 6/30 채권 잔액 (원장)", sum(r["채권 기말(하한)"] for r in top),
@@ -108,10 +186,11 @@ def tie_out(rows: list[dict], rebates, receivables, month: str) -> list[tuple[st
 
 
 # ------------------------------------------------------------------ 화면 (이력 › 거래처 증감표)
-REB = [("기초", "장려금 기초"), ("증가", "장려금 증가"), ("감소 지급", "장려금 감소(지급)"), ("감소 반려", "장려금 감소(반려)"),
-       ("기말", "장려금 기말")]
+REB = [("기초", "장려금 기초"), ("증가", "장려금 증가"), ("감소 지급", "장려금 감소(지급)"), ("감소 상계", "장려금 감소(상계)"),
+       ("감소 반려", "장려금 감소(반려)"), ("기말", "장려금 기말")]
 AR = [("기초(상한)", "채권 기초(상한)"), ("증가 청구", "채권 증가(청구)"), ("감소 회수", "채권 감소(날짜 있음)"),
-      ("기말(상한)", "채권 기말(상한)"), ("시점 미상 회수 누계", "회수(시점 미상) 누계"), ("기말(하한)", "채권 기말(하한)")]
+      ("감소 상계", "채권 감소(상계)"), ("기말(상한)", "채권 기말(상한)"), ("시점 미상 회수 누계", "회수(시점 미상) 누계"),
+      ("기말(하한)", "채권 기말(하한)")]
 
 
 def _html(rows: list[dict], cols: list[tuple[str, str]], label, title: str, note: str, total: dict, last: str) -> str:
@@ -144,9 +223,12 @@ def render(st, s, ds, names: dict, glabel) -> None:
     st.markdown('<style>[data-testid="stMainBlockContainer"]{max-width:1560px}.v-tbl.rf td,.v-tbl.rf th{padding:7px 8px;height:46px}</style>',
                 unsafe_allow_html=True)  # 이 화면만 넓게 (두 표를 나란히)
     st.markdown(page_head("이력 › 거래처 증감표", "거래처별 장려금 · 채권 증감",
-                          "원본 1~6월 · 관련자 그룹은 한 줄 · 코드 계산(AI 없음)"), unsafe_allow_html=True)
+                          "원본 1~6월 + 7월부터 시연 중 생긴 일(지급·상계·입금) · 관련자 그룹은 한 줄 · 코드 계산(AI 없음)"),
+                unsafe_allow_html=True)
     c = st.columns([1.2, 1.4, 1.4, 2], vertical_alignment="bottom")
-    month = c[0].selectbox("월", MONTHS, index=len(MONTHS) - 1, format_func=lambda m: f"{int(m[5:])}월", key="rf-month")
+    _ms = months_all()
+    month = c[0].selectbox("월", _ms, index=len(_ms) - 1, format_func=lambda m: f"{int(m[5:])}월" + (" (시연)" if m > MONTHS[-1] else ""),
+                           key="rf-month")
     order = c[1].selectbox("정렬", ["채권 기말 큰 순", "장려금 대비 채권 큰 순", "거래처 순"], key="rf-order")
     members = c[2].toggle("그룹 구성원도 보기", value=False, key="rf-mem")
     nonzero = c[3].toggle("금액 있는 곳만", value=True, key="rf-nz")
@@ -173,10 +255,12 @@ def render(st, s, ds, names: dict, glabel) -> None:
     st.markdown(card("요약", f"{int(month[5:])}월 · 거래처 {len(tops)}곳",
                      tiles([("장려금 기말(미지급)", f'{total["장려금 기말"]:,}원', f'증가 {total["장려금 증가"]:,} · 지급 {total["장려금 감소(지급)"]:,}'),
                             ("채권 기말(하한~상한)", f'{total["채권 기말(하한)"] / 1e8:.2f}~{total["채권 기말(상한)"] / 1e8:.2f}억',
-                             "6월은 하한 = 원장 잔액" if month == MONTHS[-1] else "회수 시점을 몰라 범위로"),
+                             "6월은 하한 = 원장 잔액" if month == MONTHS[-1] else
+                             "6월 원장 잔액에서 시연 입금·상계를 뺀 값" if month > MONTHS[-1] else "회수 시점을 몰라 범위로"),
                             ("시점 미상 회수 누계", f'{total["회수(시점 미상) 누계"] / 1e8:.2f}억', "입금 기록 없음(X5)·청구 전 입금(X4)"),
-                            ("원장 대사", "일치" if all(t[3] for t in ties) else "차이 있음",
-                             " · ".join(t[0].split(" =")[0] for t in ties), "ok" if all(t[3] for t in ties) else "bad")])),
+                            ("원장 대사", ("일치" if all(t[3] for t in ties) else "차이 있음") if ties else "6월 기준",
+                             " · ".join(t[0].split(" =")[0] for t in ties) if ties else "시연 달은 6월 원장에서 이어서 계산",
+                             ("ok" if all(t[3] for t in ties) else "bad") if ties else "")])),
                 unsafe_allow_html=True)
     left, right = st.columns(2)
     left.markdown(_html(shown, REB, label, "장려금 (미지급 잔액)", "감소 반려는 결재 회차(귀속 다음 달)에 반영 [가정]",
@@ -203,7 +287,7 @@ def monthly(agencies, ds=None) -> list[dict]:
         ds = session.dataset()
     want = set(agencies) if agencies is not None else None
     out = []
-    for m in MONTHS:
+    for m in months_all():
         per = agency_rows(ds.rebates, ds.receivables, ds.deposits, m)
         rows = [v for a, v in per.items() if want is None or a in want]
         out.append({"월": m, **{c: sum(r[c] for r in rows) for c in COLS}})
@@ -219,16 +303,16 @@ def mini_html(agencies, which=("장려금", "채권"), title: str = "", ds=None,
 
     def tbl(kind):
         if kind == "장려금":
-            head = ["월", "기초", "증가(발생)", "감소(지급·반려)", "기말(미지급)"]
+            head = ["월", "기초", "증가(발생)", "감소(지급·상계·반려)", "기말(미지급)"]
             body = "".join(f'<tr><td>{int(r["월"][5:])}월</td><td>{k(r["장려금 기초"])}</td><td>{k(r["장려금 증가"])}</td>'
-                           f'<td>{k(r["장려금 감소(지급)"] + r["장려금 감소(반려)"])}</td><td><b>{k(r["장려금 기말"])}</b></td></tr>'
+                           f'<td>{k(r["장려금 감소(지급)"] + r["장려금 감소(상계)"] + r["장려금 감소(반려)"])}</td><td><b>{k(r["장려금 기말"])}</b></td></tr>'
                            for r in rows)
             sub = (f'1~6월 발생 {k(sum(r["장려금 증가"] for r in rows))} · 지급 {k(sum(r["장려금 감소(지급)"] for r in rows))}'
                    f' · 반려 {k(sum(r["장려금 감소(반려)"] for r in rows))}')
         else:
-            head = ["월", "기초(상한)", "증가(청구)", "감소(회수)", "기말(상한)", "기말(하한)"]
+            head = ["월", "기초(상한)", "증가(청구)", "감소(회수·상계)", "기말(상한)", "기말(하한)"]
             body = "".join(f'<tr><td>{int(r["월"][5:])}월</td><td>{k(r["채권 기초(상한)"])}</td><td>{k(r["채권 증가(청구)"])}</td>'
-                           f'<td>{k(r["채권 감소(날짜 있음)"])}</td><td>{k(r["채권 기말(상한)"])}</td>'
+                           f'<td>{k(r["채권 감소(날짜 있음)"] + r["채권 감소(상계)"])}</td><td>{k(r["채권 기말(상한)"])}</td>'
                            f'<td><b>{k(r["채권 기말(하한)"])}</b></td></tr>' for r in rows)
             sub = (f'1~6월 청구 {k(sum(r["채권 증가(청구)"] for r in rows))} · 회수(날짜 있음) {k(sum(r["채권 감소(날짜 있음)"] for r in rows))}'
                    f' · 시점 미상 회수 {k(rows[-1]["회수(시점 미상) 누계"])} · 6월 하한 = 원장')
@@ -238,7 +322,8 @@ def mini_html(agencies, which=("장려금", "채권"), title: str = "", ds=None,
                 + body.replace("<td>", '<td style="text-align:right;padding:5px 8px">').replace(
                     '<tr><td style="text-align:right;padding:5px 8px">', '<tr><td style="padding:5px 8px">') + '</table></div>')
 
+    span = f"1~{int(rows[-1]['월'][5:])}월"  # 11/30 업무일이 7월 이후면 시연 달까지
     inner = '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:6px">' + "".join(tbl(w) for w in which) + "</div>"
-    label = title or ("·".join(which) + " 증감 (1~6월, 천원)")
+    label = (title or ("·".join(which) + " 증감 (1~6월, 천원)")).replace("1~6월", span)
     return (f'<details {"open" if open_ else ""} style="margin:8px 0"><summary><b>{label}</b> '
-            f'<span class="w-small">원본 기준 · 코드 계산 · 이력 › 거래처 증감표와 같은 숫자 ▸</span></summary>{inner}</details>')
+            f'<span class="w-small">원본 1~6월 + 7월부터 시연 중 생긴 일 · 코드 계산 · 이력 › 거래처 증감표와 같은 숫자 ▸</span></summary>{inner}</details>')
