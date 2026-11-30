@@ -333,6 +333,25 @@ page = st.session_state.page
 
 # ------------------------------------------------------------------ 사이드바 (시연 도구만)
 with st.sidebar:
+    # 11/30 알림: 역할별 열린 업무 건수 + 시연 입력으로 새로 생긴 업무 (다른 부서에 넘어간 일을 놓치지 않게)
+    _open_all = s.open_works()
+    _new = [w_ for w_ in s.q("SELECT w.* FROM work_item w JOIN event e ON e.event_id=w.created_event "
+                             "WHERE e.source='모의' AND w.status IN ('열림','검토중','기한경과') ORDER BY w.work_id DESC")
+            if not (w_["kind"] == WorkKind.조건이행 and json.loads(w_["detail"]).get("소명"))]
+    _cnt = {r_: sum(1 for w_ in _open_all if w_["assignee"] == r_) for r_ in ROLES}
+    _newc = {r_: sum(1 for w_ in _new if w_["assignee"] == r_) for r_ in ROLES}
+    st.markdown("### 🔔 알림" + (f" <span class='w-chip w-red'>새 업무 {len(_new)}</span>" if _new else ""), unsafe_allow_html=True)
+    st.markdown("".join(f"<div style='display:flex;justify-content:space-between;font-size:.88rem;padding:2px 0'>"
+                        f"<span>{'▶ ' if r_ == st.session_state.get('role') else ''}{r_}</span>"
+                        f"<span>{'<b style=color:#DC2626>새 ' + str(_newc[r_]) + '</b> · ' if _newc[r_] else ''}열린 {_cnt[r_]}</span></div>"
+                        for r_ in ROLES if _cnt[r_]), unsafe_allow_html=True)
+    for w_ in _new[:6]:
+        _c1, _c2 = st.columns([4, 1.3], vertical_alignment="center")
+        _c1.markdown(f"<div class='w-small'><b>{ui.esc(w_['assignee'])}</b> · {ui.esc(ui.readable(w_['title'])[:34])}</div>",
+                     unsafe_allow_html=True)
+        if _c2.button("열기", key=f"nt-{w_['work_id']}"):
+            go(PAGES[1], work=w_["work_id"], role=w_["assignee"])
+    st.divider()
     st.markdown("### 📅 업무일")
     st.markdown(f"## {today:%Y-%m-%d} ({'월화수목금토일'[today.weekday()]})")
     nxt = add_bdays(today, 1)
@@ -583,6 +602,19 @@ elif page == PAGES[1]:
              ("AI 최종 추천", "건별 처리" if f_cnt and (final.get("decision") or "") in ("승인", "상신") else (final.get("decision") or "-"),
               (f"AI 확인할 점 {sum(f_cnt.values())}건 반영" if f_cnt else "확인할 점 없음")
               + (f" · 결재자 {final_approver(w)}" if final_approver(w) != w["assignee"] else ""))]), unsafe_allow_html=True)
+        if d.get("소명 확인"):  # 11/30 소명 인정으로 돌아온 재승인: 확인된 것과 남은 위험을 나눠 보인다
+            _iqs = ", ".join((d.get("상신") or {}).get("소명 인정") or [])
+            _rows = "".join(f"<tr><td>{ui.esc(q_['질문'])}</td><td>{ui.esc(q_['유형'])}</td><td>{ui.esc(ui.named(q_['내용'], ag_names))}</td>"
+                            f"<td>{ui.esc(q_.get('AI 대조', '-'))}</td><td class='w-small'>{ui.esc(', '.join(q_.get('증빙', [])))}</td></tr>"
+                            for q_ in d["소명 확인"])
+            _left = d.get("위험 조건") or []
+            head_slot.markdown(ui.card("소명으로 확인된 것", f"{_iqs} 인정 · 영업지원팀 검토로 상신 갈음",
+                                       "<table class='v-tbl'><tr><th>질문</th><th>유형</th><th>내용</th><th>AI 대조</th><th>증빙</th></tr>"
+                                       + _rows + "</table>"
+                                       + "<div style='margin-top:10px'><b>남은 위험</b> "
+                                       + (" ".join(ui.chip(x_, "red") for x_ in _left) if _left else ui.chip("없음", "grn"))
+                                       + " <span class='w-small'>· 소명으로 확인된 위험은 판정 표시는 남기고 남은 위험에서 뺌</span></div>"),
+                               unsafe_allow_html=True)
         g_members = sorted({l_["agency_id"] for l_ in lines})
         if len(g_members) > 1 and any(evals[l_["rebate_id"]]["group_id"] for l_ in lines):  # 11/29 영상 06: 관련자 그룹 근거
             item_view.group_panel(st, s, g_members, {a_.agency_id: a_ for a_ in sorted(

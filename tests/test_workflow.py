@@ -355,8 +355,15 @@ class TestHoldAndControls(unittest.TestCase):
         s2 = build(*hold, decide(4, iq["work_id"], "인정", "영업지원팀", note="증빙 확인"))
         new = s2.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림' AND work_id > 'AP-0003'")
         self.assertEqual(lines(s2, new["work_id"]), ["RB-00120"])
-        # 소명 후에도 합산 유지 → 최종 결재자는 영업임원, 다시 영업지원팀 상신부터
-        self.assertEqual((new["assignee"], s2.detail(new["work_id"])["결재자"]), ("영업지원팀", "영업임원"))
+        # 소명 후에도 합산 유지 → 최종 결재자는 영업임원. 11/30: 영업지원팀 소명 인정이 상신을 갈음 → 바로 영업임원
+        d2 = s2.detail(new["work_id"])
+        self.assertEqual((new["assignee"], d2["결재자"], d2["단계"]), ("영업임원", "영업임원", "승인"))
+        self.assertEqual(d2["상신"]["소명 인정"], [iq["work_id"]])
+        self.assertTrue(s2.one("SELECT 1 FROM audit_log WHERE action='상신 갈음(소명 인정)'"))
+        # 예전 방식 상신이 들어와도 오류 없이 기록만 (이전 시연 입력과 호환)
+        s3 = build(*hold, decide(4, iq["work_id"], "인정", "영업지원팀", note="증빙 확인"),
+                   decide(5, new["work_id"], "상신", "영업지원팀", note="재상신"))
+        self.assertTrue(s3.one("SELECT 1 FROM audit_log WHERE action LIKE '상신 생략%'"))
 
     def test_reject_item_cancels_other_lines(self):
         s = build(submit(2), decide(3, "AP-0003", "승인", "영업임원", items="RB-00120=반려;*=통과", note="증빙 없음"))

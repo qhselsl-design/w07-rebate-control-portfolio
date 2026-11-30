@@ -218,6 +218,7 @@ class Processor:
         self.loaded = False
         self.reapprove_reason: dict[str, str] = {}
         self.disallowed: dict[str, dict] = {}  # G40: 소명 불인정 건 → 원래 결재에 붙일 결과·사유
+        self.confirmed: dict[str, dict] = {}  # 11/30 소명 인정 건 → {소명, 결정자, 사유, 확인: [질문별 확인 내용]} (재승인에 붙임)
 
     # ------------------------------------------------------------ 진입점
     def run(self, events: Iterable[Event]) -> None:
@@ -526,6 +527,11 @@ class Processor:
             decision = Decision(p.get("decision", ""))
         except ValueError:
             raise WorkflowError(f"{wid}: 알 수 없는 결정 '{p.get('decision')}'") from None
+        if decision == Decision.상신 and (self.s.detail(wid).get("상신") or {}).get("소명 인정"):
+            # 11/30 소명 인정으로 상신을 갈음한 재승인에 예전 방식 상신이 들어오면 기록만 (이전 시연 입력과 호환)
+            self.s.audit(Actor.사람, p.get("decided_by", ""), "상신 생략(이미 소명 인정으로 갈음)", "작업", wid, None, None,
+                         "C12·P4", (p.get("note") or "")[:150])
+            return
         allowed = allowed_decisions(w)
         if not allowed:
             raise WorkflowError(f"{wid}: 지금은 결정할 단계가 아닙니다 — 소명·관계 확인 회신을 기다리는 중입니다 (C4·C18)")
@@ -669,8 +675,10 @@ class Processor:
                 self.s.audit(Actor.사람, by, "소명 불인정 → 원래 결재로", "작업", wid, None, "불인정", "G40",
                              f"{', '.join(l['rebate_id'] for l in lines)} · {note}")
             if decision == Decision.인정:
+                ok_ = self._confirmed_questions(wid, d)
                 for l in lines:
                     self.disallowed.pop(l["rebate_id"], None)
+                    self.confirmed[l["rebate_id"]] = {"소명": wid, "결정자": by, "사유": note or "", "확인": ok_}
             if decision == Decision.인정 and d.get("correction_events"):
                 # G8 C안: 변경 사유 확인 → 보류만 해제, 변경 전 그룹·합산 유지
                 self.acknowledged |= set(d["correction_events"])
@@ -1355,6 +1363,8 @@ class Processor:
                     else:
                         trig.update(id=f"Q{len(qs) + 1}", trigger=False)
                         qs.append(trig)
+                elif typ == "조건소명":  # 11/30 조건 '소명 회신 제출': 이미 묻는 질문의 회신이 곧 조건 → 질문 추가 없음
+                    pass
                 else:
                     old = next((q for q in qs if q["type"] == typ and q["agency"] == agency), None)
                     if old:
@@ -1390,7 +1400,11 @@ class Processor:
             for payer in sorted({p_ for _, p_ in (deps or [])} | ({agency} if typ == "입금계좌" else set())):
                 if (pat_.get(payer) or {}).get("그룹") == "밖":  # 11/30 C21: 그룹 밖 계좌면 관계도 묻는다
                     questions.append(self._question("입금계좌관계", payer, rebate_ids, reason, pat_[payer]["계좌 주인"], [], False))
-            questions.append(trig)
+            if typ == "조건소명" and questions:  # 11/30 그룹 질문의 회신이 곧 조건 → 그 질문들을 결정 항목으로
+                for q in questions:
+                    q["trigger"] = True
+            else:
+                questions.append(trig)
         for i, q in enumerate(questions, 1):
             q["id"] = f"Q{i}"
         prev = json.loads(self.s.work(parent)["detail"]) if parent and carry is not None else {}
@@ -1485,7 +1499,16 @@ class Processor:
                        if c["rebate_id"] in self.reapprove_reason}
             if reasons:
                 detail["재승인 사유"] = reasons
-            if need == config.TEAM_SALES_EXEC:
+            conf = [self.confirmed.get(c["rebate_id"]) for c in claims]
+            if need == config.TEAM_SALES_EXEC and all(conf):
+                # 11/30 소명 인정으로 돌아온 재승인: 같은 영업지원팀이 소명으로 이미 검토 → 상신 대신 그 인정을 상신 의견으로
+                iqs_ = sorted({x["소명"] for x in conf})
+                detail.update({"단계": "승인", "상신자": config.TEAM_SALES_SUPPORT, "상신일": self.today.isoformat(),
+                               "상신": {"의견": "소명 인정", "판단": f"영업지원팀 검토: {', '.join(iqs_)} 소명 인정"
+                                        + (f" · {conf[0]['사유']}" if conf[0]["사유"] else ""), "소명 인정": iqs_},
+                               "소명 확인": conf[0]["확인"]})
+                assignee, due = need, add_bdays(self.today, config.APPROVAL_DAYS)
+            elif need == config.TEAM_SALES_EXEC:
                 # C12: 원본 "영업지원팀 승인 프로세스 경유" → 영업지원팀이 먼저 검토·상신, 승인은 영업임원
                 detail["단계"] = "상신"
                 assignee, due = config.TEAM_SALES_SUPPORT, add_bdays(self.today, config.SUBMIT_DAYS)
@@ -1495,6 +1518,9 @@ class Processor:
                                      [(c["rebate_id"], c["judged_run_id"]) for c in claims],
                                      due_date=due, detail=detail, rule="R4·C12" if need == config.TEAM_SALES_EXEC else "R4")
             self._attach_disallowed(wid, [c["rebate_id"] for c in claims])
+            if detail.get("소명 확인") is not None:
+                self.s.audit(Actor.시스템, "시스템", "상신 갈음(소명 인정)", "작업", wid, None, need, "C12·P4",
+                             detail["상신"]["판단"][:150])
             evals = [dict(self.s.claim_eval(c["rebate_id"])) | {"amount": c["amount"]} for c in claims]
             self._ai(wid, "승인", self._approval_facts(title, evals))
 
@@ -1856,6 +1882,18 @@ class Processor:
                          w["work_id"], None, f"{len(res['recs'])}단위", "G49",
                          (" / ".join(f"{r['단위']} {r['추천']}" for r in odd) or "모두 기본안(전액 상계)")[:200])
 
+    def _confirmed_questions(self, iq: str, d: dict) -> list[dict]:
+        """11/30 소명 인정 때 확인된 질문 = 답한 질문 전부 (AI 대조와 달라도 사람이 인정했으면 확인, M4). AI 대조는 함께 남긴다."""
+        r = self.s.one("SELECT raw_json FROM ai_review WHERE work_id=? ORDER BY ai_id DESC LIMIT 1", (iq,))
+        cls = {i["id"]: i.get("class") for i in (json.loads(r["raw_json"]).get("items", []) if r else [])}
+        out = []
+        for q in d.get("questions", []):
+            if q["status"] != "답함":
+                continue
+            out.append({"질문": q["id"], "유형": q["type"], "내용": q["text"], "AI 대조": cls.get(q["id"]) or "-",
+                        "증빙": [attachments.parse(f)[0]["name"] if attachments.is_ref(f) else f for f in q["files"]][:4]})
+        return out
+
     def _condition_inquiry(self, cd: str, condition: str, rids: list[str], approval: str) -> None:
         """11/30 조건 '소명 회신 제출'이면 소명 요청을 만들어(그룹은 합본) 조건 이행 작업과 연결한다.
         영업지원팀은 소명 탭에서 요청서 발송 → 회신 접수·검토 → 인정/불인정, 그 결정이 조건 이행/미이행이 된다."""
@@ -2118,7 +2156,12 @@ class Processor:
             checks.append(f"{g['group_id']} 그룹 월 합산 {g['group_sum']:,}원 > 200만원 → 영업임원 결재 대상")
             if g["gap_count"]:
                 checks.append(f"1~5월 같은 그룹 {g['gap_count']}건 {g['gap_amount']:,}원이 영업지원팀 전결(현재 마스터 기준), 처리는 사후검토")
-        if deposits:
+        conf_ = [self.confirmed[e["rebate_id"]] for e in evals if e["rebate_id"] in self.confirmed]
+        confirmed_items = conf_[0]["확인"] if conf_ else []
+        resolved = {RISK_OF[q["유형"]] for q in confirmed_items if q["유형"] in RISK_OF}
+        if deposits and "입금계좌 정황" in resolved:
+            checks.append(f"입금계좌 정황 {', '.join(x['deposit_id'] for x in deposits)}는 {conf_[0]['소명']} 소명으로 확인됨 (대납 사유·증빙)")
+        elif deposits:
             checks.append(f"입금계좌 정황 {', '.join(x['deposit_id'] for x in deposits)}는 정황이며 부정 판단이 아님")
         dis = {e["rebate_id"]: self.disallowed[e["rebate_id"]] for e in evals if e["rebate_id"] in self.disallowed}
         if dis and exec_groups:
@@ -2129,7 +2172,7 @@ class Processor:
         if past:
             risk.append("과거 권한 미달 이력")
         if signals:
-            risk.extend(signals)
+            risk.extend(x for x in signals if x not in resolved)  # 11/30 소명으로 확인된 위험은 남은 위험에서 뺌
         if dis:
             risk.append("소명 불인정 건")
         return {"title": title, "count": len(evals), "total": sum(e["amount"] for e in evals),
@@ -2139,7 +2182,10 @@ class Processor:
                 "overdue_ar": ar, "deposits": deposits, "deposit_file_rows": len(self.deposits),
                 "reference_signals": signals, "evidence_rows": len(deposits) if deposits else None,
                 "disallowed": [{"rebate_id": r, "inquiry": v["소명"], "correction": v["정보변경"]} for r, v in sorted(dis.items())],
-                "past_gap_count": past, "limits": limits, "floor": ai.floor_approval(set(flags))}
+                "past_gap_count": past, "limits": limits,
+                "floor": ai.floor_approval(set(flags) - ({engine.FLAG_DEPOSIT} if "입금계좌 정황" in resolved else set())),
+                "소명 확인": [{"질문": q["질문"], "유형": q["유형"], "내용": q["내용"]} for q in confirmed_items],
+                "소명 해결 위험": sorted(resolved)}
 
     def _reply_round(self, wid: Optional[str]) -> int:
         """몇 번째 회신인지: 1 = 처음 소명 요청, 2 이상 = '추가자료 요청'으로 이어진 소명(G44, 11/22).
@@ -2266,6 +2312,8 @@ class Processor:
             dept = [x for x in dept if x["사실"]]
             if dept:
                 hist["부서 신호"] = dept
+        if facts and facts.get("소명 확인"):  # 11/30 소명으로 확인된 사항 → 확인할 점으로 다시 쓰지 않음
+            hist["소명으로 확인된 사항"] = facts["소명 확인"]
         if review:
             facts = facts or {}
             hist["규칙 결과"] = {"추천": review.get("recommendation"), "요약": (review.get("summary") or "")[:400],
@@ -2465,6 +2513,9 @@ class Processor:
         self.s.x("INSERT INTO agency_version VALUES (?,?,?,?,?,?,?,?,?,?)",
                  (a.agency_id, a.valid_from.isoformat(), a.name, a.representative, a.business_reg_no, a.address,
                   a.bank_account, int(a.rebate_eligible), a.source, a.event_id))
+
+
+RISK_OF = {'입금계좌': '입금계좌 정황'}  # 11/30 소명 질문 유형 → 확인되면 남은 위험에서 빼는 위험 조건
 
 
 # ------------------------------------------------------------------ 다시 만들기 (S1)
