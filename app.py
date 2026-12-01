@@ -716,14 +716,16 @@ elif page == PAGES[1]:
     sub_wait = kind == WorkKind.승인 and is_open and stage == "승인" and role != w["assignee"]
     # 12/01 수정: 2단 목록 화면은 영업임원 결재만. 영업지원팀 결재(정상·예외·그룹 상신)는 건별 목록 → 건별 결재 화면(그 안이 2단)
     # 12/02 모든 결재(정상·예외·상신·영업임원 승인·그룹): 첫 화면 = 결재 요약 + 건별 처리 목록, 확인을 누르면 건 상세 2단
-    two = False
     it_open = (kind == WorkKind.승인 and is_open and not sub_wait
                and bool((st.session_state.get(f"itst-{wid}") or {}).get("open")))  # 건 상세(2단)가 열림
-    ar_det = (kind == WorkKind.채권협의 and is_open
-              and bool((st.session_state.get(f"arst-{wid}") or {}).get("open")))
+    ar_det = is_open and bool(  # 채권 검토·회수 계획 확인의 건 상세(2단)가 열림
+        (kind == WorkKind.채권협의 and (st.session_state.get(f"arst-{wid}") or {}).get("open"))
+        or (kind == WorkKind.조건이행 and (st.session_state.get(f"pcst-{wid}") or {}).get("open")))
     grp_id = next((evals[l_["rebate_id"]]["group_id"] for l_ in lines if evals[l_["rebate_id"]]["group_id"]), None)
     one_grp = bool(grp_id) and len({evals[l_["rebate_id"]]["group_id"] or "" for l_ in lines}) == 1
-    t_ai = t_fact = t_items = t_doc = R_box = None
+    # 12/02 관련자 그룹(G-01) 결재(상신·영업임원 승인): 요약도 2단 — 왼쪽 탭(그룹 정보·건별 처리), 오른쪽 고정 칸(그룹 결정·제출)
+    two = kind == WorkKind.승인 and is_open and bool(j) and not sub_wait and one_grp and not it_open
+    t_ai = t_fact = t_rf = t_items = t_doc = R_box = None
     if (two or sub_wait) and j:
         _chips = ([(f"{config.TEAM_SALES_SUPPORT} 상신 단계", "yel")] if stage == "상신" else
                   [(f"{w['assignee']} 결정 단계", "blu")] if stage == "승인" else [(f"{w['assignee']} 전결", "blu")])
@@ -735,8 +737,11 @@ elif page == PAGES[1]:
             "결재 › " + (f"관련자 그룹 › {grp_id}" if one_grp else "정상 결재" if "정상" in w["title"] else "결재"),
             ui.readable(w["title"]), _chips), unsafe_allow_html=True)
     if two:
-        (t_ai, t_fact, t_items, t_doc), R_box = item_view.two_col(
-            st, wid, ["AI 브리핑", "사실·근거", f"건별 내역 {n}", "문서"])
+        (t_ai, t_fact, t_rf, t_items, t_doc), R_box = item_view.two_col(
+            st, wid, ["AI 브리핑", "관계 근거", "장려금 증감", f"건별 처리 {n}", "문서"])
+        from w07 import rollforward as _rf2
+        t_rf.markdown(_rf2.mini_html(sorted({l_["agency_id"] for l_ in lines}), ("장려금", "채권"),
+                                     f'{ui.glabel(grp_id)} 장려금·채권 증감 (1~6월, 천원)'), unsafe_allow_html=True)
         with t_doc:  # 12/01 문서 탭: 이 결재 건에 딸린 문서 (미리보기는 눌렀을 때만 만든다)
             _docs = s.q("SELECT DISTINCT w2.work_id, w2.title FROM work_claim l JOIN work_claim l2 ON l2.rebate_id=l.rebate_id "
                         "JOIN work_item w2 ON w2.work_id=l2.work_id WHERE l.work_id=? AND w2.kind='소명요청' ORDER BY w2.work_id", (wid,))
@@ -1212,19 +1217,6 @@ elif page == PAGES[1]:
                     for l_ in lines)  # 12/01 AI 확인할 점과 같은 문장은 부서 신호 칸에서 뺌
                 grp_rows = "".join(f'<li><b>{ui.esc(a)}</b> {ui.esc(b)}</li>' for a, b in dept_g.get("그룹", []))
                 g_dec = final.get("decision") if final else None
-                if two:  # 12/01 건별 내역 탭: 대리점·금액·판정만 (AI 확인할 점·부서 신호는 AI 브리핑 탭에 한 번)
-                    items_slot.markdown(
-                        f'<div class="w-card"><div class="w-card-hd"><b>건별 내역 — {len(lines)}건</b>'
-                        f'<span class="w-small">관련자 그룹은 합산 기준이라 그룹 전체를 한 번에 결정 · 결정은 {len(lines)}건에 같이 적용</span></div>'
-                        '<table class="v-tbl" style="word-break:keep-all"><tr><th>대리점</th><th style="text-align:right">장려금</th><th>시스템 판정</th><th>위험</th></tr>'
-                        + "".join(f'<tr><td><b>{ui.esc(ag_names.get(l_["agency_id"], l_["agency_id"]))}</b> <span class="w-small">{l_["agency_id"]}</span></td>'
-                                  f'<td style="text-align:right">{ui.won(l_["amount"])}</td>'
-                                  f'<td>{ui.flags(evals[l_["rebate_id"]]["flags"] or "") or "표시 없음"}</td>'
-                                  f'<td>{ui.risk_chip(finds_g[l_["agency_id"]].get("kind")) if l_["agency_id"] in finds_g else "<span class=w-small>없음</span>"}</td></tr>'
-                                  for l_ in lines) + '</table></div>', unsafe_allow_html=True)
-                    from w07 import rollforward
-                    t_fact.markdown(rollforward.mini_html(sorted({l_["agency_id"] for l_ in lines}), ("장려금",),
-                                                          f'{ui.glabel(grp_id)} 장려금 증감 (1~6월, 천원)'), unsafe_allow_html=True)
                 # 12/02 그룹 표는 건별 처리 목록으로 (그룹 결정이 세 건에 같이 적용 · 건별 처리 선택지는 '그룹 결정대로' 하나)
             if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
                 # 11/29: 건별 처리는 요약 목록 → 건 선택 → 상세 화면 (w07/item_view.py, 채권 검토와 같은 틀)
@@ -1387,7 +1379,7 @@ elif page == PAGES[1]:
                 if differs and not note.strip():
                     why_blocked.append(f"{rec_name}과 다르게 고르면 사유가 필요합니다")
                 if not ack:
-                    why_blocked.append("'건별 내역' 탭에서 모든 건(묶음 포함)의 확인을 누르세요" if two
+                    why_blocked.append("'건별 처리' 탭에서 모든 건의 확인을 누르세요" if two
                                        else "위 건별 처리에서 모든 건(묶음 포함)의 확인을 누르세요")
                 if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
                     why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")

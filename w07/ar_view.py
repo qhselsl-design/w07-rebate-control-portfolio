@@ -275,8 +275,8 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
         rec = recs.get(k, {})
         todo = [x["task"] for x in signals.deliveries(s, wid) if x["unit"] == k]
         n_rc = len(c.get("확인할 대사", []))
-        (t_ai, t_card, t_plan, t_rc, t_doc), R = item_view.two_col(
-            st, f"ar-{wid}-{k}", ["AI 브리핑", "채권 카드·연령분석", "회수 계획", f"원본 기록 불일치 확인 ({n_rc})", "문서"])
+        (t_ai, t_card, t_plan, t_rc, t_doc), R = item_view.two_col(  # 12/02 '문서' 탭 → '증감표' 탭 (PDF는 회수 계획 탭 접힌 칸)
+            st, f"ar-{wid}-{k}", ["AI 브리핑", "채권 카드·연령분석", "회수 계획", f"원본 기록 불일치 확인 ({n_rc})", "증감표"])
         idx = order.index(k)
         cur = sel_of(c)
         with R:
@@ -310,8 +310,8 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
                                       note=f'{rec.get("출처", "")} · 참고용 · 확정은 채권관리팀'), unsafe_allow_html=True)
         with t_card:
             st.markdown(card_html(c, rec, names, todo, brief_box=False), unsafe_allow_html=True)
-            st.markdown(rollforward.mini_html(c["대리점"], ("장려금", "채권"), f'{_unit_title(c, names)} 장려금·채권 증감 (1~6월, 천원)'),
-                        unsafe_allow_html=True)  # 11/29
+            if c.get("보류 정리"):
+                st.markdown(f'**보류 정리** — {_e(c["보류 정리"]["유형"])} · 해제 조건: {_e(c["보류 정리"]["해제 조건"])}')
             _details(st, c, names, f"{wid}-{k}")
         plan_note = {}
         with t_plan:
@@ -330,10 +330,9 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
             rcs = _recon_inputs(st, c, pre, f"{wid}-{k}")
             if not n_rc:
                 st.caption("어긋난 원본 기록이 없습니다.")
-        with t_doc:
-            st.caption("대리점 발송용·내부 보관용 PDF는 '회수 계획' 탭에 있습니다 (미리보기는 내부 보관용).")
-            if c.get("보류 정리"):
-                st.markdown(f'**보류 정리** — {_e(c["보류 정리"]["유형"])} · 해제 조건: {_e(c["보류 정리"]["해제 조건"])}')
+        with t_doc:  # 12/02 거래처 증감표 (장려금·채권 기초·증가·감소·기말)
+            st.markdown(rollforward.mini_html(c["대리점"], ("장려금", "채권"), f'{_unit_title(c, names)} 장려금·채권 증감표 (1~6월, 천원)'),
+                        unsafe_allow_html=True)
         blocked = (ch == "보류" and not new["hc"].strip()) or (new["plan_rem"] > 0 and not new["plan"])
         nxt = next((u for u in order[idx + 1:] if u not in stt["ok"]), None)
 
@@ -456,38 +455,61 @@ def render_plan_check(st, s, w, d: dict, role: str, names: dict, submit, today: 
     by_unit = {c["단위"]: c for c in cards}
     pre_rc = s.processor.recon_prefill(wid)
     if stt["open"] in by_unit:
-        # ---------------- 상세 (한 단위): 채권 카드 · 증감 · 근거 · 대사 확인
+        # ---------------- 상세 (한 단위) — 12/02 2단: 왼쪽 탭(AI 브리핑·채권 카드·회수 계획·원본 기록·증감표), 오른쪽 고정 칸
+        from . import item_view, ui
         c = by_unit[stt["open"]]
-        if st.button("← 요약 목록으로", key=f"pcback-{wid}"):
-            stt["open"] = None
-            st.rerun()
-        st.markdown(card_html(c, recs.get(c["단위"], {}), names), unsafe_allow_html=True)
-        st.markdown(rollforward.mini_html(c["대리점"], ("장려금", "채권"), f'{_unit_title(c, names)} 장려금·채권 증감 (1~6월, 천원)'),
-                    unsafe_allow_html=True)
-        _dr = recs.get(c["단위"], {}).get("회수 계획 초안") or {}
-        if _dr.get("분할"):  # 11/30 AI 회수 계획 초안 (지급일 90일 초과분, 회차 마감까지 전액)
-            plan_box(st, c, _dr, _dr["남은 90일 초과"], 0, names, f"{wid}-{c['단위']}", editable=False)
-        _details(st, c, names, f"{wid}-{c['단위']}")
-        def _back(v):  # 저장한 결과 문자열 '결과[ AR-…]' → 미리 채움 모양
-            r_, _, x_ = v.partition(" AR-")
-            return {"결과": r_, "대상 채권": ("AR-" + x_) if x_ else ""}
-        rc = _recon_inputs(st, c, {**pre_rc, **{k: _back(v) for k, v in stt["rc"].items()}}, f"{wid}-{c['단위']}")
+        rec = recs.get(c["단위"], {})
+        n_rc = len(c.get("확인할 대사", []))
+        (t_ai, t_card, t_plan, t_rc, t_rf), R = item_view.two_col(
+            st, f"pc-{wid}-{c['단위']}", ["AI 브리핑", "채권 카드·연령분석", "회수 계획", f"원본 기록 불일치 확인 ({n_rc})", "증감표"])
+        with t_ai:
+            st.markdown(ui.brief_html("회수 계획 확인 후 그대로 지급", "<br>".join(_e(x) for x in (rec or {}).get("브리핑", [])[:3]),
+                                      [("시점 위험", _e(e["사실"]), e["종류"]) for e in c.get("예외", [])],
+                                      note=f'{rec.get("출처", "")} · 참고용 · 확정은 채권관리팀'), unsafe_allow_html=True)
+        with t_card:
+            st.markdown(card_html(c, rec, names, brief_box=False), unsafe_allow_html=True)
+            _details(st, c, names, f"{wid}-{c['단위']}")
+        with t_plan:
+            _dr = rec.get("회수 계획 초안") or {}
+            if _dr.get("분할"):  # 11/30 AI 회수 계획 초안 (지급일 90일 초과분, 회차 마감까지 전액) · PDF 미리보기는 접힌 칸
+                plan_box(st, c, _dr, _dr["남은 90일 초과"], 0, names, f"{wid}-{c['단위']}", editable=False)
+            else:
+                st.caption("AI 회수 계획 초안이 없습니다.")
+        with t_rc:
+            def _back(v):  # 저장한 결과 문자열 '결과[ AR-…]' → 미리 채움 모양
+                r_, _, x_ = v.partition(" AR-")
+                return {"결과": r_, "대상 채권": ("AR-" + x_) if x_ else ""}
+            rc = _recon_inputs(st, c, {**pre_rc, **{k: _back(v) for k, v in stt["rc"].items()}}, f"{wid}-{c['단위']}")
+            if not n_rc:
+                st.caption("어긋난 원본 기록이 없습니다.")
+        with t_rf:
+            st.markdown(rollforward.mini_html(c["대리점"], ("장려금", "채권"), f'{_unit_title(c, names)} 장려금·채권 증감표 (1~6월, 천원)'),
+                        unsafe_allow_html=True)
         order = [x["단위"] for x in cards]
         i = order.index(c["단위"])
-        nxt = order[i + 1] if i + 1 < len(order) else None
-        b1, b2 = st.columns(2)
-        if b1.button("확인 → 목록", type="primary", key=f"pcok-{wid}", width="stretch"):
-            stt["rc"].update(rc)
-            if c["단위"] not in stt["ok"]:
-                stt["ok"].append(c["단위"])
-            stt["open"] = None
-            st.rerun()
-        if nxt and b2.button("확인하고 다음 곳 →", key=f"pcnext-{wid}", width="stretch"):
-            stt["rc"].update(rc)
-            if c["단위"] not in stt["ok"]:
-                stt["ok"].append(c["단위"])
-            stt["open"] = nxt
-            st.rerun()
+        nxt = next((u for u in order[i + 1:] if u not in stt["ok"]), None)
+        with R:
+            r_ = c.get("회수 계획 추천") or {}
+            st.markdown(item_view.decide_head([("장려금", _man(c["장려금"]), "원 · 그대로 지급"),
+                                               ("90일 초과", _man(c["90일 초과 잔액"]), "원"),
+                                               ("회수 계획 추천", _man(r_.get("금액")), f'{r_.get("날짜", "-")}까지')],
+                                              title=f"확인 · {i + 1}/{len(order)}")
+                        + f'<div style="margin:-2px 0 6px">{_unit_title(c, names)}</div>'
+                        + '<div class="w-small">상계 대상이 아님 · 회수 계획을 확인하고 장려금은 그대로 지급</div>', unsafe_allow_html=True)
+            if st.button("이 곳 확인 → 요약", type="primary", key=f"pcok-{wid}", width="stretch"):
+                stt["rc"].update(rc)
+                if c["단위"] not in stt["ok"]:
+                    stt["ok"].append(c["단위"])
+                stt["open"] = None
+                st.rerun()
+            if nxt and st.button(f"확인하고 다음 곳 ({nxt}) →", key=f"pcnext-{wid}", width="stretch"):
+                stt["rc"].update(rc)
+                if c["단위"] not in stt["ok"]:
+                    stt["ok"].append(c["단위"])
+                stt["open"] = nxt
+                st.rerun()
+            st.markdown('<div class="w-small" style="margin-bottom:12px">결정은 요약 화면에서 모두 확인한 뒤 · 이력에 남음</div>',
+                        unsafe_allow_html=True)
         return
     # ---------------- 요약 목록
     st.markdown('<div class="w-ai">정상 건이지만 지급일에는 90일을 넘거나 미회수가 큰 곳입니다. <b>상계 대상이 아니고</b>, '
