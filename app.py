@@ -134,6 +134,9 @@ def ai_of(s, wid: str):
 def go(page: str, **state) -> None:
     """화면 이동. 메뉴 위젯이 이미 그려진 뒤에는 page 값을 바꿀 수 없으므로
     이동할 곳을 적어 두고 다음 실행 맨 앞(위젯을 그리기 전)에 반영한다."""
+    for pre_ in ("arst-", "itst-", "pcst-"):  # 12/01 업무를 새로 열면 건별 상세가 아니라 요약부터
+        if state.get("work") and isinstance(st.session_state.get(pre_ + str(state["work"])), dict):
+            st.session_state[pre_ + str(state["work"])]["open"] = None
     st.session_state._goto = {"page": page, "extra": None, "top": top_of(page, state.get("work")), "iq_review": False,
                               "iq_pick": state.get("work") if str(state.get("work") or "").startswith("IQ-")
                               and not state.get("iq_review") else None,  # 11/30 소명 업무 열기 = 그 건 상세
@@ -841,12 +844,13 @@ elif page == PAGES[1]:
         item_view.reply_panel(st, ui.readable(w["title"]), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
     _dec_slot = st.empty()  # 11/29 소명 요청 탭에서는 결정 상자를 그린 뒤 비운다 (회신 검토 단계에서만 보임)
     hide_dec = iq_hide or sub_wait  # 12/01 상신 완료 요약 화면도 결정 상자 없음
-    with (_dec_slot.container() if hide_dec else R_box if two else st.container(border=True)):
+    ar_open = kind == WorkKind.채권협의 and is_open and d.get("단계") != "확인 대기"  # 12/01 채권 검토는 ar_view가 2단으로 그림
+    with (_dec_slot.container() if hide_dec else R_box if two else st.container(border=not ar_open)):
         # 결정하면 어떻게 되는지는 열린 작업이면 선택지 바로 아래에서 보여 준다
         if two:  # 12/01 오른쪽 결정 칸 머리: 건수·합산 금액
             st.markdown(item_view.decide_head([("대상", f"{n}건", (f"{grp_id} 합산" if one_grp else "장려금")),
                                                ("합산 금액", ui.man(amt), f"{amt:,.0f}원")]), unsafe_allow_html=True)
-        elif is_open:  # 11/29: 결정 뒤에는 질문 대신 '결정을 제출했습니다' 화면(영상 05)
+        elif is_open and not ar_open:  # 11/29: 결정 뒤에는 질문 대신 '결정을 제출했습니다' 화면(영상 05)
             st.markdown(f'<div class="w-q">{ui.esc(q)}</div>', unsafe_allow_html=True)
         # 11/29: 승인 결재는 질문 바로 아래에 건별 처리(확인 → 다음 화면에서 결정), 그 아래 근거를 한 칸으로 접어 둔다
         items_slot = t_items if two else st.container() if kind == WorkKind.승인 and is_open else None
@@ -991,7 +995,7 @@ elif page == PAGES[1]:
                                _prpdf, file_name=f"사후검토보고서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf", key=f"prr-{wid}")
             with st.expander("사후검토 보고서 미리보기", expanded=False):
                 pdfdoc.show_preview(st, _prpdf)  # 11/30 두 쪽씩 나란히
-        elif j:
+        elif j and not ar_open:  # 12/01 채권 검토는 대리점별 'AI 브리핑' 탭에
             st.markdown(
                 f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
                 f'{ui.chip("사실 정확도 " + r["fact_conf"], ui.conf_color(r["fact_conf"]))}'

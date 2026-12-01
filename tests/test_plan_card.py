@@ -41,7 +41,20 @@ class TestPlanCard(unittest.TestCase):
         self.assertTrue(crossing)  # D-048: 6/30엔 90일 이내, 지급일(8/4)엔 초과
         self.assertEqual(r["금액"], sum(x["잔액"] for x in crossing))
         self.assertEqual(r["날짜"], "2026-07-31")  # 8/4 회차 마감
-        self.assertEqual(self.s.processor.plan_prefill(self.cd), f"{r['금액']}@2026-07-31")
+        # 12/01 23번: 회수 계획 초안이 여러 회차 → 미리 채운 날짜는 마지막 회수 기한 (첫 회수는 7/31 회차 마감 안)
+        dr = self.rec["회수 계획 초안"]
+        self.assertEqual(dr["분할"][0]["기한"], "2026-07-31")
+        self.assertEqual(self.s.processor.plan_prefill(self.cd), f"{r['금액']}@{dr['분할'][-1]['기한']}")
+
+    def test_plan_draft_multi_round(self):  # 12/01 23번: 채권 검토와 같은 울타리 (6회차, 빈 회차 없음, 기준 숫자)
+        from w07 import arcard
+        dr = self.rec["회수 계획 초안"]
+        cuts = self.card["회수 기한"]["회차"]
+        self.assertEqual(len(cuts), 6)
+        self.assertGreater(len(dr["분할"]), 1)
+        ok, issues = arcard.plan_issues(dr["분할"], self.card["회수 계획 추천"]["금액"], cuts, self.card["회수 기한"]["오늘"])
+        self.assertTrue(ok, issues)
+        self.assertIn("회당 부담 기준액", dr["기준"])
 
     def test_plan_matches_or_needs_reason(self):
         pre = self.s.processor.plan_prefill(self.cd)

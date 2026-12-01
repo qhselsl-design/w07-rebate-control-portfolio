@@ -20,6 +20,7 @@ from typing import Callable, Optional
 
 from . import config, verify
 
+PLAN_PROMPT_VERSION = "pc2-20261201"  # pc2: 정상 건 회수 계획도 여러 회차(최대 6, 3회차 넘으면 장기 사유) — 채권 검토와 같은 기준 숫자  # pc1: 이번 회차까지 1~3회
 PROMPT_VERSION = "c5e-20261130"  # c5: 회수 계획 기간·횟수를 AI가 정함(6회차 상한, 빈 회차 없음) + 틀리면 다시 짜기  # c4: 상계 뒤 남은 90일 초과 채권의 회수 계획 초안(분할)  # c3: 부서 신호(다른 부서의 눈에 띄는 사실)도 재료로  # c2: 7/1 이후 입금 추정·회수 계획·보류 정리·원인 분류
 BASE_DATE = date(2026, 6, 30)   # X3: aging_days 기준일
 RECENT_DAYS = 30                # [가정] 기준일 전 30일 안 입금 = 최근 입금
@@ -446,7 +447,10 @@ def _draft(c: dict, choice: str, offset_amt: int, ai_sched, memo: str) -> dict |
     if rem <= 0:
         return None
     today = (c.get("회수 기한") or {}).get("오늘") or c.get("기준일", "")
-    return _plan_from(rem, _cuts(c), today, ai_sched, memo)
+    out = _plan_from(rem, _cuts(c), today, ai_sched, memo)
+    if c.get("회수 계획 기준"):  # 12/01 화면에 코드 기준 숫자를 보이려고 (월 평균 회수액·회당 부담 기준액·기준 회차 수)
+        out["기준"] = c["회수 계획 기준"]
+    return out
 
 
 # ---------------------------------------------------------------- AI (Gemini)
@@ -735,8 +739,12 @@ def hold_letter(name: str, aid: str, rebate: int, hold: dict, period: str) -> st
 PLAN_SYSTEM = """당신은 대리점 판매장려금 지급 전 '회수 계획 확인'을 돕는 검토자입니다. 채권관리팀이 바로 읽을 한국어로 씁니다.
 이 대리점들은 지금은 90일 이내라 상계 대상이 아니지만, 지급일에는 90일을 넘거나 미회수가 큰 곳입니다.
 [할 일] 단위마다 요약체 3줄 브리핑: 왜 회수 계획이 필요한지(지급일 기준 연체, 미회수, 회수율), 코드가 계산한 회수 계획 추천(금액·날짜)의 근거,
-회수 계획 초안(plan): 회수 계획 추천 금액을 추천 날짜까지 1~3회로 나눈 일정(합계는 추천 금액과 같게, 모든 기한은 추천 날짜 이내), plan_memo 한 줄.
-(지급 전 확인이라 이번 회차 마감까지 전액이 바닥선입니다.)
+회수 계획 초안(plan): 회수 계획 추천 금액을 나눈 일정과 근거 한 줄(plan_memo). 카드의 '회수 계획 기준'에 코드가 계산한
+  '회당 부담 기준액'(월 평균 회수액의 1/3)과 '기준액으로 나눈 회차 수'가 있습니다. 횟수는 그 회차 수에서 시작해 회수율·최근 입금·
+  지급일 기준 연체로 ±1회차만 조정합니다(조정할 사실이 없으면 그대로). 직접 나눗셈·비교를 하지 말고 주어진 숫자를 씁니다.
+  '회수 기한'의 '회차'는 지급 회차 마감일 목록(1회차~6회차)입니다. 지킬 것: 합계는 회수 계획 금액과 같게, 첫 회수는 1회차 마감 안,
+  마지막 회수 전까지 회차마다 1번 이상(빈 회차 없음), 6회차 마감이 상한. 3회차를 넘으면 장기 계획이라 plan_memo에 왜 길게 잡았는지 씁니다.
+  plan_memo: 기준 회차 수, 늘리거나 줄였으면 그 사실(카드에 있는 사실만), 장기면 이유.
 최근 입금·지난 회수 계획 이행 같은 참고 사실. '부서 신호'가 있으면 '부서 신호: …' 한 줄로 넣습니다. 상계를 권하지 않습니다.
 [쓰는 법] 카드에 있는 숫자·번호만 씁니다. 새 숫자를 계산하지 않습니다. '부정', '횡령', '사기', '불법' 같은 단정 표현을 쓰지 않습니다."""
 
@@ -777,17 +785,22 @@ def plan_fake(c: dict) -> dict:
 
 
 def _plan_draft(c: dict, ai_sched, memo: str) -> dict:
-    """회수 계획 확인(지급일 90일 초과): 추천 금액을 회차 마감까지 전액 (바닥선)."""
+    """회수 계획 확인(지급일 90일 초과): 추천 금액을 채권 검토와 같은 회차 울타리로 나눈다 (12/01 23번:
+    회차 마감 6개, 첫 회수 1회차 안, 빈 회차 없음, 3회차 넘으면 장기 사유). 회차 목록이 없으면 추천 날짜 하나."""
     r = c["회수 계획 추천"]
-    today = (c.get("회수 기한") or {}).get("오늘") or c.get("기준일", "")
-    return _plan_from(r["금액"], [r["날짜"]], today, ai_sched, memo)  # 회차 1개 = 이번 회차 마감까지 전액
+    dl = c.get("회수 기한") or {}
+    today = dl.get("오늘") or c.get("기준일", "")
+    out = _plan_from(r["금액"], dl.get("회차") or [r["날짜"]], today, ai_sched, memo)
+    if c.get("회수 계획 기준"):
+        out["기준"] = c["회수 계획 기준"]
+    return out
 
 
 def plan_judge(cards: list[dict], call: Optional[Callable] = None) -> dict:
     """회수 계획 카드 브리핑 (AI는 설명만, 금액·날짜는 코드 추천). 실패하면 규칙 문장."""
     from . import ai
     model = f"Gemini {config.GEMINI_MODEL}"
-    key = verify.cache_key("회수 계획 카드", {"cards": cards, "_prompt": PROMPT_VERSION}, model)
+    key = verify.cache_key("회수 계획 카드", {"cards": cards, "_prompt": PLAN_PROMPT_VERSION}, model)
     base = [plan_fake(c) for c in cards]
     if config.AI_MODE != "gemini" or not cards:
         return {"status": "규칙 문장", "model": "-", "key": key, "recs": base, "dropped": []}
@@ -801,7 +814,7 @@ def plan_judge(cards: list[dict], call: Optional[Callable] = None) -> dict:
             return {"status": "실패", "model": model, "key": key, "recs": base, "dropped": [], "error": type(e).__name__}
         status = "AI"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"kind": "회수 계획 카드", "model": model, "prompt": PROMPT_VERSION, "answer": got},
+        path.write_text(json.dumps({"kind": "회수 계획 카드", "model": model, "prompt": PLAN_PROMPT_VERSION, "answer": got},
                                    ensure_ascii=False, indent=1), encoding="utf-8")
     by = {a.get("unit"): a for a in (got.get("cards") if isinstance(got, dict) else None) or [] if isinstance(a, dict)}
     recs, dropped = [], []

@@ -254,18 +254,21 @@ def render(st, s, ds, names: dict, glabel) -> None:
 
     st.markdown(card("요약", f"{int(month[5:])}월 · 거래처 {len(tops)}곳",
                      tiles([("장려금 기말(미지급)", f'{total["장려금 기말"]:,}원', f'증가 {total["장려금 증가"]:,} · 지급 {total["장려금 감소(지급)"]:,}'),
-                            ("채권 기말(하한~상한)", f'{total["채권 기말(하한)"] / 1e8:.2f}~{total["채권 기말(상한)"] / 1e8:.2f}억',
-                             "6월은 하한 = 원장 잔액" if month == MONTHS[-1] else
-                             "6월 원장 잔액에서 시연 입금·상계를 뺀 값" if month > MONTHS[-1] else "회수 시점을 몰라 범위로"),
+                            (("채권 기말", f'{total["채권 기말(하한)"] / 1e8:.2f}억', "6월 원장 잔액에서 시연 입금·상계를 뺀 값 (한 칸)")
+                             if month > MONTHS[-1] else
+                             ("채권 기말(하한~상한)", f'{total["채권 기말(하한)"] / 1e8:.2f}~{total["채권 기말(상한)"] / 1e8:.2f}억',
+                              "6월은 하한 = 원장 잔액" if month == MONTHS[-1] else "입금 날짜 없는 회수 때문에 범위")),
                             ("시점 미상 회수 누계", f'{total["회수(시점 미상) 누계"] / 1e8:.2f}억', "입금 기록 없음(X5)·청구 전 입금(X4)"),
                             ("원장 대사", ("일치" if all(t[3] for t in ties) else "차이 있음") if ties else "6월 기준",
                              " · ".join(t[0].split(" =")[0] for t in ties) if ties else "시연 달은 6월 원장에서 이어서 계산",
                              ("ok" if all(t[3] for t in ties) else "bad") if ties else "")])),
                 unsafe_allow_html=True)
+    ar_cols = ([(h_.replace("(하한)", "").replace("(상한)", ""), k_) for h_, k_ in AR if k_ != "채권 기말(상한)"]
+               if month > MONTHS[-1] else AR)  # 12/01 7월부터는 상한 = 하한 → 기말 한 칸
     left, right = st.columns(2)
     left.markdown(_html(shown, REB, label, "장려금 (미지급 잔액)", "감소 반려는 결재 회차(귀속 다음 달)에 반영 [가정]",
                         total, "장려금 기말"), unsafe_allow_html=True)
-    right.markdown(_html(shown, AR, label, "채권 (매출채권 잔액)", "감소 회수 = 입금일 있는 회수만 · 나머지는 시점 미상",
+    right.markdown(_html(shown, ar_cols, label, "채권 (매출채권 잔액)", "감소 회수 = 입금일 있는 회수만 · 나머지는 시점 미상",
                          total, "채권 기말(하한)"), unsafe_allow_html=True)
     st.markdown("".join(f'<div class="w-small">{"✓" if ok else "✗"} 대사 · {k}: 표 {a:,}원 / 원장 {b:,}원</div>'
                         for k, a, b, ok in ties), unsafe_allow_html=True)
@@ -312,10 +315,15 @@ def mini_html(agencies, which=("장려금", "채권"), title: str = "", ds=None,
         else:
             head = ["월", "기초(상한)", "증가(청구)", "감소(회수·상계)", "기말(상한)", "기말(하한)"]
             body = "".join(f'<tr><td>{int(r["월"][5:])}월</td><td>{k(r["채권 기초(상한)"])}</td><td>{k(r["채권 증가(청구)"])}</td>'
-                           f'<td>{k(r["채권 감소(날짜 있음)"] + r["채권 감소(상계)"])}</td><td>{k(r["채권 기말(상한)"])}</td>'
-                           f'<td><b>{k(r["채권 기말(하한)"])}</b></td></tr>' for r in rows)
+                           f'<td>{k(r["채권 감소(날짜 있음)"] + r["채권 감소(상계)"])}</td>'
+                           + (f'<td colspan="2" style="text-align:center"><b>{k(r["채권 기말(하한)"])}</b></td></tr>' if r["월"] > MONTHS[-1]
+                              else f'<td>{k(r["채권 기말(상한)"])}</td><td><b>{k(r["채권 기말(하한)"])}</b></td></tr>')
+                           for r in rows)  # 12/01 7월부터는 원장에서 이어 계산해 상한 = 하한 → 기말 한 칸
             sub = (f'1~6월 청구 {k(sum(r["채권 증가(청구)"] for r in rows))} · 회수(날짜 있음) {k(sum(r["채권 감소(날짜 있음)"] for r in rows))}'
                    f' · 시점 미상 회수 {k(rows[-1]["회수(시점 미상) 누계"])} · 6월 하한 = 원장')
+            if any(r["채권 기말(상한)"] != r["채권 기말(하한)"] for r in rows if r["월"] < MONTHS[-1]):
+                body += ('<tr><td colspan="6" style="font-size:.7rem;color:#64748B;padding:3px 8px">1~5월 기말이 범위인 것은 '
+                         '입금 날짜가 없는 회수(시점 미상) 때문 · 6월 하한 = 원장 · 7월부터 한 칸</td></tr>')
         th = "".join(f'<th style="text-align:{"left" if i == 0 else "right"}">{h}</th>' for i, h in enumerate(head))
         return (f'<div style="flex:1;min-width:300px"><div class="w-small"><b>{kind}</b> · {sub}</div>'
                 f'<table class="v-tbl" style="font-size:0.78rem;margin-top:4px"><tr>{th}</tr>'

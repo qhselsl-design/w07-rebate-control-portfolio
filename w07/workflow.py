@@ -1057,7 +1057,9 @@ class Processor:
         _, recs = self._latest_cards(wid)
         if not recs:
             return ""
-        return f"{sum(r['금액'] for r in recs.values())}@{min(r['날짜'] for r in recs.values())}"
+        # 12/01 회수 계획 초안이 여러 회차(23번)면 날짜는 가장 늦은 회수 기한 (그때까지 전액)
+        last = [((r.get("회수 계획 초안") or {}).get("분할") or [{"기한": r["날짜"]}])[-1]["기한"] for r in recs.values()]
+        return f"{sum(r['금액'] for r in recs.values())}@{max(last)}"
 
     def _recovery_plan(self, wid: str, text: str, note: Optional[str] = None) -> Optional[dict]:
         """회수 계획 '금액@YYYY-MM-DD' (예: 3000000@2026-08-31). 없으면 None (화면 작업 때 필수로, 11/27).
@@ -1073,7 +1075,9 @@ class Processor:
             raise WorkflowError(f"{wid}: 회수 계획 금액은 0보다 크고 날짜는 오늘({self.today}) 이후여야 합니다")
         aids = sorted({self.s.claim(l["rebate_id"])["agency_id"] for l in self.s.active_lines(wid)})
         pre = self.plan_prefill(wid)
-        if pre and pre != f"{amount}@{until.isoformat()}" and not note:
+        _, recs = self._latest_cards(wid)  # 12/01 전 방식(이번 회차 마감까지 전액) 추천도 같은 것으로 본다 (이미 쌓인 시연 사건 재생)
+        old_pre = f"{sum(r['금액'] for r in recs.values())}@{min(r['날짜'] for r in recs.values())}" if recs else ""
+        if pre and f"{amount}@{until.isoformat()}" not in (pre, old_pre) and not note:
             raise WorkflowError(f"{wid}: 회수 계획이 추천({pre})과 다르면 사유(note)가 필요합니다")
         return {"대리점": aids, "금액": amount, "날짜": until.isoformat(), "결정일": self.today.isoformat(), "업무": wid,
                 "추천": pre}
@@ -1957,13 +1961,14 @@ class Processor:
             dl = self._plan_deadlines()  # 11/30 회수 계획 초안 기한 (회차 마감 6개, [가정] G54)
             for c in raw:
                 c["회수 기한"] = dl
-                if not plan_mode:  # AI가 빼기·나누기를 하지 않게 숫자로 준다 (전액 상계 기준)
-                    rem_ = arcard.remaining(c, c["상계가능"])
+                if True:  # AI가 빼기·나누기를 하지 않게 숫자로 준다 (채권 검토 = 전액 상계 기준, 12/01 회수 계획 확인 = 추천 금액)
+                    rem_ = c["회수 계획 추천"]["금액"] if plan_mode else arcard.remaining(c, c["상계가능"])
                     months_ = len({r["청구일"][:7] for r in c.get("채권", [])}) or 1  # 11/30 회당 금액을 가늠할 규모 (코드 계산)
                     avg_ = sum(r.get("회수액", 0) for r in c.get("채권", [])) // months_
                     per_ = max(1, avg_ // 3)  # [가정] G54: 평소 대금에 더해 갚는 몫 = 월 평균 회수액의 1/3
-                    c["회수 계획 기준"] = {"전액 상계 시 남는 90일 초과": rem_, "월 평균 회수액": avg_, "회당 부담 기준액": per_,
-                                         "기준액으로 나눈 회차 수": -(-rem_ // per_)}
+                    c["회수 계획 기준"] = {("회수 계획 금액" if plan_mode else "전액 상계 시 남는 90일 초과"): rem_,
+                                         "월 평균 회수액": avg_, "회당 부담 기준액": per_,
+                                         "기준액으로 나눈 회차 수": -(-rem_ // per_) if rem_ > 0 else 0}
             dept = self._dept_lines()  # 11/29 결재와 같은 방식: 다른 부서의 눈에 띄는 사실도 AI 재료로
             for c in raw:
                 got = sorted({x for aid in c.get("대리점", []) for x in dept.get(aid, [])})
