@@ -111,6 +111,17 @@ CSS = """
 /* 11/30 사이드바를 열면 위쪽 띠를 사이드바 오른쪽부터 (메뉴 '업무 요약'이 가려지지 않게) */
 body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topbar { left:300px; width:calc(100vw - 300px) !important;
   max-width:calc(100vw - 300px); box-sizing:border-box; padding-left:24px; padding-right:20px; }  /* 폭도 줄여야 오른쪽 부서 선택이 밖으로 안 나감 */
+/* 12/01 좁은 창(800px 안팎, 사이드바 열림 포함): 날짜는 숨기고 메뉴 글자 간격을 줄여 부서 선택이 잘리지 않게 */
+.st-key-topbar .w-topdate { white-space:nowrap; }
+.st-key-topbar [data-testid="stSelectbox"] { min-width:118px; }
+@media (max-width: 1100px) {
+  .st-key-topbar [data-testid="stColumn"]:has(.w-topdate) { display:none; }
+  .st-key-topbar button[role="radio"] { padding:4px 8px !important; font-size:0.92rem; }
+}
+@media (max-width: 1400px) {
+  body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topbar [data-testid="stColumn"]:has(.w-topdate) { display:none; }
+  body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topbar button[role="radio"] { padding:4px 7px !important; font-size:0.9rem; }
+}
 [class*="st-key-sub-"] button[role="radio"] { background:transparent !important; border:none !important; border-radius:0 !important;
   color:#64748B !important; border-bottom:2px solid transparent !important; padding:4px 14px !important; }
 [class*="st-key-sub-"] button[role="radio"][aria-checked="true"] { color:#1E3A8A !important; border-bottom-color:#2563EB !important; font-weight:700; }
@@ -149,6 +160,17 @@ GROUPS: dict = {}    # G-01 → "금강상사11 외 2곳"
 REBATES: dict = {}   # RB-00221 → "대륙상사37 5월분(133만원)"
 DEPOSITS: dict = {}  # DP-00013 → "5/12 130만원"
 WORKS: dict = {}     # IQ-0001 → "금강상사11 정보변경 소명"
+
+
+# 12/01 화면 말 (저장값·enum·제목 원문은 그대로, 보여 줄 때만): 채권 협의 → 채권 검토, 질문 유형 이름 → 사람 말
+SCREEN_WORDS = [("채권협의대기", "채권검토대기"), ("채권 일괄 협의", "채권 일괄 검토"), ("채권 협의", "채권 검토"),
+                ("채권협의", "채권 검토"), ("조건소명", "조건 확인"), ("코드 바닥선: ", "지급일 기준 90일 초과 예상 — ")]
+
+
+def plain(text: str) -> str:
+    for a, b in SCREEN_WORDS:
+        text = text.replace(a, b)
+    return text
 
 
 def esc(t) -> str:
@@ -248,7 +270,7 @@ def replied(d: dict) -> bool:
 _WID = re.compile(r"\b(?:AP|IQ|CO|PR|CD|ES)-\d{4}\b")
 _GID = re.compile(r"\bG-0*(\d+)\b")
 _YM = re.compile(r"\b20\d\d-(\d\d)\b")
-_KIND_WORD = {"AP": "결재", "IQ": "소명", "CO": "채권 협의", "PR": "사후검토", "CD": "조건 확인", "ES": "에스컬레이션"}
+_KIND_WORD = {"AP": "결재", "IQ": "소명", "CO": "채권 검토", "PR": "사후검토", "CD": "조건 확인", "ES": "에스컬레이션"}
 
 
 def glabel(g: str | None, short: bool = False) -> str:
@@ -271,7 +293,7 @@ def readable(text: str) -> str:
     t = _WID.sub(lambda m: _KIND_WORD[m.group(0)[:2]], t)
     t = named(t, NAMES)
     t = re.sub(r"(\d+월)~(\d+월)", lambda m: f"{m.group(1)[:-1]}~{m.group(2)}", t)
-    t = re.sub(r"(\S+) \1", r"\1", t).replace("· ·", "·").replace("· (", "(")
+    t = re.sub(r"(\S+) \1", r"\1", plain(t)).replace("· ·", "·").replace("· (", "(")
     return re.sub(r"\s{2,}", " ", t).strip()
 
 
@@ -285,7 +307,7 @@ def ref_label(w, names: dict | None = None) -> str:
     d = detail(w)
     if WorkKind(w["kind"]) == WorkKind.소명요청:
         who_ = glabel(d.get("group"), short=True) or (names or {}).get(d.get("agency"), d.get("agency", ""))
-        typ = "관계 확인" if d.get("type") == "관계확인" else d.get("type", "")
+        typ = "관계 확인" if d.get("type") == "관계확인" else plain(d.get("type", ""))
         return f"{who_} {typ} 소명".replace("  ", " ").strip()
     return short_title(w, names)
 
@@ -315,7 +337,7 @@ def short_title(w, names: dict | None = None) -> str:
         c = (w["condition"] or "").replace("채권관리팀 ", "")
         return f"조건 확인: {c if len(c) <= 14 else c[:13].rstrip() + '…'}"
     if kind == WorkKind.채권협의:
-        return f"{mon}채권 협의{cnt}".strip()
+        return f"{mon}채권 검토{cnt}".strip()
     return f"기한 경과 처리: {who}".strip() if d.get("type") != "관계해소" else f"{who} 관계 해소 확인".strip()
 
 
@@ -386,6 +408,7 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
         if d.get("group"):
             g = d["group"]
             who, typ = f"관련자 그룹({', '.join(d.get('members', []))})", "합본"  # 화면에서 번호 → 상호 (app.py named)
+        typ = plain(typ)
         if not replied(d):
             return (f"{who}에 보낸 {typ} 소명 요청 — 회신을 기다리는 중입니다",
                     "회신은 ③ 사건 입력 → 소명 회신 접수에서 받습니다. 기한까지 회신이 없으면 기한경과로 상위자에게 올라가고, "
@@ -399,7 +422,7 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
     if kind == WorkKind.채권협의:
         return ("90일 초과 연체 대리점의 장려금을 상계 후 지급할까요?",
                 "상계 후 지급이면 대리점별 계산대로 연체 채권과 상계합니다. '건별로 다르게 처리'에서 보류로 고른 건은 재협의 작업이 생깁니다. "
-                "협의가 끝나야 지급예정이 됩니다.")
+                "검토가 끝나야 지급예정이 됩니다.")
     if kind == WorkKind.조건이행:
         return (f"조건 '{w['condition'] or ''}'이(가) 이행됐나요?",
                 "이행이면 조건이 풀립니다. 미이행에는 사유가 필요합니다.")
@@ -409,7 +432,8 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
             return (f"이미 지급한 1~5월 권한 미달 {n}건 {man(amt)}을 검토해 영업임원에게 상신할까요?",
                     "상신하면 대표자에게 1~5월 관계 확인 요청이 함께 나가고(6월 소명이 열려 있으면 같은 회신으로 묻습니다), "
                     "회신이 오면 영업임원이 사후 승인·회수 협의·추가 확인 중에서 정합니다. 영업지원팀은 이 건들을 1~5월에 직접 전결한 "
-                    "부서라 직접 판단을 30자 이상 적어야 하고, '확인 없이 바로 결정'은 고를 수 없습니다.")
+                    "부서라 판단 대신 당시 사실(승인 요청서에 그룹 합산액이 있었는지·관계를 알았는지)과 "
+                    "당시 경위(30자 이상)를 적습니다. 결정은 영업임원만 합니다.")
         if stage == "회신 대기":
             return (f"1~5월 관계 확인 회신을 기다리는 중입니다 ({', '.join(d.get('관계 확인', []))})",
                     "회신은 ③ 사건 입력 → 소명 회신 접수에서 받습니다. 답이 오면 영업임원 결정 단계로 넘어갑니다. "
@@ -429,7 +453,7 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
 
 
 FLAG_WORDS = {"관련자그룹": "관련자", "영업임원승인필요": "임원 결재", "권한미달승인": "과거 권한 미달",
-              "채권협의필요": "채권 협의", "입금계좌공유정황": "입금 정황", "정보변경소명필요": "정보변경 소명",
+              "채권협의필요": "채권 검토", "입금계좌공유정황": "입금 정황", "정보변경소명필요": "정보변경 소명",
               "장려금대상아님": "대상 아님"}
 
 
@@ -449,7 +473,7 @@ STATUS_COLOR = {"승인대기": "blu", "소명대기": "yel", "채권협의대�
                 "사후검토필요": "yel", "사후승인완료": "grn", "회수협의중": "yel", "회수협의완료": "gry"}
 
 STATUS_WHY = {"승인대기": "결재를 기다리는 중입니다", "소명대기": "대리점 소명을 기다리는 중이라 지급이 막혀 있습니다",
-              "채권협의대기": "90일 초과 연체 채권 협의가 끝나야 지급예정이 됩니다",
+              "채권협의대기": "90일 초과 연체 채권 검토가 끝나야 지급예정이 됩니다",
               "조건이행대기": "조건부 승인의 조건이 이행되어야 지급됩니다", "지급예정": "승인이 끝나 은행 이체를 기다립니다",
               "지급완료": "지급이 끝났습니다", "지급실패": "은행 이체가 실패해 다시 처리해야 합니다", "반려": "반려되어 지급하지 않습니다",
               "사후검토필요": "이미 지급됐지만 현재 기준으로 결재 권한이 맞지 않아 사후검토 중입니다",
@@ -459,7 +483,7 @@ STATUS_WHY = {"승인대기": "결재를 기다리는 중입니다", "소명대�
 
 
 def status_chip(status: str) -> str:
-    return chip(status, STATUS_COLOR.get(status, "gry"))
+    return chip(plain(status), STATUS_COLOR.get(status, "gry"))
 
 
 def page_head(crumb: str, title: str, right: str = "") -> str:
@@ -512,6 +536,33 @@ def risk_chip(kind: str | None, detail: bool = True) -> str:
     return (f'<span class="w-chip" style="{RISK_STYLE[g]};font-weight:600">{g}</span>{sub}')
 
 
+def _core(text: str) -> str:
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", text or "")
+
+
+def same_fact(a: str, b: str) -> bool:
+    """12/01 두 문장이 같은 사실인가 (AI 확인할 점이 부서 신호 문장을 그대로 옮긴 경우 한쪽만 보이려고).
+    기호·띄어쓰기를 빼고 한쪽이 다른 쪽을 품거나 거의 같으면 같다고 본다."""
+    import difflib
+    x, y = _core(a), _core(b)
+    if not x or not y:
+        return False
+    if (len(x) >= 12 and x in y) or (len(y) >= 12 and y in x):
+        return True
+    return difflib.SequenceMatcher(None, x, y).ratio() >= 0.8
+
+
+def risk_chips(kinds: list, detail: bool = False) -> str:
+    """12/01 위험이 둘 이상이면 큰 분류(채권 위험 · 지급 적정성 위험)마다 칩 하나씩."""
+    seen, out = set(), []
+    for k in kinds:
+        g = risk_group(k)
+        if g not in seen:
+            seen.add(g)
+            out.append(risk_chip(k, detail))
+    return " ".join(out)
+
+
 KIND_ICON = {  # 단색 선 아이콘 (근거 종류 표시용, 등급이 아님)
     "마스터 변경": '<svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>',
     "지난 회차 처리 결과": '<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9.5 10.5l5 5M14.5 10.5l-5 5"/></svg>',
@@ -529,6 +580,7 @@ def emph(text: str) -> str:
 LIMIT_WORDS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별 보류까지"}  # verify.LIMITS와 같게 (G46 처리 상한)
 
 
+_DUP_PAREN = re.compile(r"([0-9A-Za-z가-힣]+)\s?\(\1\)")
 _AGENCY = re.compile(r"(?<![A-Za-z0-9])D-\d{3}(?![0-9])")  # 대리점 번호 (앞뒤가 글자·숫자가 아닐 때)
 
 
@@ -536,7 +588,7 @@ _GRP_IN = re.compile(r"관련자 그룹 (G-\d+)(?![0-9])")
 _GRP = re.compile(r"(?<![A-Za-z0-9])(G-\d+)(?![0-9])( 그룹)?")
 _RB = re.compile(r"(?:장려금 번호 )?(?<![A-Za-z0-9=])(RB-\d{5})(?![0-9])")
 _DP = re.compile(r"(?<![A-Za-z0-9=])DP-\d{5}(?![0-9])")
-_WREF = re.compile(r"(?<![A-Za-z0-9=#_])((?:AP|IQ|CO|PR|CD|ES)-\d{4})(?![0-9])( (?:사후검토|소명|결재|승인|채권 협의))?")  # 링크 주소(work=AP-0002)는 그대로
+_WREF = re.compile(r"(?<![A-Za-z0-9=#_])((?:AP|IQ|CO|PR|CD|ES)-\d{4})(?![0-9])( (?:사후검토|소명|결재|승인|채권 협의|채권 검토))?")  # 링크 주소(work=AP-0002)는 그대로
 
 
 def _wref(m) -> str:
@@ -564,7 +616,8 @@ def named(text: str, names: dict | None) -> str:
         text = _WREF.sub(_wref, text)
     if not names:
         return text
-    return _AGENCY.sub(lambda m: names.get(m.group(0), m.group(0)), text)
+    text = _AGENCY.sub(lambda m: names.get(m.group(0), m.group(0)), text)
+    return _DUP_PAREN.sub(r"\1", text)  # 12/01 '금강상사11(D-011)' → '금강상사11(금강상사11)'이 되면 이름 한 번만
 
 
 def who(aid: str, names: dict | None) -> str:
@@ -584,7 +637,7 @@ def points_html(row, names: dict | None = None, final: dict | None = None, links
     scope = f'<div class="w-small">AI가 본 범위: {esc(row["scope"])}</div>'
     cands = json.loads(row["facts_json"]).get("규칙 근처 후보", []) if row["facts_json"] else []
     cand_html = ("" if not cands else
-                 '<div class="w-small" style="margin-top:4px"><b>규칙 근처 후보 (코드 계산, AI 판단 전)</b></div><ul>'
+                 '<div class="w-small" style="margin-top:4px"><b>규칙 근처 후보 (시스템 계산, AI 판단 전)</b></div><ul>'
                  + "".join(f'<li>{esc(c["유형"])} {who(c["대리점"], names)} — {esc(c["근거"])}</li>' for c in cands) + "</ul>")
     if row["status"] == "미연결":
         return head + '<div>AI 미연결 — Gemini 연결이 없어 확인할 점을 판단하지 않았습니다.</div>' + cand_html + scope + "</div>"

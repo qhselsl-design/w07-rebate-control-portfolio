@@ -91,7 +91,7 @@ def submit(event_type: EventType, payload: dict, original_ref: str, reason: str,
     # 같은 회신을 다시 누른 경우 (처리를 기다리다 한 번 더 누름): 바로 앞 입력과 종류·내용이 같으면 거부
     if (ev.event_type == EventType.소명회신.value and events and events[-1].event_type == ev.event_type
             and events[-1].payload == ev.payload):
-        raise SubmitError(f"방금 넣은 회신({events[-1].event_id})과 같은 내용입니다. 결과는 ② 결재·작업에서 "
+        raise SubmitError(f"방금 넣은 회신({events[-1].event_id})과 같은 내용입니다. 결과는 위쪽 소명 메뉴 › 소명 회신에서 "
                           f"{ev.payload.get('work_id', '')}를 열어 보세요")
     if ev.occurred_at > ev.received_at:
         raise SubmitError(f"발생일({ev.occurred_at})이 접수일({ev.received_at})보다 늦습니다")

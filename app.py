@@ -196,7 +196,9 @@ def show_flash() -> None:
         return
     # 처리 결과는 요약만 보이고 자세한 이력은 접어 둔다 (11/23 ③ 사건 입력 → 11/24 모든 화면)
     made =[x.split("] 작업 생성 ", 1)[1] for x in body.works if "] 작업 생성 " in x]
-    recs = [f"AI 1차 추천 ({a['work_id']}): **{a['rec']}** → ② 결재·작업에서 확인" for a in body.ai
+    def _menu(wid_: str) -> str:  # 12/01 예전 메뉴 이름(② 결재·작업) 대신 지금 위쪽 메뉴 이름
+        return {"IQ": "소명", "CO": "채권 검토", "PR": "사후검토", "CD": "결재"}.get((wid_ or "")[:2], "결재")
+    recs = [f"AI 1차 추천: **{a['rec']}** → 위쪽 **{_menu(a['work_id'])}** 메뉴에서 확인" for a in body.ai
             if a["source"] != "시스템 규칙"]
     moved = [x.split(" (", 1)[0] for x in body.claims]  # '승인대기 → 지급예정: 16건' (장려금 번호 목록은 접힌 곳에)
     head_word = "접수됨" if page in (PAGES[2], PAGES[9]) else "처리됨"
@@ -206,11 +208,11 @@ def show_flash() -> None:
         for a in body.ai:  # 새 1차 검토는 맨 위에 크게: 결과가 다른 화면에만 있으면 반응이 없어 보인다
             if a["source"] == "시스템 규칙":
                 st.info(f"**시스템 규칙 추천 ({a['work_id']}): {a['rec']}**\n\n{a['summary']}\n\n"
-                        f"결정은 담당자가 합니다 → **② 결재·작업**에서 {a['work_id']}를 여세요.")
+                        f"결정은 담당자가 합니다 → 위쪽 **{_menu(a['work_id'])}** 메뉴에서 여세요.")
                 continue
             st.info(f"**AI 1차 추천 ({a['work_id']}): {a['rec']}** · 검증 {a['verdict']} · 사실 정확도 {a['fact']} · "
                     f"권고 확신 {a['conf']} · {a['source']}\n\n{a['summary']}\n\n"
-                    f"결정은 담당자가 합니다 → **② 결재·작업**에서 {a['work_id']}를 여세요.")
+                    f"결정은 담당자가 합니다 → 위쪽 **{_menu(a['work_id'])}** 메뉴에서 여세요.")
         for pt in body.points:
             if pt["status"] in ("AI", "저장한 답") and pt["findings"]:
                 st.warning(f"**AI가 찾은 확인할 점 ({pt['work_id']}): {len(pt['findings'])}개** — "
@@ -243,7 +245,11 @@ if not getattr(_DG, "_w07_named", False):
 
     def _nm(body):  # 매번 최신 w07.ui를 쓴다 (서버가 ui.py를 다시 읽어도 이름 목록이 맞게)
         u = _sys.modules.get("w07.ui")
-        return u.named(body, u.NAMES) if (u and isinstance(body, str)) else body
+        if not (u and isinstance(body, str)):
+            return body
+        # 12/01: '1~5월'의 ~ 두 개가 취소선(~~)으로 읽혀 '15월'로 보이던 것 → 글자 그대로 보이게 (HTML 안에서도 같은 ~)
+        out = u.plain(u.named(body, u.NAMES))  # plain: 채권 협의 → 채권 검토 등 화면 말
+        return out if "<style" in out else out.replace("~", "&#126;")  # CSS의 ~ 선택자는 그대로
 
     def _named_out(fn):
         def wrapped(self, body, *a, **k):
@@ -470,7 +476,7 @@ if page == PAGES[0]:
         cols = st.columns(len(order))
         for c, stt in zip(cols, order):
             n_, amt_ = jun.get(stt.value, (0, 0))
-            c.metric(stt.value, f"{n_}건")
+            c.metric(ui.plain(stt.value), f"{n_}건")
             c.caption(ui.man(amt_) if n_ else "　")
         decisions = s.one("SELECT COUNT(*) n FROM event WHERE event_type='작업결정'")["n"]
         actors = {r["actor_type"]: r["n"] for r in s.q("SELECT actor_type, COUNT(*) n FROM audit_log GROUP BY actor_type")}
@@ -571,6 +577,7 @@ elif page == PAGES[1]:
         if wid != _cur:  # 선택 상자 key를 지금 업무로 둬 이동(go) 뒤 예전 선택이 돌아오지 않게 (소명 탭과 같은 방법)
             st.session_state.work = wid
             st.rerun()
+    back_slot = st.container()  # 12/01 '← 소명 요청 목록'을 맨 위에
     head_slot = st.container()  # 11/29 영상 틀: 경로·제목·요약은 작업 고르기 바로 아래(뒤에서 채움)
     w = s.work(wid)
     d = json.loads(w["detail"])
@@ -588,7 +595,7 @@ elif page == PAGES[1]:
     if kind == WorkKind.사후검토 and d.get("단계") == "회신 대기" and reply_iq_for(s, wid):  # 11/23 회신 영역 바로가기
         if st.button("관계 확인 회신 넣으러 가기 ▸", key=f"to-reply-{wid}"):
             go_reply(reply_iq_for(s, wid))
-    if kind == WorkKind.소명요청 and is_open:  # 11/29 소명 요청 화면에서 바로 회신·증빙을 넣으러 간다
+    if kind == WorkKind.소명요청 and is_open and (d.get("발송일") or ui.replied(d)):  # 11/29 회신·증빙 넣으러 (12/01 발송 뒤에만)
         _got = ui.replied(d)
         if st.button("받은 회신·증빙 하나 더 넣기 ▸" if _got else "받은 회신·증빙 넣기 ▸", key=f"to-reply-iq-{wid}",
                      type="secondary" if _got else "primary"):
@@ -665,7 +672,7 @@ elif page == PAGES[1]:
     rec_ = (j or {}).get("recommendation") or "-"
     if kind == WorkKind.사후검토:
         st_word = {"상신": f"{config.TEAM_SALES_SUPPORT} 상신", "회신 대기": "관계 확인 회신 대기",
-                   "결정": f"{config.TEAM_SALES_EXEC} 결정"}.get(stage or "", stage or ("결정 완료" if not is_open else "-"))
+                   "결정": f"{config.TEAM_SALES_EXEC} 결정"}.get(stage or "", stage or "-") if is_open else "결정 완료"
         head_ = (("사후검토 › " + ("회수 협의" if d.get("type") == "회수협의" else "권한 미달 지급")),
                  ("지급 완료", "현재 기준 재판정", "AI 확인", "사후검토"),
                  "사후검토 요약", "이미 지급된 건 · 결정은 영업임원 (G36)",
@@ -682,7 +689,7 @@ elif page == PAGES[1]:
             _k = (_recs.get(_c["단위"]) or {}).get("추천", "전액 상계")
             _cnt[_k] = _cnt.get(_k, 0) + 1
         rec_ = (f"{len(_cards)}단위" if _cards else "-")
-        head_ = ("채권 검토 › 채권 협의", ("규칙 판정", "채권 카드", "AI 추천", "채권 검토"), "채권 검토 요약",
+        head_ = ("채권 검토 › 대리점별 결정", ("규칙 판정", "채권 카드", "AI 추천", "채권 검토"), "채권 검토 요약",
                  "상계·보류·회수 계획은 채권관리팀이 정함",
                  [("대상", f"{n}건", f"{amt:,.0f}원"), ("단계", stage or ("결정 완료" if not is_open else "검토"), f"담당 {w['assignee']}"),
                   ("AI 추천", rec_, " · ".join(f"{k_} {v_}" for k_, v_ in _cnt.items()) or "채권 카드 없음")])
@@ -692,7 +699,9 @@ elif page == PAGES[1]:
                   ("기한", (w["due_date"] or "-")[5:].replace("-", "/"), "기한 지나면 상위자에게")])
     elif kind == WorkKind.소명요청 and (not d.get("questions") or not st.session_state.get("iq_review") or not is_open):
         head_ = ("소명 › 소명 요청", ("규칙 판정", "소명 요청", "회신 확인"), "소명 요약", "회신 전까지 해당 건 지급 보류",
-                 [("대상", f"{n}건", f"{amt:,.0f}원"), ("단계", stage or ("회신 대기" if is_open else "닫힘"), f"담당 {w['assignee']}"),
+                 [("대상", f"{n}건", f"{amt:,.0f}원"),
+                  ("단계", stage or (("회신 들어옴" if ui.replied(d) else "회신 대기" if d.get("발송일") else "요청 전") if is_open else "닫힘"),
+                   f"담당 {w['assignee']}"),
                   ("AI 추천", rec_, "추천만 · 결정은 사람")])
     if head_:
         head_slot.markdown(item_view.header_html(ui.readable(w["title"]) + ("" if is_open else " — 처리 완료"), head_[4],
@@ -740,7 +749,7 @@ elif page == PAGES[1]:
         if st.button("← 소명 회신으로", key=f"iq-back-{wid}"):
             go(PAGES[2])
     if iq_hide and st.session_state.get("iq_pick"):
-        if st.button("← 소명 요청 목록", key=f"iq-list-{wid}"):
+        if back_slot.button("← 소명 요청 목록", key=f"iq-list-{wid}"):
             go(PAGES[1], iq_pick=None)
     if kind == WorkKind.소명요청 and d.get("questions") and not iq_hide:  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
         item_view.reply_panel(st, ui.readable(w["title"]), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
@@ -836,7 +845,9 @@ elif page == PAGES[1]:
                       + (f" · 결재 부서 진술: '{_stmt['합산액 기재']}'(증빙 아님)" if _stmt.get("합산액 기재") not in (None, "기록 없음") else ""))]
             _ok = [f"{q_['work_id']} {q_['id']} " + (f"({q_['연결']}) " if q_.get("연결") else "") + (q_["answer"] or "")[:90]
                    for q_ in _rel if q_["status"] == "답함"]
-            _ok += [x for x in rep.get("다른 업무에서 확인된 정보", []) if not x.startswith("부서 신호")][:4]
+            _rok = [q_ for q_ in _rel if q_["status"] == "답함" and (q_["answer"] or "").strip()]
+            _ok += [x for x in rep.get("다른 업무에서 확인된 정보", []) if not x.startswith("부서 신호")  # 12/01 관계 회신과 같은 답은 한 번만
+                    and not any(x.startswith(q_["work_id"] + " ") and q_["answer"].strip()[:30] in x for q_ in _rok)][:4]
             _sig = [x.split("부서 신호 · ", 1)[1] for x in rep.get("다른 업무에서 확인된 정보", []) if x.startswith("부서 신호")]
             _pg = ui.RISK_STYLE["지급 적정성 위험"]
             st.markdown(
@@ -945,6 +956,8 @@ elif page == PAGES[1]:
                 st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. 지금 사용자 {role}이(가) 결정하면 시스템이 권한 검사로 거부합니다. "
                            "오른쪽 위에서 역할을 바꾸세요.")
             choices = [x.value for x in allowed_decisions(w)]
+            if kind == WorkKind.소명요청 and not d.get("correction_events"):  # 12/01 정보변경 소명이 아니면 관계 해소 상신 숨김
+                choices = [c_ for c_ in choices if ui.key(c_) != "관계해소상신"] or choices
             if kind == WorkKind.소명요청 and ui.run_line(d, today):
                 st.caption(ui.run_line(d, today))
             if kind == WorkKind.소명요청 and not ui.replied(d):
@@ -983,6 +996,10 @@ elif page == PAGES[1]:
             want1 = [i for i in f_items if i["stage"] == 1]
             f_dec = ("상신" if stage == "상신" else final.get("decision")) if final.get("decision") else None
             f_idx = next((k for k, c in enumerate(choices) if f_dec and ui.key(c) == ui.key(f_dec)), None)
+            if f_idx is None and kind in (WorkKind.소명요청, WorkKind.사후검토):  # 12/01 선택지 하나 또는 AI 추천을 미리 선택
+                _ai = (j or {}).get("recommendation") if r else None
+                f_idx = (0 if len(choices) == 1 else
+                         next((k for k, c in enumerate(choices) if _ai and ui.key(c) == ui.key(_ai)), None))
             normal_batch = (kind == WorkKind.승인 and stage != "상신"  # 11/29 B안: 정상 일괄·영업지원팀 예외는 건별 확인이 곧 결재
                             and any(x_ in w["title"] for x_ in ("정상 일괄", "영업지원팀 예외")))
             if normal_batch:
@@ -1026,13 +1043,13 @@ elif page == PAGES[1]:
                                 m_ = re.match(r"^(D-\d{3})", l_["text"])
                                 dept_g.setdefault(m_.group(1) if m_ else "그룹", []).append((dn_, ui.named(l_["text"], ag_names)))
                 rows_g = "".join(
-                    f'<tr><td><b>{ui.esc(ag_names.get(l_["agency_id"], l_["agency_id"]))}</b> '
+                    f'<tr><td style="white-space:nowrap"><b>{ui.esc(ag_names.get(l_["agency_id"], l_["agency_id"]))}</b><br>'
                     f'<span class="w-small">{l_["agency_id"].replace("-", "‑")}</span></td>'
                     f'<td style="text-align:right;white-space:nowrap">{ui.won(l_["amount"])}</td>'
-                    f'<td>{ui.flags(evals[l_["rebate_id"]]["flags"] or "")}</td>'
+                    f'<td>{" ".join(ui.chip(x_, "blu") for x_ in ui.flags(evals[l_["rebate_id"]]["flags"] or "").split(" · "))}</td>'
                     f'<td>{(ui.risk_chip(finds_g[l_["agency_id"]].get("kind"), False) + " " + ui.esc(finds_g[l_["agency_id"]].get("point", ""))) if l_["agency_id"] in finds_g else "<span class=w-small>없음</span>"}</td>'
-                    f'<td>{"<br>".join(f"<span class=w-small><b>{ui.esc(a)}</b> {ui.esc(b)}</span>" for a, b in dept_g.get(l_["agency_id"], [])) or "<span class=w-small>없음</span>"}</td></tr>'
-                    for l_ in lines)
+                    f'<td>{"<br>".join(f"<span class=w-small><b>{ui.esc(a)}</b> {ui.esc(b)}</span>" for a, b in dept_g.get(l_["agency_id"], []) if not (l_["agency_id"] in finds_g and ui.same_fact(b, ui.named(finds_g[l_["agency_id"]].get("point", ""), ag_names)))) or "<span class=w-small>없음</span>"}</td></tr>'
+                    for l_ in lines)  # 12/01 AI 확인할 점과 같은 문장은 부서 신호 칸에서 뺌
                 grp_rows = "".join(f'<li><b>{ui.esc(a)}</b> {ui.esc(b)}</li>' for a, b in dept_g.get("그룹", []))
                 g_dec = final.get("decision") if final else None
                 with (items_slot if items_slot is not None else st.container()):
@@ -1041,8 +1058,9 @@ elif page == PAGES[1]:
                         f'<span class="w-small">관련자 그룹은 합산 기준이라 그룹 전체를 한 번에 결정 · 결정은 {len(lines)}건에 같이 적용</span></div>'
                         + (f'<div class="w-ai" style="margin:0 0 10px"><b>AI 최종 추천: {ui.esc("조건부 승인" if g_dec == "조건부승인" else g_dec)}</b>'
                            f'<div class="w-small">{ui.esc(final.get("why") or "")}</div></div>' if g_dec else "")
-                        + f'<table class="v-tbl"><tr><th>대리점</th><th style="text-align:right">장려금</th><th>시스템 판정</th>'
-                          f'<th>AI 확인할 점</th><th>부서 신호</th></tr>{rows_g}</table>'
+                        + f'<table class="v-tbl" style="word-break:keep-all"><tr><th style="width:16%">대리점</th>'  # 12/01 단어 중간 줄바꿈 없게
+                          f'<th style="text-align:right;width:12%">장려금</th><th style="width:18%">시스템 판정</th>'
+                          f'<th style="width:27%">AI 확인할 점</th><th>부서 신호</th></tr>{rows_g}</table>'
                         + (f'<div class="w-small" style="margin-top:8px"><b>그룹 전체 부서 신호</b></div><ul>{grp_rows}</ul>' if grp_rows else "")
                         + '</div>', unsafe_allow_html=True)
                     from w07 import rollforward  # 11/29 그룹(구성원 합)의 장려금 증감
@@ -1058,7 +1076,8 @@ elif page == PAGES[1]:
                 for i_ in f_items:  # 11/29 코드 바닥선으로 들어온 건 (AI 확인할 점 밖)
                     if i_.get("floor") and i_["agency"] not in finds:
                         finds[i_["agency"]] = {"agency": i_["agency"], "kind": i_["kind"], "point": i_["limit_why"],
-                                               "evidence": "규칙 근처 후보 (코드 계산)", "check": "채권관리팀 회수 계획 확인 필요"}
+                                               "evidence": "지급일 기준 90일 초과 예상 (규칙은 오늘 기준이라 아직 걸리지 않음)",
+                                               "check": "채권관리팀 회수 계획 확인 필요"}
                 dept_of = {}  # 11/29 대리점별 부서 신호(눈에 띄는 사실) — 건 확인 화면에서 함께 보인다
                 sg_ = s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
                 for u_ in (json.loads(sg_["facts_json"]).get("단위", []) if sg_ else []):
@@ -1068,7 +1087,13 @@ elif page == PAGES[1]:
                                 m_ = re.match(r"^(D-\d{3})", l_["text"])
                                 for a_ in ([m_.group(1)] if m_ else u_["members"]):
                                     dept_of.setdefault(a_, []).append((dn_, ui.named(l_["text"], ag_names)))
-                ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}}
+                kinds_ = {}  # 12/01 대리점별 위험 종류 모두 (목록 칩: 채권 위험 + 지급 적정성 위험 등)
+                for f_ in (json.loads(pt_row["findings_json"] or "[]") if pt_row and pt_row["status"] in ("AI", "저장한 답") else []):
+                    kinds_.setdefault(f_["agency"], []).append(f_.get("kind"))
+                for i_ in f_items:
+                    if i_.get("agency") and i_.get("kind"):
+                        kinds_.setdefault(i_["agency"], []).append(i_["kind"])
+                ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_}
                 with (items_slot if items_slot is not None else st.container()):
                     with st.container(border=True):
                         hold, reject, item_cond = item_view.render_items(
@@ -1103,7 +1128,7 @@ elif page == PAGES[1]:
                     parts = []
                     if decision == "승인":
                         parts = ([f"바로 지급예정 {n_now}곳"] if n_now else []) +([f"건별 조건 {n_cond}곳은 조건 확인 뒤 지급"] if n_cond else []) \
-                            + ([f"채권 협의 {len(ar_wait)}곳은 협의 뒤 지급"] if ar_wait else [])
+                            + ([f"채권 검토 {len(ar_wait)}곳은 검토 뒤 지급"] if ar_wait else [])
                     elif decision == "조건부 승인":
                         parts = [f"통과 {n_all - n_hold - n_rej}곳 모두 조건 이행 확인 뒤 지급 (기한 {config.CONDITION_DAYS}영업일)"]
                     elif decision == "보류":
@@ -1451,8 +1476,7 @@ elif page in (PAGES[2], PAGES[9]):  # 11/29 소명 회신 / 대리점 정보변�
                             st.session_state.fix_aid = aid  # 접은 뒤 맨 위에 재판정 결과 (영상 10)
                             do_submit(EventType.마스터정정, {"agency_id": aid, cols_of[field]: value}, f"m_agency_cv.csv#{aid}",
                                       reason, occurred=occurred, effective=effective)
-        else:
-            st.caption(f"대리점 정보 변경은 {config.TEAM_MASTER}이 입력합니다.")
+        # 12/01 '대리점 정보 변경은 마스터관리담당이 입력' 안내는 뺌 (정보변경은 위쪽 메뉴로 옮김)
 
     with t2:
         if reply_ok:
@@ -1613,7 +1637,7 @@ elif page == PAGES[10]:
         j_ = json.loads(r_["raw_json"]) if r_ else {}
         if d_.get("questions"):
             item_view.reply_panel(st, ui.readable(w_["title"]), d_, {i["id"]: i for i in (j_ or {}).get("items", [])},
-                                  attachments.display)
+                                  attachments.display, crumb="")  # 12/01 경로는 위 '소명 › 소명 완료' 하나만
         lines_ = s.q("SELECT l.rebate_id, c.agency_id, c.amount, c.status FROM work_claim l JOIN claim c ON c.rebate_id=l.rebate_id "
                      "WHERE l.work_id=? ORDER BY l.rebate_id", (_pick,))
         cd_ = cond_of_iq(s, _pick)

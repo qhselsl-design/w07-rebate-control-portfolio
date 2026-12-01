@@ -223,7 +223,7 @@ def render(st, s, ds, names: dict, glabel) -> None:
     st.markdown('<style>[data-testid="stMainBlockContainer"]{max-width:1560px}.v-tbl.rf td,.v-tbl.rf th{padding:7px 8px;height:46px}</style>',
                 unsafe_allow_html=True)  # 이 화면만 넓게 (두 표를 나란히)
     st.markdown(page_head("이력 › 거래처 증감표", "거래처별 장려금 · 채권 증감",
-                          "원본 1~6월 + 7월부터 시연 중 생긴 일(지급·상계·입금) · 관련자 그룹은 한 줄 · 코드 계산(AI 없음)"),
+                          "원본 1~6월 + 7월부터 시연 중 생긴 일(지급·상계·입금) · 관련자 그룹은 한 줄 · 시스템 계산(AI 없음)"),
                 unsafe_allow_html=True)
     c = st.columns([1.2, 1.4, 1.4, 2], vertical_alignment="bottom")
     _ms = months_all()
@@ -326,4 +326,4 @@ def mini_html(agencies, which=("장려금", "채권"), title: str = "", ds=None,
     inner = '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:6px">' + "".join(tbl(w) for w in which) + "</div>"
     label = (title or ("·".join(which) + " 증감 (1~6월, 천원)")).replace("1~6월", span)
     return (f'<details {"open" if open_ else ""} style="margin:8px 0"><summary><b>{label}</b> '
-            f'<span class="w-small">원본 1~6월 + 7월부터 시연 중 생긴 일 · 코드 계산 · 이력 › 거래처 증감표와 같은 숫자 ▸</span></summary>{inner}</details>')
+            f'<span class="w-small">원본 1~6월 + 7월부터 시연 중 생긴 일 · 시스템 계산 · 이력 › 거래처 증감표와 같은 숫자 ▸</span></summary>{inner}</details>')

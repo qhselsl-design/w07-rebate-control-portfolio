@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from html import escape as _e
 
-from .ui import risk_chip
+from .ui import named, risk_chip, risk_chips, same_fact
 
 PASS, COND, HOLD, REJ = "통과", "건별 조건", "건별 보류", "반려"
 COLOR = {PASS: "w-grn", COND: "w-yel", HOLD: "w-red", REJ: "w-red"}
@@ -21,8 +21,8 @@ def header_html(title: str, tiles: list[tuple[str, str, str]], crumb: str = "결
     steps_h = f'<div class="w-steps">{"".join(parts)}<span class="cur">{len(steps)} {_e(steps[-1])}</span></div>'
     th = "".join(f'<div class="w-tile"><div class="w-small">{_e(a)}</div><div class="w-tnum">{_e(str(b))}</div>'
                  f'<div class="w-small">{_e(str(x))}</div></div>' for a, b, x in tiles)
-    return (f'<div class="v-crumb">{_e(crumb)}</div>'
-            f'<div class="w-head"><div class="w-title">{_e(title)}</div>{steps_h}</div>'
+    return ((f'<div class="v-crumb">{_e(crumb)}</div>' if crumb else "")
+            + f'<div class="w-head"><div class="w-title">{_e(title)}</div>{steps_h}</div>'
             f'<div class="w-card"><div class="w-card-hd"><b>{_e(box)}</b><span class="w-small">{_e(note)}</span></div>'
             f'<div class="w-tiles" style="grid-template-columns:repeat({len(tiles)}, 1fr)">{th}</div></div>')
 
@@ -68,6 +68,9 @@ def _check_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, flag
         st_word = {1: "확인 표시", 2: "건별 조건", 3: "건별 보류"}.get(item.get("stage"), "-")
         rows.append(("AI 처리 추천", "w-grn", f'<b>{st_word}</b>' + (f' — {_e(item["condition"])}' if item.get("condition") else "")
                      + (f'<div class="w-small">{_e(item.get("limit_why") or "")}</div>' if item.get("limit_why") else "")))
+    if f and dept:  # 12/01 AI 확인할 점이 부서 신호 문장을 그대로 옮긴 것이면 부서 신호 칸에서 뺀다
+        from . import ui as _ui
+        dept = [(d, x) for d, x in dept if not same_fact(x, named(f.get("point", ""), _ui.NAMES))]
     if dept:
         rows.append(("부서 신호", "w-gry", "<ul style='margin:0;padding-left:18px'>"
                      + "".join(f"<li><b>{_e(d)}</b> {_e(t)}</li>" for d, t in dept) + "</ul>"))
@@ -204,10 +207,9 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                     f'<span class="w-small">{won_fn(tot)} · AI 확인할 점 없음 · 부서 신호 있는 곳 {n_dept}곳</span></div>'
                     f'<table class="v-tbl"><tr><th>대리점</th><th style="text-align:right">금액</th><th>시스템 판정</th>'
                     f'<th>AI 확인할 점</th><th>부서 신호</th></tr>{body}</table></div>', unsafe_allow_html=True)
-        b1, b2 = st.columns(2)
         last = submit_mode and not pending(BUNDLE)
-        if b1.button(finish_label() if last else f"묶음 {len(bundle)}건 {SHOW[PASS]}으로 확인 → 목록", type="primary",
-                     key=f"itbok-{wid}", width="stretch"):
+        if st.button(finish_label() if last else f"묶음 {len(bundle)}건 {SHOW[PASS]}으로 확인 → 목록", type="primary",
+                     key=f"itbok-{wid}", width="stretch"):  # 12/01 묶음 승인 한 줄, 묶음 풀기는 그 아래 작은 버튼
             for l in bundle:
                 stt["sel"][l["rebate_id"]] = PASS
                 if l["rebate_id"] not in stt["ok"]:
@@ -216,7 +218,7 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
             stt["open"] = None
             stt["submit"] = last
             st.rerun()
-        if b2.button("묶음 풀고 건별로 처리", key=f"itbsplit-{wid}", width="stretch"):
+        if st.button("묶음 풀고 건별로 처리", key=f"itbsplit-{wid}", type="tertiary"):
             stt["unbundled"] = True
             stt["open"] = None
             st.rerun()
@@ -241,7 +243,8 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                 cc = st.columns([2.6, 1.3, 3.2, 1.7, 1.0], vertical_alignment="center")
                 cc[0].markdown(label(l), unsafe_allow_html=True)
                 cc[1].markdown(won_fn(l["amount"]))
-                cc[2].markdown((risk_chip(f.get("kind"), detail=False) + " " if f else "")
+                kinds = (ctx.get("kinds") or {}).get(l["agency_id"]) or ([f.get("kind")] if f else [])
+                cc[2].markdown((risk_chips(kinds) + " " if kinds else "")  # 12/01 위험이 둘 이상이면 칩 모두
                                + (flags_fn(evals.get(rid, {}).get("flags") or "") or '<span class="w-small">표시 없음</span>')
                                + (' <span class="w-chip w-gry">부서 신호</span>' if dept_of.get(l["agency_id"]) else ""),
                                unsafe_allow_html=True)
@@ -266,6 +269,9 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                                 type="secondary" if stt.get("bundle_ok") else "primary"):
                     stt["open"] = BUNDLE
                     st.rerun()
+            if st.button("묶음 풀고 건별로 처리", key=f"itbsplitl-{wid}", type="tertiary"):  # 12/01 묶음 행 바로 아래
+                stt["unbundled"] = True
+                st.rerun()
         elif stt.get("unbundled") and len(rows) > 5:
             if st.button("다시 묶기 (AI가 짚지 않은 건)", key=f"itrebundle-{wid}"):
                 stt["unbundled"] = False
@@ -363,7 +369,7 @@ CLS = {"변경 사유 확인": ("grn", "일치", "인정"), "관계 해소 주�
        "불충분": ("red", "불일치·부족", "추가자료 요청")}
 
 
-def reply_panel(st, title: str, d: dict, ai_items: dict, display) -> None:
+def reply_panel(st, title: str, d: dict, ai_items: dict, display, crumb: str = "소명 › 소명 회신 › 회신 검토") -> None:
     """소명 회신 확인 (시연 영상 11): 회신 요약 3칸 → 질문별 대조 표(질문·증빙·AI 대조·AI 추천)."""
     qs = d.get("questions") or []
     reps = d.get("replies") or []
@@ -376,7 +382,7 @@ def reply_panel(st, title: str, d: dict, ai_items: dict, display) -> None:
         ("회신", (last.get("date") or "-")[5:] or "아직 없음",
          ("기한 후 회신" if last.get("late") else "기한 안에 회신") + f" · 증빙 {n_files}건" if reps else "회신 기다리는 중"),
         ("AI 대조 · 일치", f"{ok}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c == "변경 사유 확인") or "-"),
-        ("AI 대조 · 불일치·부족", f"{bad}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c != "변경 사유 확인") or "-")], crumb="소명 › 소명 회신 › 회신 검토").replace(
+        ("AI 대조 · 불일치·부족", f"{bad}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c != "변경 사유 확인") or "-")], crumb=crumb).replace(
         "<b>결재 요약</b>", "<b>회신 요약</b>").replace(
         '<span class="cur">3 결재</span>', '<span class="cur">3 회신 확인</span>'), unsafe_allow_html=True)
     rows = ""
@@ -440,7 +446,25 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
     done = [c for c in pay if c["status"] == "지급완료"]
     fail = [c for c in pay if c["status"] == "지급실패"]
     out = [c for c in cl if c not in pay and c["status"] != "반려"]
-    tiles = [("결재 승인 · 이체 대상", f"{len(pay)}건", _won(pay)), ("지급완료", f"{len(done)}건", _won(done)),
+    # 12/01 송금액 = payment 테이블의 실제 송금액(지급완료·실패), 지급예정은 장려금 − 채권 검토에서 정한 상계액
+    proc = getattr(s, "processor", None)
+    sent = {}
+    for c in pay:
+        p_ = (s.one("SELECT amount FROM payment WHERE rebate_id=? ORDER BY payment_id DESC LIMIT 1", (c["rebate_id"],))
+              if c["status"] != "지급예정" else None)
+        sent[c["rebate_id"]] = (int(p_["amount"]) if p_ else
+                                int(c["amount"] or 0) - (proc._offset_of(c["rebate_id"]) if proc else 0))
+
+    def _sent(xs) -> int:
+        return sum(sent[c["rebate_id"]] for c in xs)
+
+    def _off(xs) -> int:
+        return sum(int(c["amount"] or 0) for c in xs) - _sent(xs)
+
+    def _money(xs) -> str:
+        return f"송금 {_sent(xs):,}원" + (f" · 상계 {_off(xs):,}원" if _off(xs) else "")
+    tiles = [("결재 승인 · 이체 대상", f"{len(pay)}건", f"장려금 {_won(pay)} · " + _money(pay)),
+             ("지급완료", f"{len(done)}건", _money(done) if done else "-"),
              ("지급실패", f"{len(fail)}건", _won(fail) if fail else "-"),
              ("회차 제외", f"{len(out)}건", _won(out) + " · 확인 끝나면 다음 회차")]
     body = "".join(f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{b}</div><div class="w-small">{x}</div></div>'
@@ -457,10 +481,15 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
         def chip(stt):
             col = "grn" if stt == "지급완료" else "red" if stt == "지급실패" else "blu"
             return f'<span class="w-chip w-{col}">{_e(stt)}</span>'
-        rows = "".join(f'<tr><td>{_e(names.get(c["agency_id"], c["agency_id"]))} <span class="w-small">{c["agency_id"]}</span></td>'
-                       f'<td style="text-align:right">{int(c["amount"] or 0):,}</td><td>{chip(c["status"])}</td></tr>' for c in pay)
-        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>이체 목록</b> <span class="w-small">{len(pay)}건</span></div>'
-                    f'<table class="g-tbl"><tr><th>대리점</th><th style="text-align:right">금액</th><th>상태</th></tr>{rows}</table></div>',
+        rows = "".join(f'<tr><td>{_e(names.get(c["agency_id"], c["agency_id"]))} '
+                       f'<span class="w-small">{c["agency_id"].replace("-", "‑")}</span></td>'  # ‑: 번호가 상호로 다시 바뀌지 않게
+                       f'<td style="text-align:right">{int(c["amount"] or 0):,}</td>'
+                       f'<td style="text-align:right">{(int(c["amount"] or 0) - sent[c["rebate_id"]]):,}</td>'
+                       f'<td style="text-align:right"><b>{sent[c["rebate_id"]]:,}</b></td><td>{chip(c["status"])}</td></tr>' for c in pay)
+        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>이체 목록</b> <span class="w-small">{len(pay)}건 · '
+                    f'송금 = 장려금 − 상계(채권 검토에서 정한 연체 채권 상계) · 원</span></div>'
+                    f'<table class="g-tbl"><tr><th>대리점</th><th style="text-align:right">장려금</th><th style="text-align:right">상계</th>'
+                    f'<th style="text-align:right">송금</th><th>상태</th></tr>{rows}</table></div>',
                     unsafe_allow_html=True)
     if out:
         by = {}

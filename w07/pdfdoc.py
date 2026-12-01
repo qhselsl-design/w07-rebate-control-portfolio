@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import pymupdf as fitz
@@ -74,6 +75,7 @@ def md_to_html(md: str) -> str:
     return "\n".join(out)
 
 
+@lru_cache(maxsize=64)  # 12/01 같은 글이면 다시 만들지 않음 (채권 검토 상세가 렌더마다 PDF 2개+미리보기를 새로 만들어 5초+ 걸림)
 def md_to_pdf(md: str, band: str = "W07 판매장려금 지급통제 · 교육용 모의 문서") -> bytes:
     """마크다운 → PDF 바이트 (A4)."""
     doc_html = (f'<div class="band">{html.escape(band)}</div>' if band else "") + md_to_html(md)
@@ -97,8 +99,13 @@ def md_to_pdf(md: str, band: str = "W07 판매장려금 지급통제 · 교육�
 
 def preview_png(pdf: bytes, dpi: int = 90, max_pages: int = 3) -> list[bytes]:
     """PDF 미리보기: 쪽마다 PNG (화면에 그대로 보임)."""
+    return list(_preview_png(pdf, dpi, max_pages))
+
+
+@lru_cache(maxsize=32)
+def _preview_png(pdf: bytes, dpi: int, max_pages: int) -> tuple[bytes, ...]:
     doc = fitz.open("pdf", pdf)
-    return [doc[i].get_pixmap(dpi=dpi).tobytes("png") for i in range(min(len(doc), max_pages))]
+    return tuple(doc[i].get_pixmap(dpi=dpi).tobytes("png") for i in range(min(len(doc), max_pages)))
 
 
 def show_preview(st, pdf: bytes, dpi: int = 60) -> None:

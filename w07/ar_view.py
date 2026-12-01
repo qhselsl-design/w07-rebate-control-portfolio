@@ -135,7 +135,7 @@ def _recon_inputs(st, c: dict, pre: dict, key: str) -> dict[str, str]:
 
 
 def plan_box(st, c: dict, draft: dict, rem: int, offset_amt: int, names: dict, key: str, cur: list | None = None,
-             editable: bool = True):
+             editable: bool = True, note: dict | None = None):
     """11/30 상계 뒤 남는 90일 초과 채권의 회수 계획: AI 초안(기간·횟수도 AI)을 미리 채우고 채권관리팀이 고친다.
     돌려줌: (검사 통과한 일정 또는 None, 장기 계획 사유). 장기(3회차 초과)인데 사유가 없으면 일정도 None."""
     import pandas as pd
@@ -181,6 +181,8 @@ def plan_box(st, c: dict, draft: dict, rem: int, offset_amt: int, names: dict, k
     with st.expander("PDF 미리보기 (대리점 발송용)", expanded=False):  # 11/30 다운로드 바로 아래, 접을 수 있게
         pdfdoc.show_preview(st, pdf)  # 11/30 두 쪽씩 나란히
     if long_ and editable and not why.strip():
+        if note is not None:
+            note["need_why"] = True  # 12/01 버튼이 꺼진 이유를 안내문에 (장기 계획 사유)
         return None, ""
     return ok, why.strip()
 
@@ -271,9 +273,10 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
             new["hc"] = hc[1].text_input("해제 조건 (필수)", value=cur["hc"], key=f"arhc-{wid}-{k}",
                                          placeholder="예: 미입금 채권 입금 여부 확인")
         rem = arcard.remaining(c, off)
+        plan_note = {}
         if ch != "보류" and rem > 0:  # 11/30 상계 뒤 남는 90일 초과 채권 → 회수 계획 (AI 초안 미리 채움)
             got, why_ = plan_box(st, c, rec.get("회수 계획 초안") or {}, rem, off, names, f"{wid}-{k}",
-                                 cur.get("plan") if cur.get("plan_rem") == rem else None)
+                                 cur.get("plan") if cur.get("plan_rem") == rem else None, note=plan_note)
             new["plan"], new["plan_rem"], new["plan_why"] = got, rem, why_
         else:
             new["plan"], new["plan_rem"], new["plan_why"] = None, 0, ""
@@ -301,7 +304,9 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
             stt["open"] = nxt
             st.rerun()
         if blocked:
-            st.caption("보류는 해제 조건을, 회수 계획은 검사를 통과해야 확인됩니다.")
+            st.caption("장기 계획(3회차 초과) 사유를 적어야 확인됩니다." if plan_note.get("need_why") and ch != "보류" else
+                       "보류 해제 조건을 적어야 확인됩니다." if ch == "보류" else
+                       "회수 계획이 검사를 통과해야 확인됩니다 (위 표 아래 안내 참고).")
         return
 
     # ---------------- 요약 목록
