@@ -95,7 +95,7 @@ def group_rows(infos: list[dict]) -> tuple[list[dict], int, int]:
 def group_list(st, infos: list[dict], open_fn, won_fn) -> None:
     """12/01 관련자 그룹 상신(영업지원팀): 그룹 목록 → 그룹 상세(건별 확인) → 상신. 여러 그룹이어도 한 화면."""
     rows, n_all, amt_all = group_rows(infos)
-    st.markdown(title_html("결재 › 관련자 그룹", "관련자 그룹 상신", [(f"그룹 {len(rows)}곳", "blu"), (f"{n_all}건 · {won_fn(amt_all)}", "gry")])
+    st.markdown(title_html("결재 › 전결 한도 초과", "전결 한도 초과 상신", [(f"{len(rows)}곳", "blu"), (f"{n_all}건 · {won_fn(amt_all)}", "gry")])
                 + '<div class="w-small" style="margin:-4px 0 8px">그룹마다 <b>열기</b> → 건별 확인 → 영업임원에게 상신. '
                   '합산이 전결 한도를 넘어 결정은 영업임원이 합니다.</div>', unsafe_allow_html=True)
     for x in rows:
@@ -103,7 +103,8 @@ def group_list(st, infos: list[dict], open_fn, won_fn) -> None:
             cc = st.columns([2.4, 1.6, 2.6, 1.6, 1.0], vertical_alignment="center")
             cc[0].markdown(f'<b>{_e(x["group"])}</b><div class="w-small">{_e(" · ".join(x.get("members", []))[:40])}</div>',
                            unsafe_allow_html=True)
-            cc[1].markdown(f'{won_fn(x["amt"])}<div class="w-small">{x["n"]}건 합산</div>', unsafe_allow_html=True)
+            cc[1].markdown(f'<span style="white-space:nowrap">{won_fn(x["amt"])}</span><div class="w-small">관련자 합산 {x["n"]}건 &gt; 200만원</div>',
+                           unsafe_allow_html=True)
             cc[2].markdown(risk_chips(x.get("kinds") or []) or '<span class="w-small">AI 확인할 점 없음</span>', unsafe_allow_html=True)
             cc[3].markdown(f'<span class="w-chip w-yel">AI 추천 {_e(x.get("rec") or "-")}</span>', unsafe_allow_html=True)
             if cc[4].button("열기", key=f"grp-open-{x['wid']}", type="primary"):
@@ -111,6 +112,7 @@ def group_list(st, infos: list[dict], open_fn, won_fn) -> None:
 
 
 BUNDLE = "__묶음__"
+LIST_COLS = [2.2, 3.4, 1.0]  # 12/02 건별 목록 줄: 대리점+금액 · AI 추천·위험·판정 · 버튼 (좁은 2단 탭에서도 겹치지 않게)
 
 
 def _check_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, flags_fn, won_fn) -> str:
@@ -169,11 +171,14 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                or sel_of(l["rebate_id"]) != PASS]
     bundle = [l for l in rows if l not in flagged] if len(rows) > 5 and not stt.get("unbundled") else []
     flagged = [l for l in rows if l not in bundle]
+    # 12/02 확인 필수 = AI가 짚은 건(위험 칩)·AI가 조건/보류를 추천한 건·사람이 처리를 바꾼 건. 나머지는 '보기'(선택)
+    must = {l["rebate_id"] for l in flagged if l["rebate_id"] in want2 or l["rebate_id"] in want3
+            or l["agency_id"] in finds or (ctx.get("kinds") or {}).get(l["agency_id"]) or sel_of(l["rebate_id"]) != PASS}
     submit_mode = bool(ctx.get("submit_mode"))  # 11/29 B안: 건별 확인이 곧 결재, 마지막 확인이 제출
     whys = stt.setdefault("why", {})
 
     def pending(but=None):
-        out = [l["rebate_id"] for l in flagged if l["rebate_id"] not in stt["ok"] and l["rebate_id"] != but]
+        out = [l["rebate_id"] for l in flagged if l["rebate_id"] in must and l["rebate_id"] not in stt["ok"] and l["rebate_id"] != but]
         return out + ([BUNDLE] if bundle and not stt.get("bundle_ok") and but != BUNDLE else [])
 
     def finish_label():
@@ -297,18 +302,21 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
             sel = sel_of(rid)
             f = finds.get(l["agency_id"])
             done = rid in stt["ok"]
+            need = rid in must
             with st.container(border=True):
-                cc = st.columns([2.6, 1.3, 3.2, 1.7, 1.0], vertical_alignment="center")
-                cc[0].markdown(label(l), unsafe_allow_html=True)
-                cc[1].markdown(won_fn(l["amount"]))
+                cc = st.columns(LIST_COLS, vertical_alignment="center")  # 12/02 좁아도 겹치지 않게 3칸
+                cc[0].markdown(label(l) + f'<div style="white-space:nowrap">{won_fn(l["amount"])}</div>', unsafe_allow_html=True)
                 kinds = (ctx.get("kinds") or {}).get(l["agency_id"]) or ([f.get("kind")] if f else [])
-                cc[2].markdown((risk_chips(kinds) + " " if kinds else "")  # 12/01 위험이 둘 이상이면 칩 모두
-                               + (flags_fn(evals.get(rid, {}).get("flags") or "") or '<span class="w-small">표시 없음</span>')
-                               + (' <span class="w-chip w-gry">부서 신호</span>' if dept_of.get(l["agency_id"]) else ""),
+                fl = flags_fn(evals.get(rid, {}).get("flags") or "")
+                cc[1].markdown(((f'<span class="w-chip w-grn">✓ {SHOW[sel]}</span> ' if done else
+                                 ('<span class="w-chip w-red">확인 필요</span> ' if need else "")
+                                 + f'<span class="w-chip {COLOR[sel]}">AI: {SHOW[sel]}</span> ')
+                                + (risk_chips(kinds) + " " if kinds else "")  # 12/01 위험이 둘 이상이면 칩 모두
+                                + ('<span class="w-chip w-gry">부서 신호</span>' if dept_of.get(l["agency_id"]) else "")
+                                + f'<div class="w-small">{_e(fl) if fl and fl != "정상" else "판정 표시 없음"}</div>'),
                                unsafe_allow_html=True)
-                cc[3].markdown(f'<span class="w-chip {COLOR[sel]}">{"✓ " + SHOW[sel] if done else "AI 추천 " + SHOW[sel]}</span>',
-                               unsafe_allow_html=True)
-                if cc[4].button("다시 확인" if done else "확인", key=f"itopen-{wid}-{rid}", type="secondary" if done else "primary"):
+                if cc[2].button(("다시 확인" if done else "확인") if need else ("다시 보기" if done else "보기"),
+                                key=f"itopen-{wid}-{rid}", type="primary" if need and not done else "secondary", width="stretch"):
                     stt["open"] = rid
                     st.rerun()
 
@@ -317,14 +325,13 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
         if bundle:
             tot = sum(int(l["amount"] or 0) for l in bundle)
             with st.container(border=True):
-                cc = st.columns([2.6, 1.3, 3.2, 1.7, 1.0], vertical_alignment="center")
-                cc[0].markdown(f'<b>나머지 {len(bundle)}곳</b><div class="w-small">AI 확인할 점 없음</div>', unsafe_allow_html=True)
-                cc[1].markdown(won_fn(tot))
-                cc[2].markdown('<span class="w-small">묶음으로 한 번에 확인 (풀어서 건별 처리 가능)</span>', unsafe_allow_html=True)
-                cc[3].markdown(f'<span class="w-chip w-grn">{"✓ " if stt.get("bundle_ok") else "AI 추천 "}{SHOW[PASS]}(묶음)</span>',
+                cc = st.columns(LIST_COLS, vertical_alignment="center")
+                cc[0].markdown(f'<b>나머지 {len(bundle)}곳</b><div style="white-space:nowrap">{won_fn(tot)}</div>', unsafe_allow_html=True)
+                cc[1].markdown(f'<span class="w-chip w-grn">{"✓ " if stt.get("bundle_ok") else "AI: "}{SHOW[PASS]}(묶음)</span>'
+                               '<div class="w-small">AI 확인할 점 없음 · 묶음으로 한 번에 확인 (풀어서 건별 처리 가능)</div>',
                                unsafe_allow_html=True)
-                if cc[4].button("다시 확인" if stt.get("bundle_ok") else "확인", key=f"itbundle-{wid}",
-                                type="secondary" if stt.get("bundle_ok") else "primary"):
+                if cc[2].button("다시 확인" if stt.get("bundle_ok") else "확인", key=f"itbundle-{wid}",
+                                type="secondary" if stt.get("bundle_ok") else "primary", width="stretch"):
                     stt["open"] = BUNDLE
                     st.rerun()
             if st.button("묶음 풀고 건별로 처리", key=f"itbsplitl-{wid}", type="tertiary"):  # 12/01 묶음 행 바로 아래
@@ -334,6 +341,11 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
             if st.button("다시 묶기 (AI가 짚지 않은 건)", key=f"itrebundle-{wid}"):
                 stt["unbundled"] = False
                 st.rerun()
+        left_ = pending()
+        st.markdown('<div class="w-small" style="margin-top:4px">'
+                    + (f'<b style="color:#b42318">확인 필요 {len(left_)}' + ("건(묶음 포함)" if BUNDLE in left_ else "건")
+                       + ' 남음</b> · 빨간 [확인] 건을 모두 확인해야 제출됩니다' if left_ else '확인 필요한 건을 모두 확인했습니다')
+                    + ' · 회색 [보기] 건은 그룹(전체) 결정이 그대로 적용됩니다(선택)</div>', unsafe_allow_html=True)
         if submit_mode:
             left = pending()
             if left:
@@ -342,7 +354,9 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
             elif st.button(f"결재 완료 ({len(rows)}건 제출) →", type="primary", key=f"itfinl-{wid}", width="stretch"):
                 stt["submit"] = True
                 st.rerun()
-    stt["all_ok"] = all(l["rebate_id"] in stt["ok"] for l in flagged) and (not bundle or bool(stt.get("bundle_ok")))
+    stt["all_ok"] = (all(l["rebate_id"] in stt["ok"] for l in flagged if l["rebate_id"] in must)
+                     and (not bundle or bool(stt.get("bundle_ok"))))
+    stt["left_n"] = len(pending())
     hold = [r["rebate_id"] for r in rows if sel_of(r["rebate_id"]) == HOLD]
     reject = [r["rebate_id"] for r in rows if sel_of(r["rebate_id"]) == REJ]
     cond = {r["rebate_id"]: want2[r["rebate_id"]] for r in rows if sel_of(r["rebate_id"]) == COND}

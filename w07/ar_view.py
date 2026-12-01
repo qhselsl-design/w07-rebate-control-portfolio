@@ -373,7 +373,7 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
                 f'AI {_e(row["status"])}</span></div>'
                 f'<div class="w-small" style="margin:-4px 0 8px">{head} · 기한 {w["due_date"]} · 상계는 채권 파일 잔액 기준 · 상계액은 송금에서 빠짐</div>',
                 unsafe_allow_html=True)
-    COLS = [2.8, 1.4, 2.8, 1.8, 1.0]
+    COLS = [2.2, 3.4, 1.0]  # 12/02 결재 목록과 같은 3칸
 
     def row_(c, tag):
         k = c["단위"]
@@ -381,14 +381,14 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
         done = k in stt["ok"]
         with st.container(border=True):
             cc = st.columns(COLS, vertical_alignment="center")
-            cc[0].markdown(_unit_title(c, names), unsafe_allow_html=True)
-            cc[1].markdown(f'{_man(c["장려금"])}원<div class="w-small">90일 초과 {_man(c["90일 초과 잔액"])}</div>', unsafe_allow_html=True)
-            cc[2].markdown(" ".join(f'<span class="w-chip w-yel">{_e(x)}</span>' for x in _why(c))
-                           or '<span class="w-small">예외 없음</span>', unsafe_allow_html=True)
+            cc[0].markdown(_unit_title(c, names) + f'<div style="white-space:nowrap">{_man(c["장려금"])}원 '
+                           f'<span class="w-small">· 90일 초과 {_man(c["90일 초과 잔액"])}</span></div>', unsafe_allow_html=True)
             lab = _plan_text(sel)
-            cc[3].markdown(f'<span class="w-chip w-grn">✓ {_e(lab)}</span>' if done
-                           else f'<span class="w-chip w-yel">AI 추천 {_e(lab)}</span>', unsafe_allow_html=True)
-            if cc[4].button("다시 확인" if done else "확인", key=f"aropen-{wid}-{k}-{tag}", type="secondary" if done else "primary"):
+            cc[1].markdown((f'<span class="w-chip w-grn">✓ {_e(lab)}</span> ' if done else f'<span class="w-chip w-yel">AI: {_e(lab)}</span> ')
+                           + (" ".join(f'<span class="w-chip w-yel">{_e(x)}</span>' for x in _why(c))
+                              or '<span class="w-small">예외 없음</span>'), unsafe_allow_html=True)
+            if cc[2].button("다시 확인" if done else "확인", key=f"aropen-{wid}-{k}-{tag}", type="secondary" if done else "primary",
+                            width="stretch"):
                 stt["open"] = k
                 st.rerun()
 
@@ -397,11 +397,11 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
     if rest:
         with st.container(border=True):
             cc = st.columns(COLS, vertical_alignment="center")
-            cc[0].markdown(f'<b>나머지 {len(rest)}단위</b><div class="w-small">예외 없음</div>', unsafe_allow_html=True)
-            cc[1].markdown(f'{_man(sum(c["장려금"] for c in rest))}원', unsafe_allow_html=True)
-            cc[2].markdown('<span class="w-small">AI 추천대로 묶어서 제출 (펼쳐서 건별로 바꿀 수 있음)</span>', unsafe_allow_html=True)
-            cc[3].markdown('<span class="w-chip w-grn">AI 추천 전액 상계(묶음)</span>', unsafe_allow_html=True)
-            if cc[4].button("접기" if stt.get("rest_open") else "펼치기", key=f"arrest-{wid}"):
+            cc[0].markdown(f'<b>나머지 {len(rest)}단위</b><div style="white-space:nowrap">{_man(sum(c["장려금"] for c in rest))}원</div>',
+                           unsafe_allow_html=True)
+            cc[1].markdown('<span class="w-chip w-grn">AI: 전액 상계(묶음)</span>'
+                           '<div class="w-small">예외 없음 · AI 추천대로 묶어서 제출 (펼쳐서 건별로 바꿀 수 있음)</div>', unsafe_allow_html=True)
+            if cc[2].button("접기" if stt.get("rest_open") else "펼치기", key=f"arrest-{wid}"):
                 stt["rest_open"] = not stt.get("rest_open")
                 st.rerun()
         if stt.get("rest_open"):

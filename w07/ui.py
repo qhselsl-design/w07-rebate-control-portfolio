@@ -159,6 +159,10 @@ body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topba
 [class*="st-key-decide-"] .w-tile { padding:8px 10px; }
 [class*="st-key-decide-"] .w-tnum { font-size:clamp(1rem, 15cqi, 1.45rem); }
 [class*="st-key-decide-"] button p { white-space:normal; word-break:keep-all; }
+[class*="st-key-itopen-"] button, [class*="st-key-aropen-"] button, [class*="st-key-itbundle-"] button, [class*="st-key-arrest-"] button {
+  min-width:64px; padding-left:6px; padding-right:6px; }
+[class*="st-key-itopen-"] button p, [class*="st-key-aropen-"] button p, [class*="st-key-itbundle-"] button p, [class*="st-key-arrest-"] button p {
+  white-space:nowrap; }
 .w-head .w-title { font-size:1.9rem !important; font-weight:800; color:#0F172A; letter-spacing:-0.5px; }
 .v-crumb { font-size:0.85rem; color:#64748B; margin:6px 0 2px; }
 .v-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin:0 0 14px; }
@@ -322,8 +326,21 @@ def readable(text: str) -> str:
 
 
 def name(w) -> str:
-    """작업 이름 (목록·선택 상자용). 11/24: 작업 번호는 화면에서 뺐다(이력·표에는 남음)."""
-    return readable(w["title"])
+    """작업 이름 (목록·선택 상자용). 11/24: 작업 번호는 화면에서 뺐다(이력·표에는 남음).
+    12/02 영업임원에게 가는 결재는 '전결 한도 초과 상신/결재'(이유는 월 200만원 초과 M2, 관련자 그룹은 합산 방법 M3)."""
+    t = readable(w["title"])
+    if w["kind"] == WorkKind.승인:
+        t = re.sub(r"영업임원 (재)?승인 \((\d+건)\)",
+                   lambda m: ("전결 한도 초과 " + ("재" if m.group(1) else "")
+                              + ("상신" if detail(w).get("단계") == "상신" else "결재") + f" ({m.group(2)})"), t)
+    return t
+
+
+def limit_chip(group_sum: int | None, amount: int, limit: int = 2_000_000) -> str:
+    """12/02 영업임원에게 간 이유 칩: '관련자 합산 389만원 > 200만원' 또는 '단독 ○○○만원 > 200만원'."""
+    if group_sum:
+        return f"관련자 합산 {man(group_sum)} > {man(limit)}"
+    return f"단독 {man(amount)} > {man(limit)}"
 
 
 def ref_label(w, names: dict | None = None) -> str:
@@ -347,7 +364,8 @@ def short_title(w, names: dict | None = None) -> str:
     month = re.search(r"20\d\d-(\d\d)", w["title"] or "")
     mon = f"{int(month.group(1))}월 " if month else ""
     if kind == WorkKind.승인:
-        what = "정상 일괄 승인" if "정상 일괄" in w["title"] else "예외 승인" if "예외" in w["title"] else "임원 승인"
+        what = ("정상 일괄 승인" if "정상 일괄" in w["title"] else "예외 승인" if "예외" in w["title"]
+                else "한도 초과 상신" if d.get("단계") == "상신" else "한도 초과 결재")
         if "재승인" in w["title"]:
             what = what.replace("승인", "재승인")
         g = re.search(r"G-\d+", w["title"] or "")

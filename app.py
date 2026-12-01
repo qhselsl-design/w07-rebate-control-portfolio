@@ -525,7 +525,7 @@ if page == PAGES[0]:
         for w in opened:
             n_, amt_ = work_amount(s, w["work_id"])
             r = ai_of(s, w["work_id"])
-            rows.append({"작업": w["work_id"], "제목": ui.readable(w["title"]), "담당": w["assignee"], "금액": ui.man(amt_), "_amt": amt_,
+            rows.append({"작업": w["work_id"], "제목": ui.name(w), "담당": w["assignee"], "금액": ui.man(amt_), "_amt": amt_,
                          "기한": w["due_date"], "D-day": dday(w["due_date"], today), "상태": w["status"],
                          "추천": ((("규칙 " if r["source"] == "시스템 규칙" else "AI ") + r["recommendation"]) if r else ""),
                          "AI 신뢰도": ("-" if r["source"] == "시스템 규칙" else f"사실 {r['fact_conf']} · 권고 {r['rec_conf']}") if r else ""})
@@ -561,7 +561,7 @@ elif page == PAGES[1] and top == "소명" and not st.session_state.get("iq_revie
         qs_ = d_.get("questions", [])
         with st.container(border=True):
             cc = st.columns([3.6, 1.6, 1.4, 1.4, 1.2], vertical_alignment="center")
-            cc[0].markdown(f'<b>{ui.esc(ui.readable(w_["title"]))}</b>'
+            cc[0].markdown(f'<b>{ui.esc(ui.name(w_))}</b>'
                            + (f'<div class="w-small">조건부 승인 조건 포함 ({ui.esc(cond_of_iq(s, w_["work_id"]))})</div>'
                               if cond_of_iq(s, w_["work_id"]) else ""), unsafe_allow_html=True)
             cc[1].markdown(f'<div class="w-small">질문</div>{len(qs_)}개 · 답함 {sum(q["status"] == "답함" for q in qs_)}',
@@ -658,7 +658,7 @@ elif page == PAGES[1]:
         item_view.group_list(st, _infos, lambda wid_: go(PAGES[1], work=wid_, grp_pick=wid_), ui.won)
         st.stop()
     if st.session_state.get("grp_pick") == wid and is_open and d.get("단계") == "상신":
-        if back_slot.button("← 관련자 그룹 목록", key=f"grp-back-{wid}"):
+        if back_slot.button("← 전결 한도 초과 상신 목록", key=f"grp-back-{wid}"):
             go(PAGES[1], work=wid, grp_pick=None)
 
     if d.get("이해충돌") and is_open:  # 사후검토: 상신 부서가 1~5월 전결 부서라는 표시 (G36 보완책 ④)
@@ -733,12 +733,33 @@ elif page == PAGES[1]:
             _chips.append((f"상신 {str(d['상신일'])[5:]} {config.TEAM_SALES_SUPPORT}", "gry"))
         if sub_wait:
             _chips = [("상신 완료", "grn"), (f"{w['assignee']} 결재 대기", "yel")]
+        if final_approver(w) != config.TEAM_SALES_SUPPORT:  # 12/02 영업임원에게 간 이유 (월 200만원 초과 M2)
+            _ev0 = evals[lines[0]["rebate_id"]] if lines else {}
+            _chips.insert(0, (ui.limit_chip(_ev0["group_sum"] if one_grp else None, amt), "red"))
         head_slot.markdown(item_view.title_html(
-            "결재 › " + (f"관련자 그룹 › {grp_id}" if one_grp else "정상 결재" if "정상" in w["title"] else "결재"),
-            ui.readable(w["title"]), _chips), unsafe_allow_html=True)
+            "결재 › " + ("전결 한도 초과" if final_approver(w) != config.TEAM_SALES_SUPPORT else "정상 결재" if "정상" in w["title"] else "결재"),
+            ui.name(w), _chips), unsafe_allow_html=True)
     if two:
         (t_ai, t_fact, t_rf, t_items, t_doc), R_box = item_view.two_col(
             st, wid, ["AI 브리핑", "관계 근거", "장려금 증감", f"건별 처리 {n}", "문서"])
+        # 12/02 AI 브리핑 맨 위: 확인이 필요한 건(AI가 짚은 건)과 이유 · 이름을 누르면 그 건 2단 화면
+        _pts = [x_ for x_ in (json.loads(pt_row["findings_json"] or "[]") if pt_row and pt_row["status"] in ("AI", "저장한 답") else [])]
+        _rid_of = {l_["agency_id"]: l_["rebate_id"] for l_ in lines}
+        _need = {}
+        for f_ in _pts:
+            if f_.get("agency") in _rid_of and f_["agency"] not in _need:
+                _need[f_["agency"]] = f_
+        with t_ai.container(border=True):
+            st.markdown(f'<b>확인이 필요한 건 {len(_need)}건</b> <span class="w-small">AI가 짚은 건 · 나머지는 그룹 결정이 그대로 적용</span>'
+                        if _need else '<b>확인이 필요한 건 없음</b> <span class="w-small">AI가 짚은 건이 없어 그룹 결정이 모든 건에 적용</span>',
+                        unsafe_allow_html=True)
+            for a_, f_ in _need.items():
+                c1_, c2_ = st.columns([1.3, 4], vertical_alignment="center")
+                if c1_.button(ag_names.get(a_, a_), key=f"need-{wid}-{a_}", width="stretch"):
+                    st.session_state.setdefault(f"itst-{wid}", {"open": None, "sel": {}, "ok": []})["open"] = _rid_of[a_]
+                    st.rerun()
+                c2_.markdown(f'{ui.risk_chip(f_.get("kind"), False)} <span class="w-small">{ui.esc(f_.get("point", ""))[:90]}</span>',
+                             unsafe_allow_html=True)
         from w07 import rollforward as _rf2
         t_rf.markdown(_rf2.mini_html(sorted({l_["agency_id"] for l_ in lines}), ("장려금", "채권"),
                                      f'{ui.glabel(grp_id)} 장려금·채권 증감 (1~6월, 천원)'), unsafe_allow_html=True)
@@ -755,7 +776,7 @@ elif page == PAGES[1]:
         for i_ in final.get("items", []):
             f_cnt[i_["stage"]] = f_cnt.get(i_["stage"], 0) + 1
         head_slot.markdown(item_view.header_html(
-            ui.readable(w["title"]) + ("" if is_open else " — 결재 완료"),
+            ui.name(w) + ("" if is_open else " — 결재 완료"),
             [("결재 대상", f"{n}건", f"{amt:,.0f}원"),
              ("시스템 규칙 추천", j["recommendation"], " · ".join(ui.rule_short(x) for x in ui.rule_situation(facts))[:60]),
              ("AI 최종 추천", "건별 처리" if f_cnt and (final.get("decision") or "") in ("승인", "상신") else (final.get("decision") or "-"),
@@ -818,7 +839,7 @@ elif page == PAGES[1]:
                    f"담당 {w['assignee']}"),
                   ("AI 추천", rec_, "추천만 · 결정은 사람")])
     if head_:
-        head_slot.markdown(item_view.header_html(ui.readable(w["title"]) + ("" if is_open else " — 처리 완료"), head_[4],
+        head_slot.markdown(item_view.header_html(ui.name(w) + ("" if is_open else " — 처리 완료"), head_[4],
                                           crumb=head_[0], steps=head_[1], box=head_[2], note=head_[3]), unsafe_allow_html=True)
         if kind == WorkKind.사후검토 and d.get("members"):  # 11/29 사후검토 대상 그룹의 장려금·채권 증감
             from w07 import rollforward
@@ -879,7 +900,7 @@ elif page == PAGES[1]:
         if back_slot.button("← 소명 요청 목록", key=f"iq-list-{wid}"):
             go(PAGES[1], iq_pick=None)
     if kind == WorkKind.소명요청 and d.get("questions") and not iq_hide:  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
-        item_view.reply_panel(st, ui.readable(w["title"]), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
+        item_view.reply_panel(st, ui.name(w), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
     _items_out = st.container()  # 12/02 건 상세(2단)를 열면 그것만 보이고 결정 상자는 그린 뒤 비운다
     _dec_slot = st.empty()  # 11/29 소명 요청 탭에서는 결정 상자를 그린 뒤 비운다 (회신 검토 단계에서만 보임)
     hide_dec = iq_hide or sub_wait or it_open  # 12/01 상신 완료 요약 화면도 결정 상자 없음
@@ -1379,8 +1400,9 @@ elif page == PAGES[1]:
                 if differs and not note.strip():
                     why_blocked.append(f"{rec_name}과 다르게 고르면 사유가 필요합니다")
                 if not ack:
-                    why_blocked.append("'건별 처리' 탭에서 모든 건의 확인을 누르세요" if two
-                                       else "위 건별 처리에서 모든 건(묶음 포함)의 확인을 누르세요")
+                    _ln = st.session_state.get(f"itst-{wid}", {}).get("left_n")
+                    why_blocked.append((f"확인 필요 {_ln}건 남음" if _ln else "확인 필요한 건이 남음")
+                                       + (" ('건별 처리' 탭의 빨간 [확인])" if two else " (위 건별 처리의 빨간 [확인])"))
                 if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
                     why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
                 if decision and ui.key(decision) == "조건부승인" and not condition:
@@ -1802,7 +1824,7 @@ elif page == PAGES[10]:
         r_ = ai_of(s, _pick)
         j_ = json.loads(r_["raw_json"]) if r_ else {}
         if d_.get("questions"):
-            item_view.reply_panel(st, ui.readable(w_["title"]), d_, {i["id"]: i for i in (j_ or {}).get("items", [])},
+            item_view.reply_panel(st, ui.name(w_), d_, {i["id"]: i for i in (j_ or {}).get("items", [])},
                                   attachments.display, crumb="")  # 12/01 경로는 위 '소명 › 소명 완료' 하나만
         lines_ = s.q("SELECT l.rebate_id, c.agency_id, c.amount, c.status FROM work_claim l JOIN claim c ON c.rebate_id=l.rebate_id "
                      "WHERE l.work_id=? ORDER BY l.rebate_id", (_pick,))

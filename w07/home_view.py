@@ -35,7 +35,7 @@ def _what(w, d: dict) -> tuple[str, str]:
     if "정상" in t:
         return "정상 일괄 결재", "묶음 승인"
     if d.get("단계") in ("상신", "승인") or "영업임원" in t:
-        return "그룹 결재 · 권한 상향", "상신 → 영업임원 승인" if d.get("단계") == "상신" else "영업임원 승인"
+        return "전결 한도 초과 결재", "상신 → 영업임원 결재" if d.get("단계") == "상신" else "영업임원 결재"
     return "예외 결재", "예외 승인"
 
 
