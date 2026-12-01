@@ -749,7 +749,9 @@ elif page == PAGES[1]:
         for f_ in _pts:
             if f_.get("agency") in _rid_of and f_["agency"] not in _need:
                 _need[f_["agency"]] = f_
-        with t_ai.container(border=True):
+        _ai_main, _need_slot = t_ai.container(), t_ai.container()  # 12/02 AI 브리핑 카드 먼저, 그 아래 '확인이 필요한 건'
+        t_ai = _ai_main  # 아래에서 AI 브리핑 탭에 쓰는 글은 모두 위 칸으로
+        with _need_slot.container(border=True):
             st.markdown(f'<b>확인이 필요한 건 {len(_need)}건</b> <span class="w-small">AI가 짚은 건 · 나머지는 그룹 결정이 그대로 적용</span>'
                         if _need else '<b>확인이 필요한 건 없음</b> <span class="w-small">AI가 짚은 건이 없어 그룹 결정이 모든 건에 적용</span>',
                         unsafe_allow_html=True)
