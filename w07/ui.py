@@ -124,7 +124,7 @@ body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topba
 }
 /* 12/01 결정 화면 틀: 왼쪽 = 읽을 것(탭), 오른쪽 = 할 것(스크롤해도 따라오는 고정 결정 칸, key 'decide-…') */
 [data-testid="stColumn"]:has(> div > [class*="st-key-decide-"]), [data-testid="stColumn"]:has([class*="st-key-decide-"]) {
-  position:sticky; top:80px; align-self:flex-start; max-height:calc(100vh - 96px); overflow-y:auto; }
+  align-self:flex-start; }  /* 12/02 결정 칸 자체 스크롤·고정 없앰: 내용이 다 보이고 페이지와 함께 내려감 */
 [class*="st-key-decide-"] { background:#fff; }
 .w-dhd { display:flex; align-items:center; gap:8px; font-weight:700; font-size:1.05rem; margin-bottom:4px; }
 .w-brief { border:1px solid #E5E7EB; border-radius:10px; padding:12px 14px; margin-bottom:10px; background:#fff; }
