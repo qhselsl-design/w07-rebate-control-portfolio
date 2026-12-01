@@ -599,7 +599,8 @@ elif page == PAGES[1]:
             st.session_state.work = wid
             st.rerun()
     back_slot = st.container()  # 12/01 '← 소명 요청 목록'을 맨 위에
-    head_slot = st.container()  # 11/29 영상 틀: 경로·제목·요약은 작업 고르기 바로 아래(뒤에서 채움)
+    _head_ph = st.empty()  # 12/02 건 상세(2단)를 열면 머리 요약을 비운다
+    head_slot = _head_ph.container()  # 11/29 영상 틀: 경로·제목·요약은 작업 고르기 바로 아래(뒤에서 채움)
     w = s.work(wid)
     d = json.loads(w["detail"])
     kind = WorkKind(w["kind"])
@@ -687,7 +688,13 @@ elif page == PAGES[1]:
         rec_name = "AI 최종 추천"
     # 12/01 결정 화면 틀: 왼쪽 = 읽을 것(탭), 오른쪽 = 할 것(고정 결정 칸). 상신을 마친 영업지원팀은 '상신 완료' 요약만
     sub_wait = kind == WorkKind.승인 and is_open and stage == "승인" and role != w["assignee"]
-    two = kind == WorkKind.승인 and is_open and bool(j) and not sub_wait
+    # 12/01 수정: 2단 목록 화면은 영업임원 결재만. 영업지원팀 결재(정상·예외·그룹 상신)는 건별 목록 → 건별 결재 화면(그 안이 2단)
+    # 12/02 모든 결재(정상·예외·상신·영업임원 승인·그룹): 첫 화면 = 결재 요약 + 건별 처리 목록, 확인을 누르면 건 상세 2단
+    two = False
+    it_open = (kind == WorkKind.승인 and is_open and not sub_wait
+               and bool((st.session_state.get(f"itst-{wid}") or {}).get("open")))  # 건 상세(2단)가 열림
+    ar_det = (kind == WorkKind.채권협의 and is_open
+              and bool((st.session_state.get(f"arst-{wid}") or {}).get("open")))
     grp_id = next((evals[l_["rebate_id"]]["group_id"] for l_ in lines if evals[l_["rebate_id"]]["group_id"]), None)
     one_grp = bool(grp_id) and len({evals[l_["rebate_id"]]["group_id"] or "" for l_ in lines}) == 1
     t_ai = t_fact = t_items = t_doc = R_box = None
@@ -738,7 +745,7 @@ elif page == PAGES[1]:
                                        + " <span class='w-small'>· 소명으로 확인된 위험은 판정 표시는 남기고 남은 위험에서 뺌</span></div>"),
                                unsafe_allow_html=True)
         g_members = sorted({l_["agency_id"] for l_ in lines})
-        if len(g_members) > 1 and any(evals[l_["rebate_id"]]["group_id"] for l_ in lines):  # 11/29 영상 06: 관련자 그룹 근거
+        if len(g_members) > 1 and any(evals[l_["rebate_id"]]["group_id"] for l_ in lines) and not it_open:  # 11/29 영상 06: 관련자 그룹 근거
             if t_fact is not None:
                 t_fact.markdown(ui.sec("왜 한 그룹인가", "대표자·정산계좌·주소가 같은지 · 그룹 월 합산"), unsafe_allow_html=True)
             item_view.group_panel(t_fact or st, s, g_members, {a_.agency_id: a_ for a_ in sorted(
@@ -842,8 +849,11 @@ elif page == PAGES[1]:
             go(PAGES[1], iq_pick=None)
     if kind == WorkKind.소명요청 and d.get("questions") and not iq_hide:  # 11/29 시연 영상 11: 회신 요약 · 질문별 대조
         item_view.reply_panel(st, ui.readable(w["title"]), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
+    _items_out = st.container()  # 12/02 건 상세(2단)를 열면 그것만 보이고 결정 상자는 그린 뒤 비운다
     _dec_slot = st.empty()  # 11/29 소명 요청 탭에서는 결정 상자를 그린 뒤 비운다 (회신 검토 단계에서만 보임)
-    hide_dec = iq_hide or sub_wait  # 12/01 상신 완료 요약 화면도 결정 상자 없음
+    hide_dec = iq_hide or sub_wait or it_open  # 12/01 상신 완료 요약 화면도 결정 상자 없음
+    if it_open or ar_det:
+        _head_ph.empty()
     ar_open = kind == WorkKind.채권협의 and is_open and d.get("단계") != "확인 대기"  # 12/01 채권 검토는 ar_view가 2단으로 그림
     with (_dec_slot.container() if hide_dec else R_box if two else st.container(border=not ar_open)):
         # 결정하면 어떻게 되는지는 열린 작업이면 선택지 바로 아래에서 보여 준다
@@ -853,7 +863,8 @@ elif page == PAGES[1]:
         elif is_open and not ar_open:  # 11/29: 결정 뒤에는 질문 대신 '결정을 제출했습니다' 화면(영상 05)
             st.markdown(f'<div class="w-q">{ui.esc(q)}</div>', unsafe_allow_html=True)
         # 11/29: 승인 결재는 질문 바로 아래에 건별 처리(확인 → 다음 화면에서 결정), 그 아래 근거를 한 칸으로 접어 둔다
-        items_slot = t_items if two else st.container() if kind == WorkKind.승인 and is_open else None
+        items_slot = (_items_out if it_open else t_items if two else st.container() if kind == WorkKind.승인 and is_open
+                      else None)
         evid_slot = t_fact if two else st.container() if kind == WorkKind.승인 else None
         merged = None
         if j:
@@ -1118,13 +1129,13 @@ elif page == PAGES[1]:
             want1 = [i for i in f_items if i["stage"] == 1]
             f_dec = "상신" if stage == "상신" else final.get("decision") or None  # 12/01 상신 단계는 늘 '상신' 미리 선택
             f_idx = next((k for k, c in enumerate(choices) if f_dec and ui.key(c) == ui.key(f_dec)), None)
-            if f_idx is None and (kind in (WorkKind.소명요청, WorkKind.사후검토) or two):  # 12/01 선택지 하나 또는 AI(규칙) 추천을 미리 선택
+            if f_idx is None and kind in (WorkKind.소명요청, WorkKind.사후검토, WorkKind.승인):  # 12/01 선택지 하나 또는 AI(규칙) 추천을 미리 선택
                 _ai = (j or {}).get("recommendation") if r else None
                 f_idx = (0 if len(choices) == 1 else
                          next((k for k, c in enumerate(choices) if _ai and ui.key(c) == ui.key(_ai)), None))
             normal_batch = (kind == WorkKind.승인 and stage != "상신"  # 11/29 B안: 정상 일괄·영업지원팀 예외는 건별 확인 뒤 결재
                             and any(x_ in w["title"] for x_ in ("정상 일괄", "영업지원팀 예외")))
-            auto_submit = normal_batch and not two  # 12/01 두 단 화면에서는 건별 확인을 다 해도 '결재 완료'를 직접 눌러야 결재
+            auto_submit = False  # 12/01 건별 확인을 다 해도 '결재 완료'를 직접 눌러야 결재
             if normal_batch:
                 decision = choices[f_idx] if f_idx is not None else ("승인" if "승인" in choices else None)
             else:
@@ -1188,24 +1199,8 @@ elif page == PAGES[1]:
                     from w07 import rollforward
                     t_fact.markdown(rollforward.mini_html(sorted({l_["agency_id"] for l_ in lines}), ("장려금",),
                                                           f'{ui.glabel(grp_id)} 장려금 증감 (1~6월, 천원)'), unsafe_allow_html=True)
-                if not two:
-                    with (items_slot if items_slot is not None else st.container()):
-                        st.markdown(
-                            f'<div class="w-card"><div class="w-card-hd"><b>그룹 확인 — 장려금 {len(lines)}건을 한 번에</b>'
-                            f'<span class="w-small">관련자 그룹은 합산 기준이라 그룹 전체를 한 번에 결정 · 결정은 {len(lines)}건에 같이 적용</span></div>'
-                            + (f'<div class="w-ai" style="margin:0 0 10px"><b>AI 최종 추천: {ui.esc("조건부 승인" if g_dec == "조건부승인" else g_dec)}</b>'
-                               f'<div class="w-small">{ui.esc(final.get("why") or "")}</div></div>' if g_dec else "")
-                            + f'<table class="v-tbl" style="word-break:keep-all"><tr><th style="width:16%">대리점</th>'  # 12/01 단어 중간 줄바꿈 없게
-                              f'<th style="text-align:right;width:12%">장려금</th><th style="width:18%">시스템 판정</th>'
-                              f'<th style="width:27%">AI 확인할 점</th><th>부서 신호</th></tr>{rows_g}</table>'
-                            + (f'<div class="w-small" style="margin-top:8px"><b>그룹 전체 부서 신호</b></div><ul>{grp_rows}</ul>' if grp_rows else "")
-                            + '</div>', unsafe_allow_html=True)
-                        from w07 import rollforward  # 11/29 그룹(구성원 합)의 장려금 증감
-                        st.markdown(rollforward.mini_html(sorted({l_["agency_id"] for l_ in lines}), ("장려금",),
-                                                          f'{ui.glabel(evals[lines[0]["rebate_id"]]["group_id"])} 장려금 증감 (1~6월, 천원)'),
-                                    unsafe_allow_html=True)
-            if (kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류")
-                    and not group_mode):
+                # 12/02 그룹 표는 건별 처리 목록으로 (그룹 결정이 세 건에 같이 적용 · 건별 처리 선택지는 '그룹 결정대로' 하나)
+            if kind in (WorkKind.승인, WorkKind.채권협의) and decision and decision not in ("반려", "보류"):
                 # 11/29: 건별 처리는 요약 목록 → 건 선택 → 상세 화면 (w07/item_view.py, 채권 검토와 같은 틀)
                 no_hold = {r for r, x in d.get("불인정", {}).items() if x.get("정보변경")}  # G40: 재소명 불가
                 finds = ({f_["agency"]: f_ for f_ in json.loads(pt_row["findings_json"] or "[]")}
@@ -1230,18 +1225,21 @@ elif page == PAGES[1]:
                 for i_ in f_items:
                     if i_.get("agency") and i_.get("kind"):
                         kinds_.setdefault(i_["agency"], []).append(i_["kind"])
-                grp_sub = bool(two and stage == "상신" and one_grp)  # 12/01 관련자 그룹 상신: 건별 확인 뒤 상신
-                ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_}
+                grp_sub = bool(stage == "상신" and one_grp)  # 12/01 관련자 그룹 상신: 건별 확인 뒤 상신
+                ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_,
+                        "group": group_mode}
+                if group_mode:  # 관련자 그룹은 합산 기준이라 건별 보류·조건·반려 없음
+                    no_hold = set(claim_ids)
                 with (items_slot if items_slot is not None else st.container()):
                     with st.container(border=True):
                         hold, reject, item_cond = item_view.render_items(
                             st, wid, lines, evals, ag_names, finds, want2, want3,
-                            allow_cond=kind == WorkKind.승인 and stage != "상신" and decision != "상신",
-                            allow_reject=kind == WorkKind.승인, no_hold=no_hold, flags_fn=ui.flags, won_fn=ui.won,
+                            allow_cond=kind == WorkKind.승인 and stage != "상신" and decision != "상신" and not group_mode,
+                            allow_reject=kind == WorkKind.승인 and not group_mode, no_hold=no_hold, flags_fn=ui.flags, won_fn=ui.won,
                             decision=decision, ctx=dict(ctx_, submit_mode=auto_submit, confirm=grp_sub))
             ack = True
             if kind == WorkKind.승인 and decision and (decision not in ("반려", "보류", "상신")
-                                                      or (decision == "상신" and two and one_grp)):
+                                                      or (decision == "상신" and one_grp)):
                 ack = st.session_state.get(f"itst-{wid}", {}).get("all_ok", True)  # 11/29 건별 확인(묶음 포함)을 모두 했는지
             if auto_submit:  # 11/29 B안(두 단 화면 밖에서만): 건별 확인이 곧 결재
                 stt_ = st.session_state.get(f"itst-{wid}", {})
@@ -1378,9 +1376,9 @@ elif page == PAGES[1]:
                         why_blocked.append(f"당시 경위를 {config.RISK_NOTE_MIN}자 이상 적으세요")
                 if why_blocked and decision:
                     st.caption(" · ".join(why_blocked))
-                go_label = ("확인하고 영업임원에게 상신 →" if decision == "상신" else
-                            f"확인하고 결재 완료 (그룹 {len(lines)}건) →" if group_mode else
-                            f"결재 완료 ({len(claim_ids)}건) →" if normal_batch else "결정 제출")
+                go_label = ("결정 제출 — 영업임원에게 상신 →" if decision == "상신" else  # 12/02 모든 결재 '결정 제출'
+                            f"결정 제출 (그룹 {len(lines)}건) →" if group_mode else
+                            f"결정 제출 ({len(claim_ids)}건) →" if kind == WorkKind.승인 else "결정 제출 →")
                 if st.button(go_label, type="primary", disabled=bool(why_blocked), key=f"go-{wid}"):
                     items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
                     if items and decision != "반려":

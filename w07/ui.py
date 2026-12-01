@@ -148,6 +148,17 @@ body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topba
 .w-card-hd b { color:#1E3A8A; font-size:1.15rem; }
 .w-tile, .w-stat { border-color:#E2E8F0; background:#FAFBFD; border-radius:10px; padding:12px 18px; }
 .w-tnum { font-size:1.8rem; font-weight:800; line-height:1.35; }
+/* 12/02 글자 잘림·줄바꿈: 요약 칸은 좁으면 다음 줄로 접고, 큰 숫자는 칸 폭에 맞춰 줄이고, 한글은 단어 중간에서 끊지 않는다 */
+.w-tiles { grid-template-columns:repeat(auto-fit, minmax(min(150px, 100%), 1fr)) !important; }
+.w-tile, .w-stat { min-width:0; container-type:inline-size; }
+.w-tnum { font-size:clamp(1.05rem, 15cqi, 1.8rem); word-break:keep-all; overflow-wrap:break-word; }
+.w-tile .w-small, .w-stat .s { overflow-wrap:break-word; }
+[data-testid="stMarkdownContainer"], .v-tbl td, .g-tbl td, .w-chip { word-break:keep-all; overflow-wrap:break-word; }
+[data-testid="stColumn"] { min-width:0; }
+[class*="st-key-decide-"] .w-tiles { grid-template-columns:repeat(auto-fit, minmax(128px, 1fr)) !important; gap:6px; }
+[class*="st-key-decide-"] .w-tile { padding:8px 10px; }
+[class*="st-key-decide-"] .w-tnum { font-size:clamp(1rem, 15cqi, 1.45rem); }
+[class*="st-key-decide-"] button p { white-space:normal; word-break:keep-all; }
 .w-head .w-title { font-size:1.9rem !important; font-weight:800; color:#0F172A; letter-spacing:-0.5px; }
 .v-crumb { font-size:0.85rem; color:#64748B; margin:6px 0 2px; }
 .v-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin:0 0 14px; }

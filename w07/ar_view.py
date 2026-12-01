@@ -367,39 +367,50 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
                         f' AI 추천 {_e(cur["ai"])} · 이력에 남음</div>', unsafe_allow_html=True)
         return
 
-    # ---------------- 채권 검토 요약 (목록) — 12/01 왼쪽 목록, 오른쪽 결정 요약·회수 계획 요약·검토 완료
-    L, R = st.columns([1.7, 1], gap="medium")
-    R = R.container(key=f"decide-ar-{wid}", border=True)
+    # ---------------- 채권 검토 요약 (목록) — 12/02 결재와 같은 틀: 질문 → 건별 처리 목록(확인) → 결정 확인 · 결정 제출
     head = (f'<b>재검토</b> — 보류 뒤 다시 정하는 단계입니다. 보류는 다시 고를 수 없습니다. 확인 결과: {_e(d.get("확인 결과", ""))}'
             if stage == "재검토" else
-            "대리점별(관련자 그룹은 그룹 한 번)로 정합니다. 건을 열어 상세를 보고 결정하세요. 결정은 AI 추천으로 미리 채워져 있습니다.")
-    L.markdown(f'<div class="w-ai">{head}<div class="w-small">기한 {w["due_date"]} · 상계는 채권 파일 잔액 기준 · '
-               f'상계액은 송금에서 빠짐 · AI {_e(row["status"])}</div></div>', unsafe_allow_html=True)
+            "대리점별(관련자 그룹은 그룹 한 번)로 정합니다. 건마다 <b>확인</b>을 눌러 상세를 보고 결정하세요. 결정은 AI 추천으로 미리 채워져 있습니다.")
+    n_ok = sum(1 for c in important if c["단위"] in stt["ok"])
+    st.markdown(f'<div class="w-q">{len(cards)}단위 장려금을 연체 채권과 상계하고 지급할까요?</div>'
+                f'<div class="v-sec" style="margin-top:6px"><b>건별 처리</b><span>{len(cards)}단위 · 확인 {n_ok}/{len(important)} (확인할 곳) · '
+                f'AI {_e(row["status"])}</span></div>'
+                f'<div class="w-small" style="margin:-4px 0 8px">{head} · 기한 {w["due_date"]} · 상계는 채권 파일 잔액 기준 · 상계액은 송금에서 빠짐</div>',
+                unsafe_allow_html=True)
+    COLS = [2.8, 1.4, 2.8, 1.8, 1.0]
 
-    def row_(box, c, tag):
+    def row_(c, tag):
         k = c["단위"]
         sel = sel_of(c)
-        cc = box.columns([3, 1.3, 1.3, 2.6, 1.7, 0.9], vertical_alignment="center")
-        cc[0].markdown(_unit_title(c, names), unsafe_allow_html=True)
-        cc[1].markdown(f'<span class="w-small">장려금</span><br>{_man(c["장려금"])}', unsafe_allow_html=True)
-        cc[2].markdown(f'<span class="w-small">90일 초과</span><br>{_man(c["90일 초과 잔액"])}', unsafe_allow_html=True)
-        cc[3].markdown(" ".join(f'<span class="w-chip w-yel">{_e(x)}</span>' for x in _why(c))
-                       or '<span class="w-small">예외 없음</span>', unsafe_allow_html=True)
-        lab = _plan_text(sel)
-        cc[4].markdown(f'<span class="w-chip w-grn">✓ {_e(lab)}</span>' if k in stt["ok"]
-                       else f'<span class="w-small">AI 추천</span><br>{_e(lab)}', unsafe_allow_html=True)
-        if cc[5].button("열기", key=f"aropen-{wid}-{k}-{tag}"):
-            stt["open"] = k
-            st.rerun()
+        done = k in stt["ok"]
+        with st.container(border=True):
+            cc = st.columns(COLS, vertical_alignment="center")
+            cc[0].markdown(_unit_title(c, names), unsafe_allow_html=True)
+            cc[1].markdown(f'{_man(c["장려금"])}원<div class="w-small">90일 초과 {_man(c["90일 초과 잔액"])}</div>', unsafe_allow_html=True)
+            cc[2].markdown(" ".join(f'<span class="w-chip w-yel">{_e(x)}</span>' for x in _why(c))
+                           or '<span class="w-small">예외 없음</span>', unsafe_allow_html=True)
+            lab = _plan_text(sel)
+            cc[3].markdown(f'<span class="w-chip w-grn">✓ {_e(lab)}</span>' if done
+                           else f'<span class="w-chip w-yel">AI 추천 {_e(lab)}</span>', unsafe_allow_html=True)
+            if cc[4].button("다시 확인" if done else "확인", key=f"aropen-{wid}-{k}-{tag}", type="secondary" if done else "primary"):
+                stt["open"] = k
+                st.rerun()
 
-    L.markdown(f'<div class="v-sec"><b>확인할 곳 {len(important)}단위</b><span>예외·부서 신호 높음·보류 뒤 재검토·AI가 전액 상계가 아닌 안을 '
-               '추천한 곳 · 모두 열어서 확인해야 제출</span></div>', unsafe_allow_html=True)
     for c in important:
-        row_(L.container(border=True), c, "i")
+        row_(c, "i")
     if rest:
-        ex_ = L.expander(f"나머지 {len(rest)}단위 — 예외 없음 · AI 추천(전액 상계) 그대로 제출 · 열어서 바꿀 수 있음")
-        for c in rest:
-            row_(ex_, c, "r")
+        with st.container(border=True):
+            cc = st.columns(COLS, vertical_alignment="center")
+            cc[0].markdown(f'<b>나머지 {len(rest)}단위</b><div class="w-small">예외 없음</div>', unsafe_allow_html=True)
+            cc[1].markdown(f'{_man(sum(c["장려금"] for c in rest))}원', unsafe_allow_html=True)
+            cc[2].markdown('<span class="w-small">AI 추천대로 묶어서 제출 (펼쳐서 건별로 바꿀 수 있음)</span>', unsafe_allow_html=True)
+            cc[3].markdown('<span class="w-chip w-grn">AI 추천 전액 상계(묶음)</span>', unsafe_allow_html=True)
+            if cc[4].button("접기" if stt.get("rest_open") else "펼치기", key=f"arrest-{wid}"):
+                stt["rest_open"] = not stt.get("rest_open")
+                st.rerun()
+        if stt.get("rest_open"):
+            for c in rest:
+                row_(c, "r")
 
     left = [c["단위"] for c in important if c["단위"] not in stt["ok"]]
     plan, holds, rcs = {}, {}, {}
@@ -415,35 +426,29 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
     n_off = sum(1 for v in plan.values() if v.startswith(("전액", "일부")))
     plans_ = {k_: v_ for k_, v_ in stt["sel"].items() if v_.get("plan") and v_["choice"] != "보류"}
     n_long = sum(1 for v_ in plans_.values() if v_.get("plan_why"))
-    with R:
-        st.markdown(item_view.decide_head([("상계 합계", _man(sum(_send(c, sel_of(c))[0] for c in cards)), f"상계 {n_off}단위"),
-                                           ("송금 합계", _man(sum(_send(c, sel_of(c))[1] for c in cards)), f"보류 {len(holds)}단위")],
-                                          title="채권 검토 결정"), unsafe_allow_html=True)
-        st.markdown(f'<div class="w-small">확인 {sum(1 for c in important if c["단위"] in stt["ok"])}/{len(important)}단위 (확인할 곳) · '
-                    f'회수 계획 {len(plans_)}단위 확정' + (f" (장기 {n_long})" if n_long else "")
-                    + f' · 원본 기록 불일치 {len(rcs)}건 기록</div>'
-                    + "".join(f'<div class="w-small">· {_e(k_)} {_e(_plan_text(v_))}'
-                              + (f' · 회수 {len(v_["plan"])}회' if v_.get("plan") else "") + '</div>'
-                              for k_, v_ in stt["sel"].items()), unsafe_allow_html=True)
-        note = ""
-        if differ or holds:  # 12/01 사유는 추천과 다르거나 보류일 때만
-            note = st.text_input("사유 (필수 — 추천과 다르게 고르거나 보류함)", key=f"arnote-{wid}")
-        if left:
-            st.caption(f"아직 안 연 곳 {len(left)}단위: {', '.join(left)}")
-        if st.button("검토 완료 →", type="primary", key=f"arsubmit-{wid}", width="stretch",
-                     disabled=role != w["assignee"] or bool(left) or ((differ or bool(holds)) and not note.strip())):
-            st.session_state.pop(f"arst-{wid}", None)
-            submit({"work_id": wid, "decision": "대리점별 결정", "decided_by": role, "items": "", "condition": "", "note": note,
-                    "checked": "", "opinion": "", "agency_plan": ";".join(f"{k}={v}" for k, v in plan.items()),
-                    "holds": ";".join(f"{k}={v}" for k, v in holds.items()),
-                    "recovery_plans": json.dumps({k_: ({"분할": v_["plan"], "사유": v_["plan_why"]} if v_.get("plan_why") else v_["plan"])
-                                                  for k_, v_ in plans_.items()}, ensure_ascii=False),
-                    "recon_checks": ";".join(f"{k}={v}" for k, v in rcs.items())},
-                   f"{wid} 대리점별 결정 ({role}, 화면)")
-        if role != w["assignee"]:
-            st.caption(f"담당은 {w['assignee']}입니다. 오른쪽 위에서 역할을 바꾸세요.")
-        st.markdown(f'<div class="w-small">{ui.chip("AI 추천과 다름" if differ else "AI 추천과 같음", "yel" if differ else "grn")} 이력에 남음</div>',
-                    unsafe_allow_html=True)
+    st.markdown('<div class="v-sec" style="margin-top:12px"><b>결정 확인</b><span>지금 고른 결정 기준 · 제출하면 이렇게 됩니다</span></div>'
+                + ui.tiles([("상계 합계", f'{_man(sum(_send(c, sel_of(c))[0] for c in cards))}원', f"상계 {n_off}단위"),
+                            ("송금 합계", f'{_man(sum(_send(c, sel_of(c))[1] for c in cards))}원', "장려금 − 상계"),
+                            ("보류", f"{len(holds)}단위", "해제 조건 확인 뒤 재검토"),
+                            ("회수 계획", f"{len(plans_)}단위", f"장기 {n_long}" if n_long else "상계 뒤 남는 90일 초과")])
+                + f'<div class="w-small" style="margin-top:6px">원본 기록 불일치 {len(rcs)}건 기록</div>', unsafe_allow_html=True)
+    note = ""
+    if differ or holds:  # 12/01 사유는 추천과 다르거나 보류일 때만
+        note = st.text_input("사유 (필수 — 추천과 다르게 고르거나 보류함)", key=f"arnote-{wid}")
+    why_blocked = ([f"확인할 곳 {len(left)}단위를 더 확인하세요"] if left else [])         + (["사유를 적으세요"] if (differ or holds) and not note.strip() else [])         + ([f"담당은 {w['assignee']}입니다. 오른쪽 위에서 역할을 바꾸세요"] if role != w["assignee"] else [])
+    if why_blocked:
+        st.caption(" · ".join(why_blocked))
+    if st.button(f"결정 제출 ({len(cards)}단위) →", type="primary", key=f"arsubmit-{wid}", disabled=bool(why_blocked)):
+        st.session_state.pop(f"arst-{wid}", None)
+        submit({"work_id": wid, "decision": "대리점별 결정", "decided_by": role, "items": "", "condition": "", "note": note,
+                "checked": "", "opinion": "", "agency_plan": ";".join(f"{k}={v}" for k, v in plan.items()),
+                "holds": ";".join(f"{k}={v}" for k, v in holds.items()),
+                "recovery_plans": json.dumps({k_: ({"분할": v_["plan"], "사유": v_["plan_why"]} if v_.get("plan_why") else v_["plan"])
+                                              for k_, v_ in plans_.items()}, ensure_ascii=False),
+                "recon_checks": ";".join(f"{k}={v}" for k, v in rcs.items())},
+               f"{wid} 대리점별 결정 ({role}, 화면)")
+    st.markdown(f'<div class="w-small">{ui.chip("AI 추천과 다름" if differ else "AI 추천과 같음", "yel" if differ else "grn")} 이력에 남음</div>',
+                unsafe_allow_html=True)
 
 
 def render_plan_check(st, s, w, d: dict, role: str, names: dict, submit, today: date) -> None:

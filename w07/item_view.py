@@ -179,78 +179,78 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
     def finish_label():
         return f"확인하고 결재 완료 ({len(rows)}건 제출) →"
 
-    # ---------------- 상세 (한 건): 확인할 것을 보고 처리를 정한다
+    # ---------------- 상세 (한 건) — 12/02 2단(채권 검토와 같은 틀): 왼쪽 탭 = 읽을 것, 오른쪽 고정 칸 = 이 건 처리
     if stt["open"] in by_rid:
         rid = stt["open"]
         l = by_rid[rid]
         ev = evals.get(rid, {})
-        if st.button("← 건별 목록으로", key=f"itback-{wid}"):
-            stt["open"] = None
-            st.rerun()
         f = finds.get(l["agency_id"])
-        tiles = [("금액", won_fn(l["amount"]), f'{l["period_ym"]} 장려금'),
-                 ("그룹", ev.get("group_id") or "-", f'그룹 합산 {won_fn(ev.get("group_sum") or 0)}'),
-                 ("필요 승인권자", ev.get("required_approver") or "-", "규칙 판정"),
-                 ("AI 추천 처리", SHOW[ai_of(rid)], "확정은 결재자")]
-        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>{_e(names.get(l["agency_id"], l["agency_id"]))} 확인</b>'
-                    f'<span class="w-small">{l["agency_id"].replace("-", "‑")} · {int(l["period_ym"][5:])}월 · {rid}</span></div>'
-                    '<div class="w-tiles" style="grid-template-columns:repeat(4,1fr)">' + "".join(
-                        f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{_e(str(b))}</div>'
-                        f'<div class="w-small">{_e(str(x))}</div></div>' for a, b, x in tiles) + '</div>'
-                    '<div class="v-sec" style="margin-top:14px"><b>확인할 것</b><span>시스템 판정 · AI 확인 · 부서 신호 (사실만)</span></div>'
-                    + _check_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), flags_fn, won_fn)
-                    + '</div>', unsafe_allow_html=True)
-        from . import rollforward  # 11/29 그 대리점의 장려금 증감 (1~6월)
-        st.markdown(rollforward.mini_html([l["agency_id"]], ("장려금",),
-                                          f'{names.get(l["agency_id"], l["agency_id"])} 장려금 증감 (1~6월, 천원)'),
-                    unsafe_allow_html=True)
-        opts = options(rid)
-        cur = sel_of(rid)
-        pick = st.radio("이 건 처리 (확인한 뒤 정함)", opts, index=opts.index(cur), horizontal=True, key=f"itsel-{wid}-{rid}",
-                        format_func=lambda x: SHOW[x])
-        hint = {PASS: "전체 결정을 따릅니다", COND: f"승인하되 '{want2.get(rid, '')}' 확인 뒤 지급",
-                HOLD: "이 건만 소명 요청이 생기고 지급이 멈춥니다", REJ: "이 건은 지급하지 않습니다 (사유 필요)"}[pick]
-        st.caption(hint + ("" if pick == ai_of(rid) else f" · AI 추천({SHOW[ai_of(rid)]})과 다름 → 사유 필요"))
-        need_why = pick != ai_of(rid) or pick in (HOLD, REJ)
-        why = ""
-        if need_why:
-            why = st.text_input("이 건 사유 (필수 — 이력에 남음)", value=whys.get(rid, ""), key=f"itwhy-{wid}-{rid}",
-                                placeholder="예: 회수 계획 이미 받음 / 반려 사유 확인 필요")
         order = [x["rebate_id"] for x in flagged]
         i = order.index(rid) if rid in order else -1
-        nxt = order[i + 1] if 0 <= i < len(order) - 1 else None
-
-        def _save():
-            stt["sel"][rid] = pick
+        nxt = next((x for x in order[i + 1:] if x not in stt["ok"]), None) if i >= 0 else None
+        nm = names.get(l["agency_id"], l["agency_id"])
+        kinds = (ctx.get("kinds") or {}).get(l["agency_id"]) or ([f.get("kind")] if f else [])
+        (t_chk, t_rf), R = two_col(st, f"it-{wid}-{rid}", ["확인할 것", "장려금 증감"])
+        with t_chk:
+            st.markdown(f'<div class="w-card" style="margin-top:4px"><div class="w-card-hd"><b>{_e(nm)} 확인할 것</b>'
+                        f'<span class="w-small">시스템 판정 · AI 확인 · 부서 신호 (사실만)</span></div>'
+                        + (f'<div style="margin:4px 0 2px">{risk_chips(kinds, True)}</div>' if kinds else "")
+                        + _check_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), flags_fn, won_fn)
+                        + '</div>', unsafe_allow_html=True)
+        with t_rf:
+            from . import rollforward  # 11/29 그 대리점의 장려금 증감 (1~6월)
+            st.markdown(rollforward.mini_html([l["agency_id"]], ("장려금",), f'{nm} 장려금 증감 (1~6월, 천원)'),
+                        unsafe_allow_html=True)
+        with R:
+            if st.button("← 결재 요약으로", key=f"itback-{wid}"):
+                stt["open"] = None
+                st.rerun()
+            tiles = [("장려금", f'{int(l["amount"] or 0):,}', f'{int(l["period_ym"][5:])}월 · 원')]
+            if ev.get("group_id"):
+                tiles.append(("그룹 합산", f'{int(ev.get("group_sum") or 0):,}', "원"))
+            tiles.append(("필요 승인권자", ev.get("required_approver") or "-", "규칙 판정"))
+            st.markdown(decide_head(tiles, title=f"결정 · {i + 1}/{len(order)}" if i >= 0 else "결정")
+                        + f'<div style="margin:-2px 0 6px"><b>{_e(nm)}</b> <span class="w-small">'
+                          f'{l["agency_id"].replace("-", "‑")} · {int(l["period_ym"][5:])}월</span></div>', unsafe_allow_html=True)
+            opts = options(rid)
+            cur = sel_of(rid)
+            pick = st.selectbox("이 건 처리 (AI 추천 미리 선택)", opts, index=opts.index(cur), key=f"itsel-{wid}-{rid}",
+                                format_func=lambda x: SHOW[x])
+            hint = {PASS: ("그룹 전체 결정을 따릅니다 (관련자 그룹은 합산 기준이라 한 번에 결정)" if ctx.get("group")
+                           else "전체 결정을 따릅니다"),
+                    COND: f"승인하되 '{want2.get(rid, '')}' 확인 뒤 지급",
+                    HOLD: "이 건만 소명 요청이 생기고 지급이 멈춥니다", REJ: "이 건은 지급하지 않습니다 (사유 필요)"}[pick]
+            st.markdown(f'<div class="w-small">{_e(hint)}</div>', unsafe_allow_html=True)
+            need_why = pick != ai_of(rid) or pick in (HOLD, REJ)
+            why = ""
             if need_why:
-                whys[rid] = why.strip()
-            else:
-                whys.pop(rid, None)
-            if rid not in stt["ok"]:
-                stt["ok"].append(rid)
+                why = st.text_input("이 건 사유 (필수 — 이력에 남음)", value=whys.get(rid, ""), key=f"itwhy-{wid}-{rid}",
+                                    placeholder="예: 회수 계획 이미 받음 / 반려 사유 확인 필요")
 
-        blocked = need_why and not why.strip()
-        if blocked:
-            st.caption("사유를 적어야 확인할 수 있습니다.")
-        b1, b2 = st.columns(2)
-        if submit_mode and not pending(rid):  # 마지막 확인 = 결재 제출
-            if b1.button(finish_label(), type="primary", key=f"itfin-{wid}-{rid}", width="stretch", disabled=blocked):
-                _save()
-                stt["open"], stt["submit"] = None, True
-                st.rerun()
-            if b2.button("확인만 하고 목록으로", key=f"itok-{wid}-{rid}", width="stretch", disabled=blocked):
-                _save()
-                stt["open"] = None
-                st.rerun()
-        else:
-            if b1.button("이 처리로 확인 → 목록", type="primary", key=f"itok-{wid}-{rid}", width="stretch", disabled=blocked):
+            def _save():
+                stt["sel"][rid] = pick
+                if need_why:
+                    whys[rid] = why.strip()
+                else:
+                    whys.pop(rid, None)
+                if rid not in stt["ok"]:
+                    stt["ok"].append(rid)
+
+            blocked = need_why and not why.strip()
+            if blocked:
+                st.caption("사유를 적어야 확인됩니다.")
+            if st.button("이 처리로 확인 → 요약", type="primary", key=f"itok-{wid}-{rid}", width="stretch", disabled=blocked):
                 _save()
                 stt["open"] = None
                 st.rerun()
-            if nxt and b2.button("확인하고 다음 건 →", key=f"itnext-{wid}-{rid}", width="stretch", disabled=blocked):
+            if nxt and st.button(f"확인하고 다음 건 ({names.get(by_rid[nxt]['agency_id'], nxt)}) →", key=f"itnext-{wid}-{rid}",
+                                 width="stretch", disabled=blocked):
                 _save()
                 stt["open"] = nxt
                 st.rerun()
+            same = pick == ai_of(rid)
+            st.markdown(f'<div class="w-small"><span class="w-chip w-{"grn" if same else "yel"}">AI 추천과 {"같음" if same else "다름"}</span>'
+                        f' AI 추천 {_e(SHOW[ai_of(rid)])} · 이력에 남음</div>', unsafe_allow_html=True)
     elif stt["open"] == BUNDLE and bundle:
         # ---------------- 묶음 확인: 묶음 건마다 확인할 것(판정·부서 신호)을 한 표로 → 묶음 승인 또는 묶음 풀기
         if st.button("← 건별 목록으로", key=f"itback-{wid}"):
