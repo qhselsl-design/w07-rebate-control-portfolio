@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>W07 전체 구조</title>
+<style>
+body{margin:0;background:#fff;font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:#172033}
+.wrap{width:1240px;padding:26px 30px}
+h1{font-size:22px;margin:0 0 4px;font-weight:700}
+.sub{font-size:13px;color:#5F6B7A;margin-bottom:14px}
+.lg{display:flex;gap:16px;font-size:12.5px;color:#5F6B7A;margin-bottom:12px}
+.lg span{display:inline-flex;align-items:center;gap:6px}.sw{width:14px;height:14px;border-radius:3px;border:1px solid;display:inline-block}
+.layer{border:1px solid #D8DEE8;border-radius:12px;padding:10px 14px 12px;margin:0;background:#FBFCFE}
+.lt{font-size:14px;font-weight:700;margin-bottom:8px}.lt span{font-weight:400;color:#5F6B7A;font-size:12.5px;margin-left:8px}
+.row{display:grid;gap:10px}
+.b{border:1px solid;border-radius:9px;padding:8px 10px;font-size:12.5px;line-height:1.45}
+.b b{display:block;font-size:13.5px;margin-bottom:2px}
+.sys{background:#E3EBF5;border-color:#2F5F9E}.ai{background:#F3EEDB;border-color:#A88A2E}
+.hu{background:#FBEBDD;border-color:#D9692A}.out{background:#E6F2EA;border-color:#3C8A57}
+.st{background:#172033;border-color:#172033;color:#F2EFE8}.ui{background:#F7F5F0;border-color:#8A8F99;border-style:dashed;color:#4A5568}
+.arrow{text-align:center;color:#8A93A3;font-size:12.5px;margin:5px 0;letter-spacing:.5px}
+.arrow b{font-size:18px;color:#5F6B7A;display:block;line-height:1}
+.loop{border:1px dashed #D9692A;border-radius:8px;padding:6px 10px;font-size:12.5px;color:#9A4A1A;margin:8px 0 0;background:#FFF8F2}
+.foot{font-size:12px;color:#8A93A3;margin-top:12px}
+</style></head><body><div class="wrap" id="wrap">
+<h1>W07 판매장려금 지급통제 — 전체 구조</h1>
+<div class="sub">규칙이 판정하고 → AI가 확인·추천하고 → 권한 있는 사람이 결정한다 · 2026-11-30 기준 (feat/1129-screen)</div>
+<div class="lg"><span><i class="sw sys"></i>시스템(규칙·계산)</span><span><i class="sw ai"></i>AI (Gemini, 코드가 다시 검사)</span><span><i class="sw hu"></i>사람 결정</span><span><i class="sw out"></i>결과물</span><span><i class="sw st"></i>이력(감사)</span></div>
+
+<div class="layer"><div class="lt">① 들어오고 판정한다<span>시스템 · 판단은 규칙으로만</span></div>
+<div class="row" style="grid-template-columns:1fr 1.15fr 1fr 1.05fr 1.35fr">
+  <div class="b sys"><b>원본 CSV</b>대리점 마스터 · 장려금<br>매출채권 · 입금 (읽기 전용)</div>
+  <div class="b ui"><b>화면 (위쪽 메뉴 8개)</b>판단하지 않고 사건만 넘김<br>회신 PDF · 정보 정정 · 은행 회신</div>
+  <div class="b sys"><b>사건 6종</b>마스터정정 · 입금 · 소명회신<br>작업결정 · 은행회신 · 날짜진행</div>
+  <div class="b sys"><b>사건 처리기</b>순서 검사 · 어긋나면 거부<br>매번 처음부터 다시 계산</div>
+  <div class="b sys"><b>규칙 엔진 R1~R10</b>관련자 그룹·합산 → 결재 권한<br>90일 연체 · 정보 변경 보류 · 입금 정황</div>
+</div></div>
+<div class="arrow"><b>↓</b>판정 결과 · 사실(숫자는 모두 코드 값)</div>
+
+<div class="layer"><div class="lt">② AI가 확인하고 추천한다<span>결정하지 않음 · 바닥선·숫자·단정 표현은 코드가 검사 · 틀리면 규칙 문장으로</span></div>
+<div class="row" style="grid-template-columns:1.1fr 1.15fr 1.15fr 1fr 1.1fr">
+  <div class="b ai"><b>부서 신호 종합</b>영업·마스터·채권·회계·내부통제 칸<br>→ 규칙·AI에 없는 사실만 펼침<br>→ 아래 AI 판단의 재료</div>
+  <div class="b ai"><b>결재: AI 확인할 점</b><span style="color:#1D4ED8">채권 위험</span> / <span style="color:#9D174D">지급 적정성 위험</span><br>+ 최종 추천 (승인·조건부·보류)</div>
+  <div class="b ai"><b>채권 검토: AI 채권 카드</b>상계 추천 · 회수 계획 초안<br>(최대 6회차, 틀리면 다시 짬)</div>
+  <div class="b ai"><b>소명: 회신 대조</b>합본 PDF를 질문별로 나눔<br>번호가 다른 자료는 제외</div>
+  <div class="b ai"><b>사후검토(1~5월)</b>확인할 점 · 추천<br>다른 업무에서 확인된 정보<br>바뀌면 다시 만듦</div>
+</div></div>
+<div class="arrow"><b>↓</b>추천은 결정 칸에 미리 채움 · 사람이 다르게 고르면 사유</div>
+
+<div class="layer"><div class="lt">③ 사람이 결정한다<span>원본 승인 권한(M1~M10) · 자동 지급 없음</span></div>
+<div class="row" style="grid-template-columns:1.15fr 1.15fr 1fr 1.05fr 0.95fr">
+  <div class="b hu"><b>영업지원팀</b>결재 (건별 확인 = 결재)<br>소명 요청 · 회신 인정<br>사후검토 상신 (당시 사실 진술)</div>
+  <div class="b hu"><b>영업임원</b>한도 초과 · 관련자 그룹 결재<br>재승인 (소명 인정 = 상신 갈음)<br>사후검토 결정 (회신 판단 겸함)</div>
+  <div class="b hu"><b>채권관리팀</b>대리점별 상계 결정<br>회수 계획 확정<br>(3회차 넘으면 장기 사유)</div>
+  <div class="b hu"><b>마스터관리담당 · 회계팀</b>대리점 정보 정정 → 재판정<br>은행 이체 결과(성공·실패)<br>승인 부서와 분리</div>
+  <div class="b hu"><b>내부통제담당</b>기한 경과 처리<br>연장 · 독촉 · 반려 상신</div>
+</div>
+<div class="loop">↺ 결정도 새 사건으로 기록 → ① 처리기가 다시 판정 (정보가 바뀌면 AI 재료·추천도 다시 만듦)</div></div>
+<div class="arrow"><b>↓</b>지급 직전 한 번 더 검사 (현재 판정에 대한 승인이 있는가)</div>
+
+<div class="layer"><div class="lt">④ 결과와 기록</div>
+<div class="row" style="grid-template-columns:1.3fr 1.1fr 1.1fr 1fr">
+  <div class="b sys"><b>장려금 상태</b>승인 → 조건·채권·소명 끝 → 지급예정<br>→ 송금(상계 차감) → 지급완료 / 실패 시 계좌 확인 소명</div>
+  <div class="b out"><b>문서 PDF</b>소명 요청서 · 상계·회수 계획 안내<br>사후검토 보고서 (미리보기)</div>
+  <div class="b out"><b>거래처 증감표</b>장려금·채권 기초·증가·감소·기말<br>1~6월 원본 + 7월부터 시연</div>
+  <div class="b st"><b>이력 (감사)</b>누가·언제·무엇을 · AI 추천 vs 결정<br>수정·삭제 불가</div>
+</div></div>
+<div class="foot">교육용 가정 데이터(M9·M10). AI는 추천만 하고 결정은 권한 있는 사람이 합니다(M1·M4). 정황은 부정 판단이 아닙니다(M6).</div>
+</div></body></html>
