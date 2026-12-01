@@ -122,6 +122,19 @@ body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topba
   body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topbar [data-testid="stColumn"]:has(.w-topdate) { display:none; }
   body:has(section[data-testid="stSidebar"][data-collapsed="false"]) .st-key-topbar button[role="radio"] { padding:4px 7px !important; font-size:0.9rem; }
 }
+/* 12/01 결정 화면 틀: 왼쪽 = 읽을 것(탭), 오른쪽 = 할 것(스크롤해도 따라오는 고정 결정 칸, key 'decide-…') */
+[data-testid="stColumn"]:has(> div > [class*="st-key-decide-"]), [data-testid="stColumn"]:has([class*="st-key-decide-"]) {
+  position:sticky; top:80px; align-self:flex-start; max-height:calc(100vh - 96px); overflow-y:auto; }
+[class*="st-key-decide-"] { background:#fff; }
+.w-dhd { display:flex; align-items:center; gap:8px; font-weight:700; font-size:1.05rem; margin-bottom:4px; }
+.w-brief { border:1px solid #E5E7EB; border-radius:10px; padding:12px 14px; margin-bottom:10px; background:#fff; }
+.w-brief .rec { background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; padding:8px 12px; margin:6px 0 10px; }
+.w-brief .pt { display:flex; gap:8px; align-items:flex-start; padding:6px 0; border-top:1px solid #F1F1EF; }
+.w-brief .pt:first-of-type { border-top:none; }
+.w-brief .pt .tx { flex:1; }
+.w-brief .pt .rl { color:#6B7280; font-size:0.8rem; white-space:nowrap; }
+.w-brief details { margin-top:6px; } .w-brief details summary { cursor:pointer; font-size:0.9rem; }
+.w-chips .w-chip { margin-right:4px; }
 [class*="st-key-sub-"] button[role="radio"] { background:transparent !important; border:none !important; border-radius:0 !important;
   color:#64748B !important; border-bottom:2px solid transparent !important; padding:4px 14px !important; }
 [class*="st-key-sub-"] button[role="radio"][aria-checked="true"] { color:#1E3A8A !important; border-bottom-color:#2563EB !important; font-weight:700; }
@@ -697,6 +710,54 @@ def points_html(row, names: dict | None = None, final: dict | None = None, links
     fold = (f'<details style="margin-top:6px"><summary class="w-small">AI가 본 범위'
             + (f' · 쓰지 않은 후보 {len(left)}건' if left else "") + f'</summary>{inner}</details>')
     return head.replace('<div class="w-pt">', '<div class="w-pt">' + fin, 1) + body + fold + "</div>"  # 최종 추천이 맨 위
+
+
+RISK_RULE = {"시점 위험": "R7", "규모 위험": "R7", "관계 위험": "R1·R3", "마스터 변경": "R6·R9",
+             "지난 회차 처리 결과": "R5", "금액·매출 흐름": "R4"}  # 12/01 AI 브리핑 줄 오른쪽 근거 규칙 (종류별)
+
+
+def brief_html(rec: str, cond: str = "", points: list | None = None, folds: list | None = None,
+               note: str = "추천만 · 결정은 사람", title: str = "AI 브리핑") -> str:
+    """12/01 공통 'AI 브리핑' 카드: ① AI 추천 한 줄 + 조건(노란 칸) ② 확인할 점(줄마다 위험 칩 + 사실 + 규칙)
+    ③ 접힌 줄(부서 신호·확인된 사실 등). points: [(종류, 사실 html, 오른쪽 글)], folds: [(제목, 안쪽 html)].
+    이름은 모든 화면에서 'AI 브리핑'으로 통일(예전 'AI 확인할 점'·'AI 최종 추천'·'AI 채권 카드' 표제)."""
+    out = (f'<div class="w-brief"><div class="w-dhd">{esc(title)} <span class="w-small" style="font-weight:400">{esc(note)}</span></div>'
+           f'<div class="rec"><b>AI 추천 · {esc(rec or "-")}</b>' + (f'<div class="w-small">{cond}</div>' if cond else "") + '</div>')
+    if points is not None:
+        out += f'<div class="w-small" style="font-weight:600;margin-bottom:2px">확인할 점 {len(points)}건</div>'
+        out += "".join(f'<div class="pt"><span>{risk_chip(k, False)}</span><div class="tx">{t}</div>'
+                       f'<span class="rl">{esc(r)}</span></div>' for k, t, r in points) or \
+            '<div class="w-small">AI가 따로 짚은 점 없음 (문제가 없다는 확인은 아님)</div>'
+    out += "".join(f'<details><summary>{esc(h)} ▸</summary><div style="margin-top:4px">{b}</div></details>' for h, b in (folds or []))
+    return out + "</div>"
+
+
+def fact_kind(text: str) -> tuple[str, str]:
+    """12/01 결재 사실 한 줄 → (위험 종류, 근거 규칙). 채권(연체·회수)은 채권 위험, 나머지는 지급 적정성 위험."""
+    for keys, kind, rule in ((("연체", "채권", "회수"), "시점 위험", "R7"), (("1~5월", "전결", "사후검토"), "관계 위험", "C4"),
+                             (("입금",), "관계 위험", "R3"), (("변경", "정정"), "마스터 변경", "R6·R9"),
+                             (("합산", "200만원"), "관계 위험", "R4")):
+        if any(k in text for k in keys):
+            return kind, rule
+    return "기타", ""
+
+
+def finding_points(items: list, names: dict | None = None, facts: list | None = None) -> list:
+    """결재 사실(facts: 사실 확인 문장) + AI 확인할 점(ai_finding) → brief_html의 points. 같은 사실은 한 번만."""
+    out, seen = [], []
+    for x in facts or []:
+        k, r = fact_kind(x)
+        seen.append(named(x, names))
+        out.append((k, emph(named(x, names)), r))
+    for f in items or []:
+        t = named(f.get("point", ""), names)
+        if any(same_fact(t, x) for x in seen):
+            continue
+        seen.append(t)
+        out.append((f.get("kind"), f'{who(f["agency"], names)} {emph(t)}'
+                    + (f'<div class="w-small">확인 필요: {esc(named(f.get("check", ""), names))}</div>' if f.get("check") else ""),
+                    RISK_RULE.get(f.get("kind") or "", RISK_SHORT.get(f.get("kind") or "", ""))))
+    return out
 
 
 REC_WHY = {  # 추천 한 줄 이유 (규칙 결과별 고정 문장)

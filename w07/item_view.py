@@ -27,6 +27,41 @@ def header_html(title: str, tiles: list[tuple[str, str, str]], crumb: str = "결
             f'<div class="w-tiles" style="grid-template-columns:repeat({len(tiles)}, 1fr)">{th}</div></div>')
 
 
+def title_html(crumb: str, title: str, chips: list[tuple[str, str]] | None = None) -> str:
+    """12/01 결정 화면 머리: 경로 + 제목 + 단계 칩 [(글, 색)]. 요약 숫자는 오른쪽 결정 칸에."""
+    ch = " ".join(f'<span class="w-chip w-{c}">{_e(x)}</span>' for x, c in (chips or []))
+    return ((f'<div class="v-crumb">{_e(crumb)}</div>' if crumb else "")
+            + f'<div class="w-head"><div class="w-title">{_e(title)}</div><div class="w-chips">{ch}</div></div>')
+
+
+def two_col(st, key: str, tabs: list[str]):
+    """12/01 공통 2단: 왼쪽(1.7) = 읽을 것(탭), 오른쪽(1) = 할 것(고정 결정 칸, CSS sticky · key 'decide-…').
+    돌려줌: (탭 목록, 결정 칸)."""
+    left, right = st.columns([1.7, 1], gap="medium")
+    return left.tabs(tabs), right.container(key=f"decide-{key}", border=True)
+
+
+def decide_head(tiles: list[tuple[str, str, str]], title: str = "결정") -> str:
+    """오른쪽 결정 칸 머리: '결정' + 건수·합산 금액 타일."""
+    th = "".join(f'<div class="w-tile"><div class="w-small">{_e(a)}</div><div class="w-tnum">{_e(str(b))}</div>'
+                 f'<div class="w-small">{_e(str(x))}</div></div>' for a, b, x in tiles)
+    return (f'<div class="w-dhd">{_e(title)}</div>'
+            f'<div class="w-tiles" style="grid-template-columns:repeat({len(tiles)}, 1fr);margin-bottom:8px">{th}</div>')
+
+
+def done_actions(st, key: str, open_home, next_work=None) -> None:
+    """12/01 완료 화면 공통: '업무 요약으로' / '다음 대기 업무 열기' 큰 버튼 줄 ('새로 생긴 업무' 칸 위).
+    next_work: (작업 번호, 글) 또는 None, open_home(): 업무 요약으로, next_work 열기는 open_home(작업)."""
+    c1, c2 = st.columns(2)
+    if c1.button("← 업무 요약으로", key=f"dn-home-{key}", width="stretch"):
+        open_home(None)
+    if next_work:
+        if c2.button(f"다음 대기 업무 열기 — {next_work[1]} →", key=f"dn-next-{key}", type="primary", width="stretch"):
+            open_home(next_work[0])
+    else:
+        c2.button("다음 대기 업무 없음", key=f"dn-next-{key}", disabled=True, width="stretch")
+
+
 def _state(st, wid: str) -> dict:
     return st.session_state.setdefault(f"itst-{wid}", {"open": None, "sel": {}, "ok": []})
 
@@ -40,13 +75,39 @@ def render_items(st, wid: str, lines: list, evals: dict, names: dict, finds: dic
     stt = _state(st, wid)
     SHOW = {**globals()['SHOW'], PASS: decision if decision in ('승인', '조건부 승인') else '전체 결정대로'}
     ctx = ctx or {}
-    if decision == '상신':  # 상신 단계: 건별 처리는 영업임원이 정한다. 보류할 건이 있을 때만 펼친다
+    if decision == '상신' and not ctx.get('confirm'):  # 상신 단계: 건별 처리는 영업임원이 정한다. 보류할 건이 있을 때만 펼친다
+        # (12/01 관련자 그룹 상신은 confirm: 정상 결재처럼 건별 확인 목록을 바로 보이고 다 확인해야 상신)
         box = st.expander('건별 보류할 건이 있으면 (선택 · 건별 처리는 영업임원이 정함)')
         with box:
             return _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow_reject, no_hold,
                                  flags_fn, won_fn, stt, SHOW, ctx)
     return _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow_reject, no_hold,
                          flags_fn, won_fn, stt, SHOW, ctx)
+
+
+def group_rows(infos: list[dict]) -> tuple[list[dict], int, int]:
+    """12/01 관련자 그룹 상신 목록 요약: 그룹별 합산·건수·위험·AI 추천. 돌려줌: (줄, 전체 건수, 전체 금액).
+    infos: [{"wid", "group", "n", "amt", "kinds", "rec", "members"}] (그룹 하나 = 결재 하나)."""
+    rows = sorted(infos, key=lambda x: (-int(x.get("amt") or 0), x["group"]))
+    return rows, sum(int(x["n"]) for x in rows), sum(int(x["amt"] or 0) for x in rows)
+
+
+def group_list(st, infos: list[dict], open_fn, won_fn) -> None:
+    """12/01 관련자 그룹 상신(영업지원팀): 그룹 목록 → 그룹 상세(건별 확인) → 상신. 여러 그룹이어도 한 화면."""
+    rows, n_all, amt_all = group_rows(infos)
+    st.markdown(title_html("결재 › 관련자 그룹", "관련자 그룹 상신", [(f"그룹 {len(rows)}곳", "blu"), (f"{n_all}건 · {won_fn(amt_all)}", "gry")])
+                + '<div class="w-small" style="margin:-4px 0 8px">그룹마다 <b>열기</b> → 건별 확인 → 영업임원에게 상신. '
+                  '합산이 전결 한도를 넘어 결정은 영업임원이 합니다.</div>', unsafe_allow_html=True)
+    for x in rows:
+        with st.container(border=True):
+            cc = st.columns([2.4, 1.6, 2.6, 1.6, 1.0], vertical_alignment="center")
+            cc[0].markdown(f'<b>{_e(x["group"])}</b><div class="w-small">{_e(" · ".join(x.get("members", []))[:40])}</div>',
+                           unsafe_allow_html=True)
+            cc[1].markdown(f'{won_fn(x["amt"])}<div class="w-small">{x["n"]}건 합산</div>', unsafe_allow_html=True)
+            cc[2].markdown(risk_chips(x.get("kinds") or []) or '<span class="w-small">AI 확인할 점 없음</span>', unsafe_allow_html=True)
+            cc[3].markdown(f'<span class="w-chip w-yel">AI 추천 {_e(x.get("rec") or "-")}</span>', unsafe_allow_html=True)
+            if cc[4].button("열기", key=f"grp-open-{x['wid']}", type="primary"):
+                open_fn(x["wid"])
 
 
 BUNDLE = "__묶음__"
@@ -296,8 +357,8 @@ DONE_COLOR = {"지급예정": "grn", "지급완료": "grn", "조건이행대기"
 MENU_OF = {"채권협의": "채권 검토", "조건이행": "채권 검토", "소명요청": "소명", "사후검토": "사후검토", "에스컬레이션": "결재", "승인": "결재"}
 
 
-def render_done(st, s, w, lines: list, names: dict, open_work) -> None:
-    """결정 뒤 화면 (시연 영상 05·08): 제출 완료 띠 → 상태(건수·금액) → 새로 생긴 업무 → 다음 할 일."""
+def render_done(st, s, w, lines: list, names: dict, open_work, open_home=None, next_work=None) -> None:
+    """결정 뒤 화면 (시연 영상 05·08): 제출 완료 띠 → 상태(건수·금액) → 큰 버튼 줄(12/01) → 새로 생긴 업무."""
     st.markdown(f'<div class="h-banner" style="background:#ECFDF3;border-color:#ABEFC6;color:#05603A">'
                 f'<span class="ok" style="background:#16a34a">✓</span><div><b>결정을 제출했습니다 — {_e(w["decision"] or "")}</b>'
                 f'<div class="w-small">{_e(w["decided_at"] or "")} · {_e(w["decided_by"] or "")}'
@@ -317,6 +378,8 @@ def render_done(st, s, w, lines: list, names: dict, open_work) -> None:
             f'<div class="w-small">{_e(k)}</div><div class="w-tnum w-{DONE_COLOR.get(k.replace(" ", ""), "gry")}" style="background:none">{n}건</div>'
             f'<div class="w-small">{a:,}원</div></div>' for k, (n, a) in sorted(by.items(), key=lambda x: -x[1][0])) + '</div>',
             unsafe_allow_html=True)
+    if open_home is not None:
+        done_actions(st, w["work_id"], open_home, next_work)
     kids = s.q("SELECT * FROM work_item WHERE work_id != ? AND (parent_work_id=? OR (created_event=? AND ? IS NOT NULL)) ORDER BY work_id",
                (w["work_id"], w["work_id"], w["decision_event"], w["decision_event"]))
     st.markdown('<div class="h-sec">새로 생긴 업무 <span class="w-small" style="font-weight:400">자동으로 담당 부서에 배정 · 기한이 지나면 상위자에게</span></div>',
