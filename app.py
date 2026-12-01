@@ -345,6 +345,17 @@ with st.container(key="topbar"):
     tb[1].markdown(f'<div class="w-topdate">{today:%m-%d} ({"월화수목금토일"[today.weekday()]})</div>', unsafe_allow_html=True)
     role = tb[2].selectbox("역할", ROLES, key="role", label_visibility="collapsed")
 top = st.session_state.get("top") or "업무 요약"
+# 12/02 화면이 바뀌면(메뉴·업무·건 상세 열고 닫기·다음 건) 항상 맨 위부터
+_view = repr((st.session_state.get("page"), top, st.session_state.get("work"), st.session_state.get("iq_review"),
+              sorted((str(k_), str(v_.get("open"))) for k_, v_ in st.session_state.items()
+                     if str(k_).startswith(("itst-", "arst-", "pcst-")) and isinstance(v_, dict))))
+if st.session_state.get("_last_view") != _view:
+    st.session_state["_last_view"] = _view
+    import streamlit.components.v1 as _cv1
+    _cv1.html("<script>/*%d*/(function(){var d=window.parent.document;"
+              "[d.querySelector('[data-testid=\"stMain\"]'),d.querySelector('section.main'),d.scrollingElement]"
+              ".forEach(function(e){if(e)e.scrollTo(0,0)});window.parent.scrollTo(0,0);})();</script>" % (hash(_view) % 100000),
+              height=0)
 mine = [w for w in s.open_works() if w["assignee"] == role and not cd_with_iq(w)]  # 12/01 조건 소명은 소명 하나로
 if top in SUBS:  # 하위 화면 (업무 요약: 오늘 업무·적재·판정 / 소명: 업무·입력 / 이력: 이력·조회·지급·원천)
     labels = [x for x, _ in SUBS[top]]
@@ -585,7 +596,14 @@ elif page == PAGES[1]:
             st.stop()
         st.session_state.work = ids[0]
     tcol = st.columns([1, 4], vertical_alignment="center")  # 11/30 이름 'top'(위쪽 메뉴)과 겹쳐 경로에 위젯 글자가 찍히던 것 고침
-    if tcol[0].button("← 업무 목록"):
+    _det = [v_ for k_, v_ in st.session_state.items()  # 12/02 건 상세(2단)가 열려 있으면 이 버튼이 그 업무의 요약으로
+            if str(k_).startswith(("itst-", "arst-", "pcst-")) and str(k_).endswith(str(st.session_state.get("work")))
+            and isinstance(v_, dict) and v_.get("open")]
+    if tcol[0].button(f"← {top} 요약" if _det else "← 업무 목록"):
+        if _det:
+            for v_ in _det:
+                v_["open"] = None
+            st.rerun()
         go(PAGES[0])
     if viewing:
         _w = by_id[cur]

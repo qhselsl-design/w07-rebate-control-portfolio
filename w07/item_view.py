@@ -38,7 +38,7 @@ def two_col(st, key: str, tabs: list[str]):
     """12/01 공통 2단: 왼쪽(1.7) = 읽을 것(탭), 오른쪽(1) = 할 것(고정 결정 칸, CSS sticky · key 'decide-…').
     돌려줌: (탭 목록, 결정 칸)."""
     left, right = st.columns([1.7, 1], gap="medium")
-    return left.tabs(tabs), right.container(key=f"decide-{key}", border=True)
+    return left.tabs(tabs, key=f"tabs-{key}"), right.container(key=f"decide-{key}", border=True)  # 12/02 건이 바뀌면 첫 탭부터
 
 
 def decide_head(tiles: list[tuple[str, str, str]], title: str = "결정") -> str:
@@ -190,9 +190,9 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
         nxt = next((x for x in order[i + 1:] if x not in stt["ok"]), None) if i >= 0 else None
         nm = names.get(l["agency_id"], l["agency_id"])
         kinds = (ctx.get("kinds") or {}).get(l["agency_id"]) or ([f.get("kind")] if f else [])
-        (t_chk, t_rf), R = two_col(st, f"it-{wid}-{rid}", ["확인할 것", "장려금 증감"])
+        (t_chk, t_rf), R = two_col(st, f"it-{wid}-{rid}", ["AI 브리핑", "장려금 증감"])
         with t_chk:
-            st.markdown(f'<div class="w-card" style="margin-top:4px"><div class="w-card-hd"><b>{_e(nm)} 확인할 것</b>'
+            st.markdown(f'<div class="w-card" style="margin-top:4px"><div class="w-card-hd"><b>{_e(nm)} AI 브리핑</b>'
                         f'<span class="w-small">시스템 판정 · AI 확인 · 부서 신호 (사실만)</span></div>'
                         + (f'<div style="margin:4px 0 2px">{risk_chips(kinds, True)}</div>' if kinds else "")
                         + _check_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), flags_fn, won_fn)
@@ -202,9 +202,6 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
             st.markdown(rollforward.mini_html([l["agency_id"]], ("장려금",), f'{nm} 장려금 증감 (1~6월, 천원)'),
                         unsafe_allow_html=True)
         with R:
-            if st.button("← 결재 요약으로", key=f"itback-{wid}"):
-                stt["open"] = None
-                st.rerun()
             tiles = [("장려금", f'{int(l["amount"] or 0):,}', f'{int(l["period_ym"][5:])}월 · 원')]
             if ev.get("group_id"):
                 tiles.append(("그룹 합산", f'{int(ev.get("group_sum") or 0):,}', "원"))
@@ -249,7 +246,7 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                 stt["open"] = nxt
                 st.rerun()
             same = pick == ai_of(rid)
-            st.markdown(f'<div class="w-small"><span class="w-chip w-{"grn" if same else "yel"}">AI 추천과 {"같음" if same else "다름"}</span>'
+            st.markdown(f'<div class="w-small" style="margin-bottom:12px"><span class="w-chip w-{"grn" if same else "yel"}">AI 추천과 {"같음" if same else "다름"}</span>'
                         f' AI 추천 {_e(SHOW[ai_of(rid)])} · 이력에 남음</div>', unsafe_allow_html=True)
     elif stt["open"] == BUNDLE and bundle:
         # ---------------- 묶음 확인: 묶음 건마다 확인할 것(판정·부서 신호)을 한 표로 → 묶음 승인 또는 묶음 풀기

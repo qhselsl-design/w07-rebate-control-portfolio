@@ -280,9 +280,6 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
         idx = order.index(k)
         cur = sel_of(c)
         with R:
-            if st.button("← 채권 검토 요약으로", key=f"arback-{wid}"):
-                stt["open"] = None
-                st.rerun()
             st.markdown(item_view.decide_head([("장려금", _man(c["장려금"]), "원"), ("90일 초과", _man(c["90일 초과 잔액"]), "원"),
                                                ("상계 가능", _man(c["상계가능"]), "원")],
                                               title=f"결정 · {idx + 1}/{len(cards)}")
@@ -363,7 +360,7 @@ def render_ar_review(st, s, w, d: dict, role: str, names: dict, submit) -> None:
                 stt["open"] = nxt
                 st.rerun()
             same = ch == cur["ai"]
-            st.markdown(f'<div class="w-small">{ui.chip("AI 추천과 같음" if same else "AI 추천과 다름", "grn" if same else "yel")}'
+            st.markdown(f'<div class="w-small" style="margin-bottom:12px">{ui.chip("AI 추천과 같음" if same else "AI 추천과 다름", "grn" if same else "yel")}'
                         f' AI 추천 {_e(cur["ai"])} · 이력에 남음</div>', unsafe_allow_html=True)
         return
 
