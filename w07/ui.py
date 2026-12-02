@@ -19,6 +19,7 @@ CSS = """
 .w-chip { display:inline-block; padding:1px 9px; border-radius:6px; font-size:0.86rem; margin-right:4px;
           white-space:nowrap; line-height:1.6; }
 .w-red { color:var(--w-red); background:var(--w-red-bg); } .w-yel { color:var(--w-yel); background:var(--w-yel-bg); }
+.w-pur { color:#6D28D9; background:#F3E8FF; }
 .w-grn { color:var(--w-grn); background:var(--w-grn-bg); } .w-blu { color:var(--w-blu); background:var(--w-blu-bg); }
 .w-gry { color:var(--w-gry); background:var(--w-gry-bg); }
 .w-title { font-size:1.15rem; font-weight:700; margin:2px 0 6px 0; }
@@ -364,7 +365,8 @@ def short_title(w, names: dict | None = None) -> str:
     month = re.search(r"20\d\d-(\d\d)", w["title"] or "")
     mon = f"{int(month.group(1))}월 " if month else ""
     if kind == WorkKind.승인:
-        what = ("정상 일괄 승인" if "정상 일괄" in w["title"] else "예외 승인" if "예외" in w["title"]
+        what = ("규칙 통과 일괄 승인" if "규칙 통과" in w["title"] else "정상 일괄 승인" if "정상 일괄" in w["title"]
+                else "부서 신호 겹침 승인" if "부서 신호 겹침" in w["title"] else "예외 승인" if "예외" in w["title"]
                 else "한도 초과 상신" if d.get("단계") == "상신" else "한도 초과 결재")
         if "재승인" in w["title"]:
             what = what.replace("승인", "재승인")
@@ -409,7 +411,8 @@ def todo(w) -> str:
             return "검토 후 영업임원에게 상신"
         if d.get("단계") == "보류":
             return "보류 중 · 소명 회신 기다림 (끝나면 다시 결재)"
-        return "묶음 승인" if "정상 일괄" in w["title"] else "승인 결정"
+        return ("묶음 승인" if ("정상 일괄" in w["title"] or "규칙 통과" in w["title"])
+                else "건별 확인 후 승인" if "부서 신호 겹침" in w["title"] else "승인 결정")
     if kind == WorkKind.소명요청:
         return "인정할지 결정" if replied(d) else "회신 기다림 · 기한 관리"
     if kind == WorkKind.채권협의:

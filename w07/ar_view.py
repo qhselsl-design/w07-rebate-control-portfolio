@@ -561,11 +561,13 @@ def render_plan_check(st, s, w, d: dict, role: str, names: dict, submit, today: 
                     "recon_checks": ";".join(f"{k}={v}" for k, v in rcs.items())}, f"{wid} 회수 계획 확인 {dec} ({role}, 화면)")
 
 
-def render_signals(st, s, wid: str, names: dict, kind: str, box=None) -> None:
+def render_signals(st, s, wid: str, names: dict, kind: str, box=None, summary: bool = False) -> None:
     """결재 화면: 부서 신호 종합(주의 이상) · 모든 작업: 다른 결재에서 자동으로 들어온 할 일.
-    box: 11/29 결재 화면의 '근거 모아 보기' 칸(접기 안)에 그릴 때. 그 안에서는 접기를 HTML details로 쓴다."""
+    box: 11/29 결재 화면의 '근거 모아 보기' 칸(접기 안)에 그릴 때. 그 안에서는 접기를 HTML details로 쓴다.
+    summary: 12/02 기본은 끔 — 부서 신호는 건별 확인 화면(건마다 '부서 신호'·'신호 겹침' 줄)과 '부서 신호 겹침' 결재로
+    보이므로, 결재 단위 요약 칸은 같은 사실의 반복이다. 다른 부서에서 넘어온 할 일(인계)은 그대로 보인다."""
     out = box or st
-    if kind == "승인":
+    if kind == "승인" and summary:
         row = s.one("SELECT result_json, facts_json, status FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
         if row:
             res = [u for u in json.loads(row["result_json"]) if u["level"] != "낮음"]
@@ -610,14 +612,14 @@ def render_signals(st, s, wid: str, names: dict, kind: str, box=None) -> None:
                         st.markdown(f'<div class="w-ai" style="margin:0">{body_all}</div>', unsafe_allow_html=True)
     if kind == "채권협의":  # 채권 검토는 대리점 카드 안에 보여 준다 (목록이 길어짐)
         return
-    got = [x for x in signals.deliveries(s, wid)]
+    got = [x for x in signals.deliveries(s, wid) if x["level"] != "낮음"]  # 12/02 종합 '낮음' 단위의 할 일은 올리지 않음
     if got:
         li = "".join(f'<li><span class="w-chip {LV.get(x["level"], ("w-gry", ""))[0]}">{x["level"]}</span> '
                      f'<b>{_e(x["dept"])}</b> → {_e(x["task"])} <span class="w-small">({x["unit"]} · {x["from"]}'
                      + (" · 담당 업무 없음" if x["waiting"] else "") + ")</span></li>" for x in got)
         hi = sum(1 for x in got if x["level"] in ("높음", "주의"))
-        head_ = (f"자동으로 들어온 확인할 일 {len(got)}건" + (f" (주의 이상 {hi}건)" if hi else "")
-                 + " — 부서 신호 종합에서 각 부서로 전달됨 · 누를 것 없음")
+        head_ = (f"다른 부서에서 넘어온 확인할 일 {len(got)}건" + (f" (주의 이상 {hi}건)" if hi else "")
+                 + " — 부서 신호 종합에서 자동 전달 · 누를 것 없음")
         if box is not None:
             out.markdown(f'<details><summary>{_e(head_)} ▸</summary><ul>{li}</ul></details>', unsafe_allow_html=True)
         else:

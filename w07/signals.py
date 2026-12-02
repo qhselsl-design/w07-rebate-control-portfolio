@@ -52,7 +52,8 @@ def _sales(ctx: dict) -> list[tuple[str, bool]]:
         # 11/27 한도 근접도: 월 장려금이 200만원 바로 아래(150만~200만원)인 달 (쪼개기 정황 Y2, [가정] 3개월 이상이면 눈에 띔)
         near = [r["월"][5:] for r in rates if NEAR_LOW <= r["장려금"] <= engine.THRESHOLD_KRW]
         if near:
-            out.append((f"{aid} 한도 바로 아래(150만~200만원) {len(near)}개월 ({'·'.join(near)}월)", len(near) >= NEAR_MONTHS))
+            out.append((f"{aid} 한도 바로 아래(150만~200만원) {len(near)}개월 ({'·'.join(near)}월)", len(near) >= NEAR_MONTHS,
+                        len(near) < NEAR_MONTHS))  # 12/02 1~2개월은 약한 신호 (다른 부서 신호와 겹칠 때만 본다)
     # 11/27 장려율 추세: 그룹이면 구성원 전체 1~6월 범위를 전체 중앙값과 나란히 (Y1)
     if ctx.get("group"):
         allr = [r["장려율%"] for aid in u["members"] for r in (ctx["rows"].get(aid) or {}).get("회차", []) if r["장려율%"] is not None]
@@ -89,10 +90,9 @@ def _ar(ctx: dict) -> list[tuple[str, bool]]:
         a = (ctx["rows"].get(aid) or {}).get("채권")
         if not a:
             continue
-        big = (a.get("이번 장려금 대비 배수") or 0) >= config.NEAR_AR_LARGE
-        late = a["90일 초과 규칙"] == "해당" or a["지급일 기준 판정"] == "90일 초과"
+        # 12/02 채권 기준 하나(verify.ar_flags): 눈에 띔 = 90일 초과(오늘·지급일)·규모 큼 / 약한 신호 = 지급일 근접·10배 이상
         out.append((f"{aid} 미회수 {a['미회수 합계']:,}원 · 최대 연체 {a['최대 연체일']}일 · 지급일 기준 {a['지급일 기준 최대 연체일']}일"
-                    f" · 장려금의 {a['이번 장려금 대비 배수']}배 · 회수율 {a['회수율%']}%", late or big))
+                    f" · 장려금의 {a['이번 장려금 대비 배수']}배 · 회수율 {a['회수율%']}%", verify.ar_notable(a), verify.ar_weak(a)))
         rc = (ctx.get("recon") or {}).get(aid)
         if rc and (rc["차이 건수"] or rc["날짜 안 맞는 입금"]):  # A6 (11/27): 입금·채권 대사 차이 (X4·X5), 정황만
             out.append((f"{aid} 입금·채권 대사 차이 {rc['차이 건수']}건 (입금 기록 없는 회수 {rc['입금 기록 없음']}건, "
@@ -215,9 +215,9 @@ def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: 
         cards, n = {}, 0
         for dept, fn in DEPT_CARDS:
             lines = []
-            for text, notable in fn(ctx):
+            for text, notable, *rest in fn(ctx):  # 12/02 셋째 값 = 약한 신호(기준 아래·근처), 없으면 False
                 n += 1
-                lines.append({"id": f"{key}#{n}", "text": text, "notable": notable})
+                lines.append({"id": f"{key}#{n}", "text": text, "notable": notable, "weak": bool(rest and rest[0]) and not notable})
             if lines:
                 cards[dept] = lines
         out.append({"unit": key, "members": u["members"], "rebate_ids": rids,
@@ -229,9 +229,38 @@ def _lines(u: dict) -> list[dict]:
     return [dict(l, dept=d) for d, ls in u["cards"].items() for l in ls]
 
 
+def signal_depts(u: dict, weak: bool = True) -> list[str]:
+    """12/02 신호가 있는 부서 칸 (눈에 띄는 줄, weak=True면 약한 신호 줄도). 겹침 = 서로 다른 부서 2개 이상."""
+    return [d for d in TASK_ORDER if any(l["notable"] or (weak and l.get("weak")) for l in u["cards"].get(d, []))]
+
+
+def combo_map(facts_json: str, result_json: str) -> dict:
+    """12/02 부서 신호 겹침 (화면 공통: Streamlit·Flask·적재 판정표가 같은 기준을 쓴다). 코드 판정:
+    신호가 서로 다른 부서 2곳 이상이고 그중 하나 이상은 눈에 띄는 신호, 또는 약한 신호만 2곳 이상인데 AI 종합이 '주의' 이상.
+    돌려줌: {대리점: {depts, strong, weak, level, why}} — depts·strong·weak는 부서 칸 이름."""
+    fu = {u["unit"]: u for u in (json.loads(facts_json or "{}").get("단위") or [])}
+    out = {}
+    for r in json.loads(result_json or "[]"):
+        u = fu.get(r.get("unit"))
+        if not u:
+            continue
+        anyd, strong = signal_depts(u), signal_depts(u, weak=False)
+        if len(anyd) >= 2 and (strong or r.get("level") != "낮음"):
+            for a in u["members"]:
+                out[a] = {"depts": anyd, "strong": strong, "weak": [d for d in anyd if d not in strong],
+                          "level": r.get("level"), "why": r.get("why", "")}
+    return out
+
+
+def is_signal(l: dict) -> bool:
+    return bool(l.get("notable") or l.get("weak"))
+
+
 def ai_input(facts: dict) -> list[dict]:
-    """AI에 보낼 단위: 눈에 띄는 줄이 있거나 바닥선이 '주의'인 단위만(나머지는 코드가 '낮음'). notable 표시는 보내지 않는다."""
-    keep = [u for u in facts["단위"] if u["floor"] != "낮음" or any(l["notable"] for l in _lines(u))]
+    """AI에 보낼 단위: 눈에 띄는 줄이 있거나 바닥선이 '주의'인 단위, 그리고 12/02부터 약한 신호라도 서로 다른 부서 2곳 이상에
+    걸친 단위(하나하나는 기준 아래지만 모이면 볼 것). 나머지는 코드가 '낮음'. notable·weak 표시는 보내지 않는다."""
+    keep = [u for u in facts["단위"] if u["floor"] != "낮음" or any(l["notable"] for l in _lines(u))
+            or len(signal_depts(u)) >= 2]
     return [{"unit": u["unit"], "members": u["members"], "규칙 바닥선": u["floor"],
              "부서 칸": {d: [{"id": l["id"], "사실": l["text"]} for l in ls] for d, ls in u["cards"].items()}} for u in keep]
 
@@ -250,11 +279,13 @@ TASK_ORDER = [DEPT_ACC, DEPT_MASTER, DEPT_AR, DEPT_SALES, DEPT_IC, DEPT_FLOW]  #
 
 
 def fake_unit(u: dict) -> dict:
-    """겹침만 본다: 3개 부서 이상 = 높음, 2개 = 주의, 1개 = 그 부서가 이미 처리 중이라 바닥선 그대로(할 일 없음)."""
-    hit = [d for d in TASK_ORDER if any(l["notable"] for l in u["cards"].get(d, []))]
-    level = "높음" if len(hit) >= 3 else "주의" if len(hit) == 2 else "낮음"
+    """겹침만 본다: 3개 부서 이상 = 높음, 2개 = 주의, 1개 = 그 부서가 이미 처리 중이라 바닥선 그대로(할 일 없음).
+    12/02: 약한 신호(기준 아래·근처)도 다른 부서와 겹치면 센다. 단, 높음은 눈에 띄는 신호만 3개 부서 이상일 때."""
+    hit = signal_depts(u)
+    strong = signal_depts(u, weak=False)
+    level = "높음" if len(strong) >= 3 else "주의" if len(hit) >= 2 else "낮음"
     level = max(level, u["floor"], key=LEVELS.index)
-    cites = [l["id"] for l in _lines(u) if l["notable"]]
+    cites = [l["id"] for l in _lines(u) if is_signal(l)]
     why = (f"부서 신호 겹침: {' · '.join(hit)} → 함께 확인 필요" if len(hit) >= 2 else
            f"{hit[0]} 신호 하나 (해당 부서 처리)" if hit else "부서 신호 없음")
     tasks, seen = [], set()
@@ -262,7 +293,7 @@ def fake_unit(u: dict) -> dict:
         dept, task = FAKE_TASK[d]
         if (dept, task) not in seen and len(tasks) < 3:
             seen.add((dept, task))
-            tasks.append({"dept": dept, "task": task, "cites": [l["id"] for l in u["cards"][d] if l["notable"]]})
+            tasks.append({"dept": dept, "task": task, "cites": [l["id"] for l in u["cards"][d] if is_signal(l)]})
     return {"unit": u["unit"], "level": level, "why": why, "cites": cites, "tasks": tasks, "source": "규칙 문장"}
 
 
@@ -347,6 +378,12 @@ def check(facts: dict, got) -> tuple[list[dict], list[dict]]:
             continue
         if _bad_words(why) or _bad_numbers(why, text_all):
             dropped.append({"unit": key, "why": "이유에 단정 표현 또는 칸에 없는 숫자 → 규칙 문장 이유"})
+            why = fb["why"]
+        # 12/02 겹침 근거 검사: '겹침'이라고 쓰려면 인용한 신호 줄(눈에 띔·약한 신호)이 서로 다른 부서 2곳 이상이어야 한다
+        # (예: 모든 대리점에 있는 '입금 파일 기록 n건'은 신호가 아니라 겹침 근거가 못 된다)
+        sig_dept = {l["id"]: l["dept"] for l in _lines(u) if is_signal(l)}
+        if "겹" in why and len({sig_dept[c] for c in cites if c in sig_dept}) < 2:
+            dropped.append({"unit": key, "why": "겹침이라 썼지만 인용한 신호 줄이 한 부서뿐 → 규칙 문장 이유"})
             why = fb["why"]
         tasks = []
         for t in a.get("tasks") or []:

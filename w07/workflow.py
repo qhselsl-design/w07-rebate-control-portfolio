@@ -277,10 +277,17 @@ class Processor:
             raise
 
     # ------------------------------------------------------------ 판정 실행 (S4)
+    def _ar_shift(self) -> int:
+        """12/02 R7 지급일 기준(config.AR_BY_PAY_DATE): 스냅샷 연체일에 더할 일수 = 맞출 지급일 − 스냅샷. 규칙 근처 후보와 같은 계산."""
+        if not config.AR_BY_PAY_DATE:
+            return 0
+        pay, _ = target_run(self.today)
+        return max(0, (pay - engine.AS_OF).days)
+
     def _evaluate(self, ev: Event) -> list[dict]:
         ds = replace(self.ds, deposits=tuple(self.deposits))
         res = engine.evaluate(ds, basis=config.BASIS, as_of=self.today, extra_agency_versions=self.corrections,
-                              cleared=self.cleared, acknowledged=self.acknowledged)
+                              cleared=self.cleared, acknowledged=self.acknowledged, overdue_shift=self._ar_shift())
         run_id = self.s.next_id("RUN", "eval_run", "run_id", 3)
         changed = 0
         for c in res.claims:
@@ -1447,8 +1454,9 @@ class Processor:
     def _open_ar(self, rebate_ids: list[str]) -> str:
         """채권관리팀 일괄 협의 1건 (J9) + 대리점별 상계 계산 (J5 대안 1)."""
         over = defaultdict(int)
+        shift = self._ar_shift()  # 12/02 R7과 같은 기준(지급일)으로 상계 가능 채권을 센다
         for ar_ in self.ds.receivables:
-            if ar_.aging_days > config.OVERDUE_DAYS:
+            if ar_.aging_days + shift > config.OVERDUE_DAYS:
                 over[ar_.agency_id] += ar_.outstanding
         by_agency = defaultdict(int)
         for rid in rebate_ids:
@@ -1483,9 +1491,18 @@ class Processor:
             e = self.s.claim_eval(c["rebate_id"])
             need = e["required_approver"]
             normal = not e["flags"]
+            # 12/02 순서: 0 규칙 통과 / 1 부서 신호 겹침(규칙 통과 중 코드가 고름) / 2 예외 / 3 영업임원
             key = (c["period_ym"], 0 if need == config.TEAM_SALES_SUPPORT and normal else
-                   1 if need == config.TEAM_SALES_SUPPORT else 2, e["group_id"] or "", need)
+                   2 if need == config.TEAM_SALES_SUPPORT else 3, e["group_id"] or "", need)
             buckets[key].append(c)
+        for key in [k for k in buckets if k[1] == 0]:  # 12/02 규칙 통과 중 부서 신호가 겹친 대리점 → 별도 결재
+            combo = self._combo_agencies(buckets[key])
+            if combo:
+                moved = [c for c in buckets[key] if c["agency_id"] in combo]
+                buckets[key] = [c for c in buckets[key] if c["agency_id"] not in combo]
+                buckets[(key[0], 1, key[2], key[3])].extend(moved)
+                if not buckets[key]:
+                    del buckets[key]
         for (period, order, gid, need), claims in sorted(buckets.items()):
             bucket = f"{period}|{order}|{gid}|{need}"
             open_same = next((w for w in self.s.open_works() if w["kind"] == WorkKind.승인 and w["decision"] is None
@@ -1509,8 +1526,8 @@ class Processor:
                                    "WHERE l.rebate_id=? AND w.kind=?", (c["rebate_id"], str(WorkKind.승인)))
                         for c in claims)
             word = "재승인" if again else "승인"
-            title = {0: f"{period} 정상 일괄 {word}", 1: f"{period} 영업지원팀 예외 {word}",
-                     2: f"{gid} {period} 영업임원 {word}"}[order]
+            title = {0: f"{period} 규칙 통과 일괄 {word}", 1: f"{period} 부서 신호 겹침 {word}",
+                     2: f"{period} 영업지원팀 예외 {word}", 3: f"{gid} {period} 영업임원 {word}"}[order]
             total = sum(c["amount"] for c in claims)
             detail = {"건수": len(claims), "합계": total, "묶음": bucket, "결재자": need}
             reasons = {c["rebate_id"]: self.reapprove_reason[c["rebate_id"]] for c in claims
@@ -1541,6 +1558,18 @@ class Processor:
                              detail["상신"]["판단"][:150])
             evals = [dict(self.s.claim_eval(c["rebate_id"])) | {"amount": c["amount"]} for c in claims]
             self._ai(wid, "승인", self._approval_facts(title, evals))
+
+    def _combo_agencies(self, claims: list) -> set[str]:
+        """12/02 규칙 통과 건 중 부서 신호가 겹친 대리점 (코드 판정, AI 없음 → 다시 만들어도 같은 결과).
+        겹침 = 신호가 서로 다른 부서 2곳 이상이고 그중 하나 이상은 눈에 띄는 신호(나머지는 기준 근처 약한 신호여도 됨).
+        각 부서 규칙으로는 통과지만 모이면 볼 건이라 별도 결재로 올린다. 결재선(영업지원팀 전결)은 그대로(M1), 정황 ≠ 부정(M6)."""
+        evals = [dict(self.s.claim_eval(c["rebate_id"])) | {"amount": c["amount"]} for c in claims]
+        sf = self._signal_facts("", self._approval_facts("부서 신호 겹침 판정", evals))
+        out = set()
+        for u in sf.get("단위", []):
+            if len(signals.signal_depts(u)) >= 2 and signals.signal_depts(u, weak=False):
+                out |= set(u["members"])
+        return out
 
     # ------------------------------------------------------------ C4 권한 미달 지급 사후검토 (AI위임방안 §4.12, G36~G38)
     def _open_post_reviews(self) -> None:
@@ -2262,7 +2291,7 @@ class Processor:
             g["history"] = [{"period": k, "sum": v[0], "approvers": sorted(v[1])} for k, v in sorted(hist.items())]
         ar_agencies = {m for g in groups.values() for m in g["members"]} | {c["agency_id"] for c in claims}
         recs = [r for r in self.ds.receivables if r.agency_id in ar_agencies and r.outstanding > 0]
-        over = [r for r in recs if r.aging_days > config.OVERDUE_DAYS]
+        over = [r for r in recs if r.aging_days + self._ar_shift() > config.OVERDUE_DAYS]  # 12/02 R7과 같은 기준
         ar_detail = {"open_count": len(recs), "open_amount": sum(r.outstanding for r in recs),
                      "over_count": len(over), "over_amount": sum(r.outstanding for r in over)} if engine.FLAG_AR in flags else None
         (inq_due, inq_run, _), cond_due = inquiry_due(self.today), add_bdays(self.today, config.CONDITION_DAYS)
@@ -2507,12 +2536,13 @@ class Processor:
             info = {"미회수 합계": tot, "최대 연체일": mx, "맞출 지급일": pay.isoformat(), "지급일 기준 최대 연체일": mx + gap,
                     "이번 장려금 대비 배수": round(tot / amt, 1) if amt else None,
                     "회수율%": round((issued - sum(x.outstanding for x in ars)) / issued * 100) if issued else None,
-                    "90일 초과 규칙": "해당" if mx > config.OVERDUE_DAYS else "해당 없음"}
+                    # 12/02 R7이 지급일 기준이면 '규칙 해당'도 지급일 기준 (_ar_shift = gap)
+                    "90일 초과 규칙": "해당" if mx + self._ar_shift() > config.OVERDUE_DAYS else "해당 없음"}
             at_pay = mx + gap
             info["지급일 기준 판정"] = ("90일 초과" if at_pay > config.OVERDUE_DAYS else
                                    "90일 근접" if at_pay > config.OVERDUE_DAYS - config.NEAR_TIMING_MARGIN else "해당 없음")
             rows[aid]["채권"] = info
-            if mx > config.OVERDUE_DAYS:
+            if info["90일 초과 규칙"] == "해당":
                 continue  # 이미 규칙(R7)이 잡은 곳
             if info["지급일 기준 판정"] != "해당 없음":
                 cands.append({"유형": "시점 위험", "대리점": aid, "수준": "초과" if at_pay > config.OVERDUE_DAYS else "근접",
@@ -2562,10 +2592,8 @@ class Processor:
         # 근처 신호 거르기 (11/23): 시점 '근접'과 규모는 혼자면 후보로 올리지 않는다(수치는 AI에 그대로 간다)
         # - 근접: 관계 후보·지난 회차 반려·마스터 변경 또는 강한 규모(NEAR_AR_LARGE배 이상, 회수율 기준 미만)와 겹칠 때만
         # - 규모: 시점(초과·근접 후보)·관계·반려·마스터 변경과 겹치거나 NEAR_AR_LARGE배 이상일 때만
-        def strong(a):
-            ar = rows[a].get("채권") or {}
-            return ((ar.get("이번 장려금 대비 배수") or 0) >= config.NEAR_AR_LARGE
-                    or (ar.get("회수율%") is not None and ar["회수율%"] < config.NEAR_COLLECT_PCT))
+        def strong(a):  # 12/02 채권 기준 하나: verify.ar_flags '규모 큼' (15배 이상 또는 회수율 65% 미만)
+            return signals.verify.ar_flags(rows[a].get("채권"))["규모 큼"]
         base = {c["대리점"] for c in cands if c["유형"] == "관계 위험"} | {
             a for a, r in rows.items() if r.get("마스터 변경") or any(x.get("원본 상태") == "반려" for x in r.get("회차", []))}
         cands = [c for c in cands if c.get("수준") != "근접" or c["대리점"] in base or strong(c["대리점"])]

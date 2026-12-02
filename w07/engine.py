@@ -335,11 +335,13 @@ def evaluate(
     cleared: Iterable[str] = (),
     sum_by: str = SUM_BY_PERIOD,
     acknowledged: Iterable[str] = (),
+    overdue_shift: int = 0,
 ) -> EvaluationResult:
     """장려금 전 건을 판정한다.
 
     - 반려 건은 지급되지 않으므로 그룹 합산에서 제외한다.
     - 채권 연체(R7)는 원본 스냅샷(2026-07-01) 기준이라, 지금 결정하는 미지급 건에만 적용한다.
+    - overdue_shift: 12/02 R7을 지급일 기준으로 볼 때 스냅샷 연체일에 더할 일수(스냅샷 → 맞출 지급일). 0이면 스냅샷 기준.
     - cleared: 관계 해소가 확인된 대리점·정정 사건 ID (R9 그룹 유지와 보류 모두 해제)
     - acknowledged: 변경 사유만 확인된 정정 사건·대리점 ID (보류만 해제, 그룹·합산 유지)
     """
@@ -356,7 +358,7 @@ def evaluate(
 
     overdue_by_agency: dict[str, int] = defaultdict(int)
     for ar in ds.receivables:
-        if ar.aging_days > OVERDUE_DAYS:
+        if ar.outstanding > 0 and ar.aging_days + overdue_shift > OVERDUE_DAYS:
             overdue_by_agency[ar.agency_id] += ar.outstanding
 
     amount_by_agency_month: dict[tuple[str, str], int] = defaultdict(int)

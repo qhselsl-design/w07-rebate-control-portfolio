@@ -115,12 +115,26 @@ BUNDLE = "__묶음__"
 LIST_COLS = [2.2, 3.4, 1.0]  # 12/02 건별 목록 줄: 대리점+금액 · AI 추천·위험·판정 · 버튼 (좁은 2단 탭에서도 겹치지 않게)
 
 
-def _check_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, flags_fn, won_fn) -> str:
-    """한 건에서 확인할 것 (시스템 판정 → AI 확인할 점 → AI 처리 추천 → 부서 신호). 사실만 모아 보여 준다."""
+COMBO_CHIP = '<span class="w-chip" style="color:#6D28D9;background:#F3E8FF;border:1px solid #D8B4FE;font-weight:600">부서 신호 겹침</span>'
+
+
+def _combo_html(c: dict) -> str:
+    """12/02 부서 신호 겹침: 어느 부서 신호가 모였는지 + AI 종합 이유. 각 부서는 통과지만 모이면 볼 건 (정황 ≠ 부정, M6)."""
+    weak = [d for d in c["depts"] if d not in (c.get("strong") or [])]
+    who = " + ".join(c["depts"]) + (f' <span class="w-small">(기준 근처: {_e(", ".join(weak))})</span>' if weak else "")
+    return (f'{COMBO_CHIP} <b>{who}</b>'
+            f'<div class="w-small">서로 다른 부서 신호 {len(c["depts"])}곳이 한 대리점에 모임 (시스템 계산) · '
+            f'AI 종합 {_e(c["level"])}: {_e(c.get("why") or "")}</div>')
+
+
+def _check_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, flags_fn, won_fn, combo: dict | None = None) -> str:
+    """한 건에서 확인할 것 (시스템 판정 → [부서 신호 겹침] → AI 확인할 점 → AI 처리 추천 → 부서 신호). 사실만 모아 보여 준다."""
     rows = []
     fl = flags_fn(ev.get("flags") or "")
     rows.append(("시스템 판정", "w-blu", (fl or "표시 없음") + (f' · 필요 승인권자 {_e(ev.get("required_approver") or "-")}'
                                                               f' · 그룹 합산 {won_fn(ev.get("group_sum") or 0)}' if ev else "")))
+    if combo:
+        rows.append(("신호 겹침", "w-yel", _combo_html(combo)))
     if f:
         rows.append(("AI 확인할 점", "w-yel", f'{risk_chip(f.get("kind"))} {_e(f.get("point", ""))}'
                      f'<div class="w-small">근거: {_e(f.get("evidence", ""))}</div>'
@@ -167,13 +181,21 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                 f'{int(l["period_ym"][5:])}월</span>')
 
     # 묶음: AI가 짚지 않은 건 (6건 이상일 때만, 묶음을 풀면 모두 한 줄씩)
+    combo = ctx.get("combo") or {}  # 12/02 부서 신호 겹침(결재 AI가 짚지 않았어도 묶음에서 빼고 확인 필수)
     flagged = [l for l in rows if l["rebate_id"] in want2 or l["rebate_id"] in want3 or l["agency_id"] in finds
-               or sel_of(l["rebate_id"]) != PASS]
+               or l["agency_id"] in combo or sel_of(l["rebate_id"]) != PASS]
     bundle = [l for l in rows if l not in flagged] if len(rows) > 5 and not stt.get("unbundled") else []
     flagged = [l for l in rows if l not in bundle]
-    # 12/02 확인 필수 = AI가 짚은 건(위험 칩)·AI가 조건/보류를 추천한 건·사람이 처리를 바꾼 건. 나머지는 '보기'(선택)
-    must = {l["rebate_id"] for l in flagged if l["rebate_id"] in want2 or l["rebate_id"] in want3
-            or l["agency_id"] in finds or (ctx.get("kinds") or {}).get(l["agency_id"]) or sel_of(l["rebate_id"]) != PASS}
+    # 12/02 확인 필수 = AI가 짚은 건(위험 칩)·AI가 조건/보류를 추천한 건·부서 신호가 겹친 건·사람이 처리를 바꾼 건. 나머지는 '보기'(선택)
+    def light(l):  # 12/02 채권 신호 단독 + AI 처리 '확인 표시'까지 → 채권관리팀 몫이라 확인 필수에서 뺀다 (보기는 그대로)
+        aid, rid = l["agency_id"], l["rebate_id"]
+        ks = set((ctx.get("kinds") or {}).get(aid) or ([finds[aid].get("kind")] if aid in finds else []))
+        return (bool(ks) and ks <= {"규모 위험", "시점 위험"} and int((item_of.get(rid) or {}).get("stage") or 1) <= 1
+                and aid not in combo and rid not in want2 and rid not in want3 and sel_of(rid) == PASS)
+
+    must = {l["rebate_id"] for l in flagged if (l["rebate_id"] in want2 or l["rebate_id"] in want3
+            or l["agency_id"] in finds or l["agency_id"] in combo
+            or (ctx.get("kinds") or {}).get(l["agency_id"]) or sel_of(l["rebate_id"]) != PASS) and not light(l)}
     submit_mode = bool(ctx.get("submit_mode"))  # 11/29 B안: 건별 확인이 곧 결재, 마지막 확인이 제출
     whys = stt.setdefault("why", {})
 
@@ -200,7 +222,8 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
             st.markdown(f'<div class="w-card" style="margin-top:4px"><div class="w-card-hd"><b>{_e(nm)} AI 브리핑</b>'
                         f'<span class="w-small">시스템 판정 · AI 확인 · 부서 신호 (사실만)</span></div>'
                         + (f'<div style="margin:4px 0 2px">{risk_chips(kinds, True)}</div>' if kinds else "")
-                        + _check_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), flags_fn, won_fn)
+                        + _check_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), flags_fn, won_fn,
+                                      combo=combo.get(l["agency_id"]))
                         + '</div>', unsafe_allow_html=True)
         with t_rf:
             from . import rollforward  # 11/29 그 대리점의 장려금 증감 (1~6월)
@@ -311,6 +334,7 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
                 cc[1].markdown(((f'<span class="w-chip w-grn">✓ {SHOW[sel]}</span> ' if done else
                                  ('<span class="w-chip w-red">확인 필요</span> ' if need else "")
                                  + f'<span class="w-chip {COLOR[sel]}">AI: {SHOW[sel]}</span> ')
+                                + (COMBO_CHIP + " " if l["agency_id"] in combo else "")  # 12/02 부서 신호 겹침
                                 + (risk_chips(kinds) + " " if kinds else "")  # 12/01 위험이 둘 이상이면 칩 모두
                                 + ('<span class="w-chip w-gry">부서 신호</span>' if dept_of.get(l["agency_id"]) else "")
                                 + f'<div class="w-small">{_e(fl) if fl and fl != "정상" else "판정 표시 없음"}</div>'),

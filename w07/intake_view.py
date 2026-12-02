@@ -60,6 +60,14 @@ def load(s, names: dict) -> dict:
                  "WHERE w.title LIKE ? AND f.findings_json IS NOT NULL ORDER BY f.finding_id", (f"%{PERIOD}%",)):
         for f in json.loads(r["findings_json"] or "[]"):
             findings.setdefault(f.get("agency"), f)
+    # 12/02 부서 신호 겹침 결재에 들어간 건 (규칙은 통과, 코드가 서로 다른 부서 신호가 모였다고 고른 건)
+    combo_rids, combo_of = set(), {}
+    from . import signals
+    for w in s.q("SELECT work_id FROM work_item WHERE kind='승인' AND title LIKE ? AND title LIKE '%부서 신호 겹침%'", (f"%{PERIOD}%",)):
+        combo_rids |= {l["rebate_id"] for l in s.q("SELECT rebate_id FROM work_claim WHERE work_id=?", (w["work_id"],))}
+        sg = s.one("SELECT facts_json, result_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (w["work_id"],))
+        if sg:  # 무엇이 겹쳤는지 (판정표 AI 칸에 한 줄)
+            combo_of.update(signals.combo_map(sg["facts_json"], sg["result_json"]))
     rows = []
     for c in claims:
         e = s.claim_eval(c["rebate_id"])
@@ -68,31 +76,34 @@ def load(s, names: dict) -> dict:
         ovd = "채권협의필요" in flags
         rows.append(dict(rid=c["rebate_id"], ag=c["agency_id"], name=names.get(c["agency_id"], c["agency_id"]),
                          amt=c["amount"], gsum=e["group_sum"], rel=rel, ovd=ovd, overdue=e["overdue_ar"],
+                         combo=not (rel or ovd) and c["rebate_id"] in combo_rids,
+                         combo_info=combo_of.get(c["agency_id"]) if c["rebate_id"] in combo_rids else None,
                          deposit="입금계좌공유정황" in flags, ai=findings.get(c["agency_id"])))
-    normal = [r for r in rows if not (r["rel"] or r["ovd"])]
+    normal = [r for r in rows if not (r["rel"] or r["ovd"] or r["combo"])]  # 12/02 '규칙 통과' (겹침 제외)
+    combo = [r for r in rows if r["combo"]]
     run = s.one("SELECT * FROM eval_run ORDER BY run_id LIMIT 1")
     works = s.one("SELECT COUNT(*) n FROM work_item WHERE title LIKE ?", (f"%{PERIOD}%",))["n"]
-    return dict(rows=rows, normal=normal, run=run, works=works)
+    return dict(rows=rows, normal=normal, combo=combo, run=run, works=works)
 
 
 def order(rows):
     """이야기 순서: 관련자 → 90일 초과(AI 있음 먼저) → 정상 중 AI → 나머지, 같은 묶음 안에서는 금액 큰 순."""
     def key(r):
-        grp = 0 if r["rel"] else 1 if r["ovd"] else 2 if r["ai"] else 3
+        grp = 0 if r["rel"] else 1 if r["ovd"] else 1.5 if r.get("combo") else 2 if r["ai"] else 3
         return (grp, 0 if r["ai"] else 1, -r["amt"])
     return sorted(rows, key=key)
 
 
 def tiles_html(d) -> str:
-    rows, normal = d["rows"], d["normal"]
-    exc = [r for r in rows if r not in normal]
+    rows, normal, combo = d["rows"], d["normal"], d.get("combo") or []
+    exc = [r for r in rows if r not in normal and r not in combo]
     rel, ovd = sum(r["rel"] for r in rows), sum(r["ovd"] and not r["rel"] for r in rows)
-    ai_n = sum(1 for r in normal if r["ai"])
     t = [("#4B5563", "6월 장려금", f"{len(rows)}건", _won(sum(r['amt'] for r in rows)), "원본 적재 완료"),
-         ("#16A34A", "정상 → 묶음 승인", f"{len(normal)}건", _won(sum(r['amt'] for r in normal)), "결재자 영업지원팀"),
-         ("#DC2626", "예외 → 건별 처리", f"{len(exc)}건", _won(sum(r['amt'] for r in exc)),
-          f"관련자 {rel}건 → 영업임원<br>90일 초과 {ovd}건 → 채권 협의"),
-         ("#EA8A0C", "AI 확인할 점", f"{ai_n}건", f"정상 {len(normal)}건 중", "규칙이 못 잡은 위험")]
+         ("#16A34A", "규칙 통과 → 묶음 승인", f"{len(normal)}건", _won(sum(r['amt'] for r in normal)), "결재자 영업지원팀"),
+         ("#7C3AED", "부서 신호 겹침 → 건별 확인", f"{len(combo)}건", _won(sum(r['amt'] for r in combo)),
+          "규칙은 통과 · 다른 부서 신호가 한 대리점에 모임"),
+         ("#DC2626", "규칙 예외 → 건별 처리", f"{len(exc)}건", _won(sum(r['amt'] for r in exc)),
+          f"관련자 {rel}건 → 영업임원<br>90일 초과(지급일 기준) {ovd}건 → 채권 협의")]  # 12/02
     return '<div class="ik-tiles">' + "".join(
         f'<div class="ik-tile" style="--c:{c}"><div class="l">{l}</div><div class="n">{n}</div>'
         f'<div class="a">{a}</div><div class="s">{s_}</div></div>' for c, l, n, a, s_ in t) + "</div>"
@@ -107,6 +118,8 @@ def table_html(rows) -> str:
         elif r["ovd"]:
             rule = '<span class="ik-tag" style="color:#1D4ED8;border-color:#BFD3FB;background:#EEF4FF">90일 초과 연체</span>' \
                    f'<span class="ik-sub">{r["overdue"]:,}원</span>'
+        elif r.get("combo"):  # 12/02
+            rule = '<span class="ik-tag" style="color:#6D28D9;border-color:#D8B4FE;background:#F3E8FF">부서 신호 겹침</span>'
         else:
             rule = '<span class="ik-tag" style="color:#4B5563;border-color:#E3E7EE;background:#F3F5F9">표시 없음</span>'
         if r["deposit"]:
@@ -117,6 +130,11 @@ def table_html(rows) -> str:
             _lv, col = LVL.get(r["ai"].get("limit") or 1, LVL[1])
             ai = risk_chip(r["ai"].get("kind"), detail=False) + f' <span style="color:{col}">{escape(r["ai"].get("point", ""))}</span>'
             dot = '<span class="ik-dot">●</span>' if r["ai"].get("kind") == "관계 위험" else ""
+        ci = r.get("combo_info")
+        if ci:  # 12/02 무엇이 겹쳤는지
+            ai = (f'<div style="color:#6D28D9"><b>겹침</b> {escape(" + ".join(ci["depts"]))}'
+                  + (f' <span class="ik-sub">(기준 근처: {escape(", ".join(ci["weak"]))})</span>' if ci["weak"] else "")
+                  + '</div>' + (ai if r["ai"] else ""))
         color_amt = r["gsum"] if r["rel"] else r["amt"]
         out.append(f'<tr class="{"rel" if r["rel"] else ""}"><td>{dot}{escape(r["name"])}<span class="ik-code">{r["ag"].replace("-", "‑")}</span></td>'
                    f'<td class="amt" style="{heat(color_amt)}">{r["amt"]:,}</td><td>{rule}</td><td>{ai}</td></tr>')
@@ -152,10 +170,11 @@ def render(st, s, names: dict, on_next) -> None:
     with st.container(border=True):
         st.markdown("**판정 결과**", unsafe_allow_html=True)
         rows = order(d["rows"])
-        normal = d["normal"]
+        normal, combo = d["normal"], d.get("combo") or []
         opts = {f"전체 {len(rows)}": rows,
-                f"예외 {len(rows) - len(normal)}": [r for r in rows if r not in normal],
-                f"정상 {len(normal)}": [r for r in rows if r in normal],
+                f"예외 {len(rows) - len(normal) - len(combo)}": [r for r in rows if r not in normal and r not in combo],
+                f"겹침 {len(combo)}": [r for r in rows if r in combo],
+                f"규칙 통과 {len(normal)}": [r for r in rows if r in normal],
                 f"AI 확인 {sum(1 for r in rows if r['ai'])}": [r for r in rows if r["ai"]]}
         f1, f2 = st.columns([3, 1])
         pick = f1.segmented_control("보기", list(opts), default=list(opts)[0], key="ik-filter", label_visibility="collapsed")
