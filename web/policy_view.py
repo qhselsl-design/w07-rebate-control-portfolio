@@ -1,0 +1,206 @@
+"""경영진 화면 /policy — 장려금 정책 선택지 비교 (12/06, Flask Blueprint).
+
+구조: 통제 절차는 기준 하나, 경영진은 선택지를 비교해 고른다 (docs/경영진보고_장려금정책.md 3-0, 앱 명세 6절).
+- 모든 숫자는 w07.policy 계산 결과에서만 가져온다 (화면은 계산하지 않고 고르고 모양만 낸다).
+- AI 정책 메모는 w07.policy_memo (기존 AI 호출부 재사용, 가짜 모드 지원, 메모 숫자 자동 대조).
+- 확정(초안 표시)은 경영진 역할만. 세션 상태에만 저장하고 사건 기록(w07/enums.py, replay)은 건드리지 않는다.
+- 원칙: AI는 추천만, 결정은 경영진(M1). G-01은 정황이며 '소명 필요'(M6).
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from urllib.parse import urlencode
+
+from flask import Blueprint, redirect, render_template, request, session as fsession
+
+from w07 import policy, policy_memo, ui
+
+from . import shell
+
+bp = Blueprint("policy", __name__)
+
+TOP = "장려금 정책"
+EXEC_ROLE = "경영진"
+GPM_CHOICES = [(0.1926, "19.26% (현재 추정)"), (0.178, "17.8% (하한 시나리오)"), (0.168, "16.8%"), (0.158, "15.8% (하한 끝)")]
+HOLD_CHOICES = [(0, "연체가 있으면 모두"), (30, "약정일 지나 30일 초과 (기본)"), (90, "90일 초과")]
+HOLD_DEFAULT = policy.Policy().hold_days  # 30 (12/06 변경)
+GOAL_CHOICES = [("annual_saving", "연 절감 목표 (만원)"), ("company_share", "회사 몫 최소 (%)")]
+# What-If 조절 칸 (이름, 기본값 %, 최소, 최대, 단계)
+KNOBS = {"share": (55.7, 50.0, 65.0, 0.1), "bonus": (10.0, 5.0, 20.0, 0.5), "cap": (65.0, 55.7, 65.0, 0.1),
+         "resp": (0.0, 0.0, 5.0, 0.5)}
+
+_MEMO: dict = {}  # 브라우저(세션 sid)별 마지막 AI 메모 — 서버 메모리에만
+
+
+# ------------------------------------------------------------------ 공통
+def _gate() -> str:
+    fsession.setdefault("role", shell.ROLES[0])
+    if request.method == "GET" and request.args.get("role") in shell.ROLES:
+        fsession["role"] = request.args["role"]
+    return fsession["role"]
+
+
+def _sid() -> str:
+    sid = fsession.get("sid") or uuid.uuid4().hex
+    fsession["sid"] = sid
+    return sid
+
+
+def _num(src, key: str) -> float:
+    d, lo, hi, _ = KNOBS[key]
+    try:
+        v = float(src.get(key, d))
+    except (TypeError, ValueError):
+        v = d
+    return min(max(v, lo), hi)
+
+
+def knobs(src) -> dict:
+    """조절 칸 값 (화면 단위 %). 범위를 벗어나면 끝값으로."""
+    k = {x: _num(src, x) for x in KNOBS}
+    try:
+        k["hold"] = int(src.get("hold", HOLD_DEFAULT))
+    except (TypeError, ValueError):
+        k["hold"] = HOLD_DEFAULT
+    if k["hold"] not in [h for h, _ in HOLD_CHOICES]:
+        k["hold"] = HOLD_DEFAULT
+    try:
+        k["gpm"] = float(src.get("gpm", policy.CH_GPM))
+    except (TypeError, ValueError):
+        k["gpm"] = policy.CH_GPM
+    if k["gpm"] not in [g for g, _ in GPM_CHOICES]:
+        k["gpm"] = policy.CH_GPM
+    return k
+
+
+def to_policy(k: dict) -> policy.Policy:
+    return policy.Policy(share=round(k["share"] / 100, 6), bonus_rate=round(k["bonus"] / 100, 6),
+                         cap_share=round(k["cap"] / 100, 6), hold_days=k["hold"], ch_gpm=k["gpm"],
+                         response=round(k["resp"] / 100, 6),
+                         label=f"이익 연동 {k['share']:g}%" + ("" if is_default(k) else " (조절 값)"))
+
+
+def _qs(k: dict) -> str:
+    return urlencode({x: (f"{k[x]:g}" if isinstance(k[x], float) else k[x]) for x in ("share", "bonus", "cap", "hold", "gpm", "resp")})
+
+
+def is_default(k: dict) -> bool:
+    """조절 칸이 모두 기본값(C안)인지."""
+    return all(abs(k[x] - KNOBS[x][0]) < 1e-9 for x in KNOBS) and k["hold"] == HOLD_DEFAULT and abs(k["gpm"] - policy.CH_GPM) < 1e-9
+
+
+def pct(x, nd: int = 1, sign: bool = False) -> str:
+    if x is None:
+        return "—"
+    return policy_memo.pct(x, nd, sign)
+
+
+def man(won, sign: bool = False) -> str:
+    if won is None:
+        return "—"
+    s = policy_memo.man(abs(won)) if won < 0 else policy_memo.man(won)
+    return ("−" if won < 0 else ("+" if sign and won > 0 else "")) + s
+
+
+# ------------------------------------------------------------------ 이번 달 적용 효과
+def month_effect(pol: policy.Policy) -> dict:
+    """6월분: 현행 청구액 vs 선택안 기본분(연체 보류 적용). 숫자는 hold_rule()과 원본 청구액(load_data)에서만."""
+    hr = policy.hold_rule(policy=pol)
+    data = policy.load_data()
+    g01 = set(policy.diagnosis()["g01"]["members"])
+    rows = []
+    for a, x in hr["agencies"].items():
+        cur = int(data["rebate"][a][policy.LAST])
+        rows.append(dict(agency=a, name=ui.NAMES.get(a, a), current=cur, amount=x["amount"], diff=x["amount"] - cur,
+                         rate=(x["amount"] - cur) / cur if cur else None, hold=x["hold"], pay=x["amount"] - x["hold"],
+                         g01=a in g01))
+    up = sorted(rows, key=lambda r: -r["diff"])[:5]
+    down = sorted(rows, key=lambda r: r["diff"])[:5]
+    cur_tot = sum(r["current"] for r in rows)
+    return dict(up=up, down=down, g01=[r for r in rows if r["g01"]], n_up=sum(1 for r in rows if r["diff"] > 0),
+                n_down=sum(1 for r in rows if r["diff"] < 0), current_total=cur_tot, rule=hr,
+                held_units=[u for u in hr["units"] if u["held"]][:8])
+
+
+# ------------------------------------------------------------------ 화면
+@bp.get("/policy")
+def view():
+    r = _gate()
+    k = knobs(request.args)
+    pol = to_policy(k)
+    if not policy.available():
+        return render_template("policy.html", top=TOP, subs=None, sub=None, view="policy", missing=True, role=r)
+    diag = policy.diagnosis()
+    cmp = policy.compare_options()
+    wi = policy.what_if(pol)
+    sens = policy.sensitivity(pol)
+    goal = None
+    gm = request.args.get("goal_metric")
+    gv = request.args.get("goal_value", "").replace(",", "").strip()
+    if gm in dict(GOAL_CHOICES) and gv:
+        try:
+            v = float(gv)
+            target = v * 10_000 if gm == "annual_saving" else v / 100
+            goal = policy.goal_seek(target, var="share", metric=gm, base=pol)
+            goal["input"] = v
+        except ValueError:
+            goal = dict(found=False, message="숫자를 넣어 주세요", input=gv)
+    memo = _MEMO.get(fsession.get("sid"))
+    draft = fsession.get("policy_draft")
+    msg = fsession.pop("policy_msg", None)
+    opts = [(c["key"], c["label"]) for c in cmp["cards"]] + [("W", f"What-If 값: {pol.label}")]
+    return render_template(
+        "policy.html", top=TOP, subs=None, sub=None, view="policy:" + _qs(k), missing=False,
+        diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
+        goal_choices=GOAL_CHOICES, k=k, qs=_qs(k), knobs_open=bool(request.args.get("share") or request.args.get("open")),
+        default_k=is_default(k), gpm_choices=GPM_CHOICES, hold_choices=HOLD_CHOICES, knob_def=KNOBS,
+        eff=month_effect(pol), memo=memo, draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
+        options=opts, pct=pct, man=man,
+        charts=dict(growth=diag["charts"]["growth"], tiers=diag["charts"]["rate_tiers"], range=diag["charts"]["rate_range"],
+                    tornado=[dict(label=x["label"], lo=x["delta_lo"], hi=x["delta_hi"]) for x in sens["rows"]]),
+    )
+
+
+@bp.post("/policy/memo")
+def memo():
+    _gate()
+    k = knobs(request.form)
+    pol = to_policy(k)
+    res = policy_memo.write(policy.diagnosis(), policy.compare_options(), policy.what_if(pol))
+    res["basis"] = pol.label
+    res["at"] = datetime.now().strftime("%m-%d %H:%M")
+    res["qs"] = _qs(k)
+    _MEMO[_sid()] = res
+    return redirect(f"/policy?{_qs(k)}#memo")
+
+
+@bp.post("/policy/confirm")
+def confirm():
+    r = _gate()
+    k = knobs(request.form)
+    if request.form.get("act") == "clear":
+        if r == EXEC_ROLE:
+            fsession.pop("policy_draft", None)
+        return redirect(f"/policy?{_qs(k)}#confirm")
+    if r != EXEC_ROLE:
+        fsession["policy_msg"] = ("err", f"확정 초안은 '{EXEC_ROLE}' 역할만 만들 수 있습니다. 위쪽 역할을 바꿔 주세요.")
+        return redirect(f"/policy?{_qs(k)}#confirm")
+    opt, reason = request.form.get("option", ""), request.form.get("reason", "").strip()
+    cmp = policy.compare_options()
+    labels = {c["key"]: c for c in cmp["cards"]}
+    if opt == "W":
+        pol = to_policy(k)
+        chosen = dict(key="W", label=pol.label, policy=pol.as_dict())
+    elif opt in labels:
+        chosen = dict(key=opt, label=labels[opt]["label"], policy=labels[opt]["policy"])
+    else:
+        fsession["policy_msg"] = ("err", "선택안을 골라 주세요.")
+        return redirect(f"/policy?{_qs(k)}#confirm")
+    if not reason:
+        fsession["policy_msg"] = ("err", "선택 이유를 적어 주세요. 이유는 결정 근거로 남습니다.")
+        return redirect(f"/policy?{_qs(k)}#confirm")
+    fsession["policy_draft"] = dict(chosen, reason=reason, by=r, at=datetime.now().strftime("%Y-%m-%d %H:%M"),
+                                    recommended=cmp["recommended"], follows_ai=opt == cmp["recommended"])
+    fsession["policy_msg"] = ("ok", "확정 초안을 저장했습니다 — 다음 정산부터 적용 예정 (아직 사건 기록 전)")
+    return redirect(f"/policy?{_qs(k)}#confirm")

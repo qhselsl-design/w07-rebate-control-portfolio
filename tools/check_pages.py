@@ -19,10 +19,11 @@ from web.server import app  # noqa: E402
 
 PAGES = ["/", "/intake", "/inquiries", "/inquiries/reply", "/inquiries/done", "/fix", "/pay",
          "/history", "/history/claims", "/history/rollforward", "/history/raw",
-         "/t/결재", "/t/채권 검토", "/t/사후검토"]
+         "/t/결재", "/t/채권 검토", "/t/사후검토", "/policy"]
 CASES = [(u, "영업지원팀") for u in PAGES] + [
     ("/work/PR-0001", "영업지원팀"), ("/work/CO-0001", "채권관리팀"), ("/work/AP-0001", "영업지원팀"),
-    ("/work/AP-0003", "영업지원팀"), ("/work/CD-0001", "채권관리팀"), ("/work/AP-0001", "채권관리팀")]
+    ("/work/AP-0003", "영업지원팀"), ("/work/CD-0001", "채권관리팀"), ("/work/AP-0001", "채권관리팀"),
+    ("/policy", "경영진")]
 
 app.config["PROPAGATE_EXCEPTIONS"] = True
 bad = 0
@@ -40,7 +41,7 @@ for url, role in CASES:
     except Exception:  # noqa: BLE001 화면 오류를 모아 보인다
         err = traceback.format_exc()[-300:]
     bad += bool(err)
-    print(url, role, "ERR" if err else "ok", err, "| 제목 있음" if "v-title" in html or "w-head" in html else "| 제목 없음")
+    print(url, role, "ERR" if err else "ok", err, "| 제목 있음" if "v-title" in html or "w-head" in html or "pv-h" in html else "| 제목 없음")
     if url == "/work/CD-0001":
         print("   경로 위젯 글자:", "찍힘(버그)" if "DeltaGenerator" in html else "없음")
 sys.exit(1 if bad else 0)

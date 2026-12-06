@@ -1,0 +1,316 @@
+{% extends "base.html" %}
+{# 경영진 화면 /policy (12/06). 숫자는 모두 w07.policy 결과 — 이 템플릿은 모양만 낸다. #}
+{% block head %}
+<style>
+.pv-h{font-size:1.45rem;font-weight:700;margin:4px 0 2px}
+.pv-sub{color:#475569;font-size:.92rem;margin-bottom:6px}
+.pv-sec{font-size:1.12rem;font-weight:700;margin:26px 0 8px;padding-top:6px;border-top:1px solid #e2e8f0}
+.pv-grid{display:grid;gap:12px}
+.pv-g5{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.pv-g3{grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}
+.pv-g32{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+.pv-g4{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+.pv-card{border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;background:#fff}
+.pv-card h4{margin:0 0 6px;font-size:.92rem;color:#334155}
+.pv-big{font-size:1.02rem;font-weight:700;color:#0f172a;line-height:1.4}
+.pv-note{font-size:.8rem;color:#64748b;margin-top:6px}
+.pv-red{border-left:4px solid #DC2626}
+.pv-chart{position:relative;height:230px}
+.pv-msg{font-weight:700;font-size:.93rem;margin-bottom:4px}
+.pv-opt{position:relative}
+.pv-opt.rec{border:2px solid #2563EB;box-shadow:0 0 0 3px #dbeafe}
+.pv-badge{position:absolute;top:-10px;right:12px;background:#2563EB;color:#fff;font-size:.75rem;font-weight:700;border-radius:999px;padding:2px 10px}
+.pv-opt h4{font-size:1rem;color:#0f172a}
+.pv-kv{width:100%;border-collapse:collapse;font-size:.85rem}
+.pv-kv td{padding:3px 0;border-bottom:1px dashed #eef2f7;vertical-align:top}
+.pv-kv td:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:8px}
+.pv-kv tr.hl td{font-weight:700}
+.pv-kv tr.cost td{color:#b45309}
+.pv-tbl{width:100%;border-collapse:collapse;font-size:.85rem}
+.pv-tbl th,.pv-tbl td{padding:5px 8px;border-bottom:1px solid #eef2f7;text-align:right;white-space:nowrap}
+.pv-tbl th:first-child,.pv-tbl td:first-child,.pv-tbl td.l{text-align:left}
+.pv-tbl th{background:#f8fafc;color:#475569;font-weight:600}
+.pv-tbl tr.g01 td{background:#fef2f2}
+.pv-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 18px;align-items:end}
+.pv-form label{display:block;font-size:.85rem;color:#334155;margin-bottom:4px}
+.pv-form .row{display:flex;gap:8px;align-items:center}
+.pv-form input[type=range]{flex:1}
+.pv-form output{min-width:52px;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.pv-assume{display:inline-block;margin-top:4px;font-size:.75rem;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:1px 6px}
+.pv-memo{border:1px solid #c7d2fe;background:#f8faff;border-radius:10px;padding:14px 18px}
+.pv-memo h5{margin:10px 0 4px;font-size:.92rem;color:#3730a3}
+.pv-memo ul{margin:0;padding-left:18px}
+.pv-memo li{margin:3px 0;line-height:1.55}
+.pv-draft{border:2px dashed #16a34a;background:#f0fdf4;border-radius:10px;padding:12px 16px}
+.pv-wi{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 14px;margin-top:12px}
+@media (max-width:760px){.pv-g32{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:640px){.pv-chart{height:260px}}
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="pv-h">장려금 정책 — 경영진 선택지 비교</div>
+<div class="pv-sub">통제 절차는 확정된 기준 하나로 매달 계산합니다. 이 화면은 그 기준을 무엇으로 할지 선택지별 재무 효과를 비교하는 곳입니다.
+  AI는 계산·비교·추천만 하고, <b>결정은 경영진</b>이 합니다. 기간 {{ cmp.period if not missing else "" }} 원본 데이터(읽기만).</div>
+
+{% if missing %}
+  {{ st.alert("정책 계산에 필요한 원본 파일(손익계산서·주문·제품 마스터)을 찾지 못했습니다. 원본 폴더를 확인해 주세요.", "err") }}
+{% else %}
+
+{% if draft %}
+<div class="pv-draft" id="draft-top"><b>확정 초안 — 다음 정산부터 적용 예정</b> · {{ draft.label }} · {{ draft.by }} {{ draft.at }}
+  <div class="pv-note">아직 사건 기록 전입니다(세션에만 저장). 팀원과 정책확정 사건을 맞춘 뒤 이력으로 남깁니다.</div></div>
+{% endif %}
+
+{# ---------------- 1. 진단 #}
+<div class="pv-sec">1. 진단 — 지금 무슨 일이 일어나고 있나</div>
+<div class="pv-grid pv-g5">
+  {% for c in diag.cards %}
+  <div class="pv-card{{ ' pv-red' if c.key == 'g01' }}"><h4>{{ c.title }}</h4><div class="pv-big">{{ c.headline }}</div>
+    {% if c.key == "burden" %}<div class="pv-note">반기 장려금 {{ man(diag.burden.rebate) }} ÷ 매출총이익 {{ man(diag.burden.gross_profit) }}. {{ diag.burden.note }}</div>
+    {% elif c.key == "growth" %}<div class="pv-note">G-01 제외 {{ pct(diag.growth.channel_ex_g01, 1, True) }}/년 · 회사 같은 제품 {{ pct(diag.growth.company_same_products, 1, True) }}/년</div>
+    {% elif c.key == "relation" %}{% set cs = diag.relation.more_sold_less_paid %}<div class="pv-note">{% if cs %}{{ cs.agency }}: {{ cs.month_b[5:]|int }}월에 더 팔고 장려금 {{ pct(-cs.rebate_change) }} 덜 받음. {% endif %}월 장려율 폭 중앙값 {{ pct(diag.relation.monthly_spread_median) }}p</div>
+    {% elif c.key == "g01" %}<div class="pv-note">정황이며 부정 확정이 아닙니다 — <b>소명 필요</b>. 반기 장려율 {{ pct(diag.g01.rate) }}, 평균보다 {{ man(diag.g01.excess_vs_avg) }} 더 받음, 최대 연체 {{ diag.g01.max_overdue_days }}일</div>
+    {% elif c.key == "overdue" %}<div class="pv-note">90일 초과 연체 잔액 {{ man(diag.overdue.total) }} · 연체는 장려율이 아니라 보류로 따로 통제</div>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<div class="pv-grid pv-g3" style="margin-top:14px">
+  <div class="pv-card"><div class="pv-msg">대리점 채널만 시장보다 뒤처집니다</div><div class="pv-chart"><canvas id="ch-growth"></canvas></div>
+    <div class="pv-note">연 성장률. 회색 = 시장·회사, 파랑 = 대리점</div></div>
+  <div class="pv-card"><div class="pv-msg">장려율을 더 줘도 실적이 늘지 않습니다</div><div class="pv-chart"><canvas id="ch-tiers"></canvas></div>
+    <div class="pv-note">장려율 구간별 평균 월 실적 추세(%/월). G-01 제외 37곳을 4구간으로 나눔, 빨강 = G-01</div></div>
+  <div class="pv-card"><div class="pv-msg">G-01 장려율은 다른 대리점과 겹치지 않습니다</div><div class="pv-chart"><canvas id="ch-range"></canvas></div>
+    <div class="pv-note">1~6월 월 장려율 최저~최고. 정황이며 소명 필요(부정 확정 아님)</div></div>
+</div>
+
+{# ---------------- 2. 선택지 #}
+<div class="pv-sec">2. 선택지 A~D — 재무 효과와 대가 (반기 {{ cmp.period }}, 연 = ×2)</div>
+<div class="pv-grid pv-g4">
+  {% for c in cmp.cards %}{% set h0 = c.hold_by_days[0] %}{% set h90 = c.hold_by_days[90] %}
+  <div class="pv-card pv-opt{{ ' rec' if c.key == cmp.recommended }}">
+    {% if c.key == cmp.recommended %}<span class="pv-badge">AI 추천</span>{% endif %}
+    <h4>{{ c.label }}</h4>
+    <table class="pv-kv">
+      <tr><td>기본율</td><td>{{ "기준 없음" if c.current else pct(c.base_rate, 2) }}</td></tr>
+      <tr><td>평균 장려율 (가산 포함)</td><td>{{ pct(c.avg_rate, 2) }}</td></tr>
+      <tr><td>장려금 ÷ 매출총이익</td><td>{{ pct(c.rebate_to_gp) }}</td></tr>
+      <tr><td>연 장려금</td><td>{{ man(c.annual_rebate) }}</td></tr>
+      <tr class="hl"><td>연 절감</td><td>{{ man(c.annual_saving) }}</td></tr>
+      <tr><td>회사에 남는 이익 (반기)</td><td>{{ man(c.half_profit_left) }}</td></tr>
+      <tr><td>{{ c.outlook.half }} 전망 장려금÷이익</td><td>{{ pct(c.outlook.rebate_to_gp) }}</td></tr>
+      <tr><td>G-01 반기 (장려율)</td><td>{{ man(c.g01_half) }} ({{ pct(c.g01_rate) }})</td></tr>
+      <tr class="cost"><td>대리점 평균 변화 (감소)</td><td>{{ "—" if c.current else pct(c.agency_avg_change, 1, True) ~ " (" ~ c.agencies_decreased ~ "곳)" }}</td></tr>
+      <tr class="cost"><td>손익분기 (실적 감소 한도)</td><td>{{ "—" if c.current or c.key == "B" else pct(c.breakeven_sales_change) }}</td></tr>
+      <tr><td>쪼개기 이득</td><td>{{ "재량 지급" if c.current else man(c.split_gain) }}</td></tr>
+      <tr><td>6월분 지급 (보류 전 → 후)</td><td>{{ man(c.june_before) }} → {{ man(c.june_after) }}</td></tr>
+      <tr class="cost"><td>6월분 보류 대상 ({{ "연체 시 모두" if c.hold_days == 0 else c.hold_days ~ "일 초과" }})</td><td>{{ c.june_hold_count }}곳 {{ man(c.june_hold) }}{{ " (참고)" if c.current }}</td></tr>
+      <tr><td>(비교) 연체 시 모두 · 90일 초과</td><td>{{ h0.count }}곳 {{ man(h0.hold) }} · {{ h90.count }}곳 {{ man(h90.hold) }}</td></tr>
+      <tr><td>2분기 성장 가산</td><td>{{ "—" if c.current else man(c.growth_bonus) }}{% if c.growth_bonus_units %} ({{ c.growth_bonus_units|join(", ") }}){% endif %}</td></tr>
+    </table>
+    {% if c.hold_by_days[c.hold_days].capped_units %}<div class="pv-note">연체액 한도에 걸린 곳: {{ c.hold_by_days[c.hold_days].capped_units|join(", ") }}</div>{% endif %}
+    {% if c.note %}<div class="pv-note">{{ c.note }}</div>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+<div class="pv-note">보류는 삭감이 아니라 지급 시점 이동(완납 시 다음 정산 지급)이라 절감에 넣지 않습니다. 공통 조건(관련자 그룹 합산, 성장 가산, 상한, 연체 보류)은 B~D에 똑같이 붙습니다.
+  B안 손익분기는 현행과 총액이 같아 의미가 없어 빼 두었습니다.</div>
+
+{# ---------------- 3. What-If #}
+<div class="pv-sec">3. What-If — 값을 바꿔 보기</div>
+<div data-testid="stExpander" id="whatif"><details{{ ' open' if knobs_open }}><summary><span class="ar"><svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></span><span>고급 설정 (기본값 = C안){{ "" if default_k else " · 조절 중" }}</span></summary>
+<div data-testid="stExpanderDetails">
+  <form method="get" action="/policy#whatif" id="wi-form" class="pv-form">
+    <input type="hidden" name="open" value="1">
+    {% for key, label, unit in [("share", "장려금 몫 (매출총이익 중)", "%"), ("bonus", "성장 가산율", "%"), ("cap", "상한 (매출총이익 중)", "%")] %}
+    {% set d = knob_def[key] %}
+    <div><label for="k-{{ key }}">{{ label }} {{ d[1]|round(1) }}~{{ d[2]|round(1) }}%</label>
+      <div class="row"><input type="range" id="k-{{ key }}" name="{{ key }}" min="{{ d[1] }}" max="{{ d[2] }}" step="{{ d[3] }}" value="{{ k[key] }}"><output>{{ '%g'|format(k[key]) }}%</output></div></div>
+    {% endfor %}
+    <div><label for="k-hold">연체 보류 기준</label>
+      <select class="st-select" id="k-hold" name="hold">{% for v, t in hold_choices %}<option value="{{ v }}" {{ 'selected' if v == k.hold }}>{{ t }}</option>{% endfor %}</select></div>
+    <div><label for="k-gpm">이익률 기준 (대리점 채널 매출총이익률)</label>
+      <select class="st-select" id="k-gpm" name="gpm">{% for v, t in gpm_choices %}<option value="{{ v }}" {{ 'selected' if (v - k.gpm)|abs < 1e-9 }}>{{ t }}</option>{% endfor %}</select></div>
+    {% set d = knob_def["resp"] %}
+    <div><label for="k-resp">실적 반응률 (장려율 1%p당 실적 변화) 0~5%</label>
+      <div class="row"><input type="range" id="k-resp" name="resp" min="{{ d[1] }}" max="{{ d[2] }}" step="{{ d[3] }}" value="{{ k.resp }}"><output>{{ '%g'|format(k.resp) }}%</output></div>
+      <span class="pv-assume">데이터로 알 수 없는 가정값</span></div>
+    <div><a class="st-btn" href="/policy?open=1#whatif">기본값(C안)으로</a></div>
+  </form>
+  <div class="pv-wi">
+    <b>What-If 결과</b> — {{ wi.label }} · {{ wi.assumption }}{% if k.resp %} <span class="pv-assume">가정값 포함</span>{% endif %}
+    <table class="pv-tbl" style="margin-top:6px">
+      <tr><th>기본율</th><th>평균 장려율</th><th>장려금÷이익</th><th>연 장려금</th><th>연 절감</th><th>연 회사 이익</th><th>G-01 반기</th><th>6월분 보류 전 → 후</th><th>보류</th><th>성장 가산</th></tr>
+      <tr><td>{{ pct(wi.base_rate, 2) }}</td><td>{{ pct(wi.avg_rate, 2) }}</td><td>{{ pct(wi.rebate_to_gp) }}</td><td>{{ man(wi.annual_rebate) }}</td>
+        <td><b>{{ man(wi.annual_saving) }}</b></td><td>{{ man(wi.annual_profit) }}</td><td>{{ man(wi.g01_pay) }}</td>
+        <td>{{ man(wi.june_before) }} → {{ man(wi.june_after) }}</td><td>{{ wi.hold_count }}곳 {{ man(wi.hold) }}</td><td>{{ man(wi.bonus) }}</td></tr>
+    </table>
+  </div>
+</div></details></div>
+
+<div class="pv-grid pv-g32" style="margin-top:14px">
+  <div class="pv-card"><div class="pv-msg">경영진이 정할 핵심 숫자는 장려금 몫입니다</div>
+    <div class="pv-chart" style="height:{{ 50 + sens.rows|length * 38 }}px"><canvas id="ch-tornado"></canvas></div>
+    <div class="pv-note">민감도: 각 값을 정해진 폭으로 바꿨을 때 연 회사 이익 변화(기준 {{ man(sens.base_annual_profit) }}, 지금 What-If 값). {{ sens.note }}</div></div>
+  <div class="pv-card" id="goal"><div class="pv-msg">목표 역산 — 목표에 맞는 장려금 몫</div>
+    <form method="get" action="/policy#goal" class="pv-form" style="grid-template-columns:1fr">
+      {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
+      <div><label for="g-m">목표</label><select class="st-select" id="g-m" name="goal_metric">{% for v, t in goal_choices %}<option value="{{ v }}" {{ 'selected' if v == goal_metric }}>{{ t }}</option>{% endfor %}</select></div>
+      <div><label for="g-v">값</label><input class="st-input" id="g-v" name="goal_value" value="{{ goal_value }}" placeholder="예: 10000 (= 연 1억원)" inputmode="decimal"></div>
+      <div><button class="st-btn pri">필요한 몫 계산</button></div>
+    </form>
+    {% if goal %}
+      {% if goal.found %}{% set gr = goal.result %}
+      <div class="pv-wi"><b>필요한 장려금 몫 {{ pct(goal.value, 2) }}</b>
+        <div class="pv-note" style="color:#0f172a">기본율 {{ pct(gr.base_rate, 2) }} · 평균 장려율 {{ pct(gr.avg_rate, 2) }} · 연 절감 {{ man(gr.annual_saving) }} · 연 회사 이익 {{ man(gr.annual_profit) }} · 장려금÷이익 {{ pct(gr.rebate_to_gp) }}</div>
+        <div class="pv-note">목표: {{ goal.metric_label }}. 나머지 값은 지금 What-If 값 그대로.{% if goal.metric == "company_share" %} 회사 몫이 이 값 이상이려면 몫이 이 값 이하여야 합니다.{% endif %}</div></div>
+      {% else %}{{ st.alert(goal.message or "범위 안에서 목표를 맞출 수 없습니다", "warn") }}{% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{# ---------------- 4. 이번 달 적용 효과 #}
+<div class="pv-sec">4. 이번 달(6월분)에 적용하면 — {{ wi.label }}</div>
+<div class="pv-note" style="margin-top:-4px;margin-bottom:8px">현행 6월분 청구 {{ man(eff.current_total) }} → 선택안 기본분 {{ man(eff.rule.amount_before) }} → 연체 보류 {{ eff.rule.held_agencies }}곳 {{ man(eff.rule.hold_total) }} → 지금 지급 {{ man(eff.rule.amount_after) }}.
+  늘어나는 곳 {{ eff.n_up }} · 줄어드는 곳 {{ eff.n_down }}. {{ eff.rule.note }}</div>
+<div class="pv-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))">
+  {% for title, rows in [("줄어드는 곳 상위 5", eff.down), ("늘어나는 곳 상위 5", eff.up), ("G-01 (정황 · 소명 필요)", eff.g01)] %}
+  <div class="pv-card" style="overflow-x:auto"><h4>{{ title }}</h4>
+    <table class="pv-tbl"><tr><th>대리점</th><th>현행</th><th>선택안</th><th>증감</th><th>보류</th></tr>
+      {% for r in rows %}<tr class="{{ 'g01' if r.g01 }}"><td>{{ r.agency }} <span class="pv-note">{{ r.name if r.name != r.agency }}</span></td><td>{{ man(r.current) }}</td><td>{{ man(r.amount) }}</td>
+        <td>{{ man(r.diff, True) }}{% if r.rate is not none %} <span class="pv-note">({{ pct(r.rate, 0, True) }})</span>{% endif %}</td><td>{{ man(r.hold) if r.hold else "—" }}</td></tr>{% endfor %}
+    </table></div>
+  {% endfor %}
+</div>
+<div class="pv-card" style="margin-top:12px;overflow-x:auto"><h4>보류 대상 (판정단위, 연체 잔액 한도 · 큰 순 8곳)</h4>
+  <table class="pv-tbl"><tr><th>판정단위</th><th>최대 연체</th><th>연체 잔액</th><th>6월분</th><th>보류</th><th class="l">사유</th></tr>
+    {% for u in eff.held_units %}<tr class="{{ 'g01' if u.unit == 'G-01' }}"><td>{{ u.unit }}{% if u.members|length > 1 %} <span class="pv-note">({{ u.members|join(", ") }})</span>{% endif %}</td>
+      <td>{{ u.max_overdue_days }}일</td><td>{{ man(u.overdue) }}</td><td>{{ man(u.amount) }}</td><td>{{ man(u.hold) }}</td><td class="l">{{ u.reason }}</td></tr>{% endfor %}
+  </table></div>
+
+{# ---------------- 5. AI 정책 메모 #}
+<div class="pv-sec" id="memo">5. AI 정책 메모</div>
+<div class="pv-note" style="margin-top:-4px;margin-bottom:8px">AI에는 진단·선택지·지금 What-If 계산 결과만 넘깁니다. 메모 속 숫자는 계산 결과와 자동으로 대조합니다. AI는 추천만 하고 결정은 경영진이 합니다.</div>
+<form method="post" action="/policy/memo" data-busy="1" class="st-inline">
+  {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
+  <button class="st-btn pri">{{ "메모 다시 쓰기" if memo else "AI 정책 메모 쓰기" }}</button></form>
+{% if memo %}
+<div class="pv-memo" style="margin-top:10px">
+  <div class="pv-note" style="margin-top:0">{{ memo.source }} · {{ memo.at }} · 기준: {{ memo.basis }}{% if memo.qs != qs %} · <b>지금 What-If 값과 다릅니다(다시 쓰기 권장)</b>{% endif %}{% if memo.note %} · {{ memo.note }}{% endif %}</div>
+  {% for title, lines in memo.sections %}<h5>{{ title }}</h5><ul>{% for x in lines %}<li>{{ x }}</li>{% endfor %}</ul>{% endfor %}
+</div>
+{% if memo.check.ok %}{{ st.alert("숫자 대조: 메모의 숫자 " ~ memo.check.checked ~ "개가 모두 계산 결과와 맞습니다.", "ok") }}
+{% else %}{{ st.alert("**숫자 대조 경고:** 계산 결과에 없는 숫자 " ~ memo.check.unknown|length ~ "개 — " ~ memo.check.unknown|join(", ") ~ ". 이 숫자는 믿지 말고 위 카드의 값을 보세요.", "warn") }}{% endif %}
+{% endif %}
+
+{# ---------------- 6. 확정 (초안) #}
+<div class="pv-sec" id="confirm">6. 정책 확정 (초안 표시)</div>
+{% if msg %}{{ st.alert(msg[1], "ok" if msg[0] == "ok" else "err") }}{% endif %}
+{% if draft %}
+<div class="pv-draft"><b>확정 초안 — 다음 정산부터 적용 예정</b>
+  <table class="pv-kv" style="margin-top:6px;max-width:640px">
+    <tr><td>선택안</td><td>{{ draft.label }}</td></tr>
+    <tr><td>AI 추천과 같은가</td><td>{{ "예 (추천 " ~ draft.recommended ~ ")" if draft.follows_ai else "아니요 (AI 추천 " ~ draft.recommended ~ ", 경영진이 다르게 선택)" }}</td></tr>
+    <tr><td>장려금 몫 · 보류 기준</td><td>{% if draft.policy.current %}현행(재량){% elif draft.policy.base_rate %}매출 정률 {{ pct(draft.policy.base_rate, 2) }}{% else %}{{ pct(draft.policy.share) }}{% endif %} · {{ "연체 시 모두" if draft.policy.hold_days == 0 else draft.policy.hold_days ~ "일 초과" }}</td></tr>
+    <tr><td>이유</td><td style="white-space:normal;text-align:left">{{ draft.reason }}</td></tr>
+    <tr><td>누가 · 언제</td><td>{{ draft.by }} · {{ draft.at }}</td></tr>
+  </table>
+  <div class="pv-note">세션에만 저장한 초안입니다. 정책확정 사건(이력)은 팀원과 사건 구조를 맞춘 뒤 넣습니다.</div>
+  {% if can_confirm %}<form method="post" action="/policy/confirm" class="st-inline" style="margin-top:8px"><input type="hidden" name="act" value="clear">
+    {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}<button class="st-btn">초안 지우기</button></form>{% endif %}
+</div>
+{% endif %}
+<form method="post" action="/policy/confirm" class="pv-form" style="margin-top:12px;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto">
+  {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
+  <div><label for="c-opt">선택안</label><select class="st-select" id="c-opt" name="option">{% for v, t in options %}<option value="{{ v }}" {{ 'selected' if v == cmp.recommended }}>{{ t }}{{ " (AI 추천)" if v == cmp.recommended }}</option>{% endfor %}</select></div>
+  <div><label for="c-why">선택 이유 (결정 근거로 남김)</label><input class="st-input" id="c-why" name="reason" placeholder="예: 원가 상승 부담을 원래 비율로 나누고 G-01 재량 지급을 바로잡음"></div>
+  <div>{% if can_confirm %}<button class="st-btn pri">확정 (초안 표시)</button>{% else %}<button class="st-btn" disabled title="경영진 역할만 확정할 수 있습니다">확정 (경영진만)</button>{% endif %}</div>
+</form>
+{% if not can_confirm %}<div class="pv-note">지금 역할은 <b>{{ role }}</b>입니다. 화면은 모두 볼 수 있고, 확정은 위쪽 역할을 '{{ exec_role }}'으로 바꾸면 할 수 있습니다.</div>{% endif %}
+
+<div class="pv-note" style="margin-top:18px">계산 근거: 정책 {{ wi.evidence.policy.label }} · 채널 이익률 {{ pct(wi.evidence.channel_gpm, 2) }} · 실제 이익률 {{ pct(wi.evidence.actual_gpm, 2) }} · 계절 지수 {{ wi.evidence.season_index_q1q2 }} · 성장 문턱 {{ wi.evidence.growth_threshold }} · 채권 기준일 {{ wi.evidence.ar_asof }} · {{ wi.evidence.source }} · 규칙 {{ wi.evidence.rule_doc }}</div>
+{% endif %}
+{% endblock %}
+
+{% block script %}
+{% if not missing %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+(function(){
+  // What-If: 값을 바꾸면 다시 계산 (폼 제출), 끄는 동안 숫자 표시만 바꿈
+  var f = document.getElementById('wi-form');
+  if (f) {
+    f.querySelectorAll('input[type=range]').forEach(function(x){
+      var o = x.parentNode.querySelector('output');
+      x.addEventListener('input', function(){ o.textContent = (+x.value) + '%'; });
+      x.addEventListener('change', function(){ f.submit(); });
+    });
+    f.querySelectorAll('select').forEach(function(x){ x.addEventListener('change', function(){ f.submit(); }); });
+  }
+  if (!window.Chart) return;
+  var D = {{ charts|tojson }};
+  var GRAY = '#9CA3AF', BLUE = '#2563EB', RED = '#DC2626', COL = {gray: GRAY, blue: BLUE, red: RED};
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  Chart.defaults.plugins.legend.display = false;
+  Chart.defaults.plugins.tooltip.enabled = false;
+  Chart.defaults.animation = false;
+  Chart.defaults.maintainAspectRatio = false;
+  function p(v, nd, sign){ var s = (v * 100).toFixed(nd); return ((sign && v > 0) ? '+' : '') + s.replace('-', '−') + '%'; }
+  function m(v){ var n = Math.round(Math.abs(v) / 1e4); if (!n) return '0'; return (v < 0 ? '−' : '+') + n.toLocaleString('ko-KR') + '만'; }
+  // 막대 끝에 값 (떠 있는 막대는 양 끝)
+  var endLabels = { id: 'endLabels', afterDatasetsDraw: function(c, _, o){
+    var ctx = c.ctx, horiz = c.options.indexAxis === 'y';
+    ctx.save(); ctx.font = '600 12px ' + Chart.defaults.font.family; ctx.fillStyle = '#0f172a';
+    c.data.datasets.forEach(function(ds, di){ c.getDatasetMeta(di).data.forEach(function(el, i){
+      var v = ds.data[i], txt = o.fmt(v, i);
+      if (Array.isArray(txt)) {  // [시작 글, 끝 글]
+        var a = el.base, b = horiz ? el.x : el.y;
+        var lo = Math.min(a, b), hi = Math.max(a, b);
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'right'; ctx.fillText(txt[0], lo - 6, el.y);
+        ctx.textAlign = 'left'; ctx.fillText(txt[1], hi + 6, el.y);
+      } else if (horiz) {
+        var neg = v < 0; ctx.textBaseline = 'middle'; ctx.textAlign = neg ? 'right' : 'left';
+        ctx.fillText(txt, el.x + (neg ? -6 : 6), el.y);
+      } else {
+        var negv = v < 0; ctx.textAlign = 'center'; ctx.textBaseline = negv ? 'top' : 'bottom';
+        ctx.fillText(txt, el.x, el.y + (negv ? 4 : -4));
+      }
+    }); });
+    ctx.restore();
+  }};
+  function pad(lo, hi, k){ var r = (hi - lo) || 1; return {min: lo - r * k, max: hi + r * k}; }
+  function bar(id, cfg){ var el = document.getElementById(id); if (el) new Chart(el, cfg); }
+
+  // ① 연 성장률
+  var g = D.growth, gv = g.map(function(x){ return x.value; }), gr = pad(Math.min(0, Math.min.apply(null, gv)), Math.max(0, Math.max.apply(null, gv)), .35);
+  bar('ch-growth', {type: 'bar', data: {labels: g.map(function(x){ return x.label; }), datasets: [{data: gv, backgroundColor: g.map(function(x){ return COL[x.color]; }), barThickness: 22}]},
+    options: {indexAxis: 'y', layout: {padding: {left: 4, right: 8}}, scales: {x: {min: gr.min, max: gr.max, ticks: {callback: function(v){ return p(v, 0); }}, grid: {color: '#eef2f7'}}, y: {grid: {display: false}}},
+      plugins: {endLabels: {fmt: function(v){ return p(v, 1, true); }}}}, plugins: [endLabels]});
+
+  // ② 장려율 구간별 평균 실적 추세
+  var t = D.tiers, tv = t.map(function(x){ return x.trend_per_month; }), tr = pad(Math.min(0, Math.min.apply(null, tv)), Math.max(0, Math.max.apply(null, tv)), .25);
+  bar('ch-tiers', {type: 'bar', data: {labels: t.map(function(x){ return [x.label + ' ' + x.count + '곳', p(x.rate_min, 1).replace('%', '') + '~' + p(x.rate_max, 1)]; }),
+      datasets: [{data: tv, backgroundColor: t.map(function(x){ return COL[x.color]; }), maxBarThickness: 46}]},
+    options: {scales: {y: {min: tr.min, max: tr.max, ticks: {callback: function(v){ return p(v, 1); }}, grid: {color: '#eef2f7'}}, x: {grid: {display: false}, ticks: {font: {size: 10}, maxRotation: 0, autoSkip: false}}},
+      plugins: {endLabels: {fmt: function(v){ return p(v, 2, true); }}}}, plugins: [endLabels]});
+
+  // ③ 월 장려율 범위
+  var r = D.range, lo = Math.min.apply(null, r.map(function(x){ return x.min; })), hi = Math.max.apply(null, r.map(function(x){ return x.max; }));
+  bar('ch-range', {type: 'bar', data: {labels: r.map(function(x){ return x.label; }), datasets: [{data: r.map(function(x){ return [x.min, x.max]; }), backgroundColor: r.map(function(x){ return COL[x.color]; }), barThickness: 26}]},
+    options: {indexAxis: 'y', layout: {padding: {right: 8}}, scales: {x: {min: Math.floor(lo * 100 - 1) / 100, max: Math.ceil(hi * 100 + 6) / 100, ticks: {callback: function(v){ return p(v, 0); }}, grid: {color: '#eef2f7'}}, y: {grid: {display: false}}},
+      plugins: {endLabels: {fmt: function(v){ return ['', p(v[0], 2) + ' ~ ' + p(v[1], 2)]; }}}}, plugins: [endLabels]});
+
+  // 민감도 토네이도 (연 회사 이익 변화, 낮은 값 ↔ 높은 값)
+  var s = D.tornado, sl = Math.min.apply(null, s.map(function(x){ return Math.min(x.lo, x.hi, 0); })), sh = Math.max.apply(null, s.map(function(x){ return Math.max(x.lo, x.hi, 0); }));
+  var sr = pad(sl, sh, .3); sr = {min: Math.floor(sr.min / 1e7) * 1e7, max: Math.ceil(sr.max / 1e7) * 1e7};
+  bar('ch-tornado', {type: 'bar', data: {labels: s.map(function(x){ return x.label; }),
+      datasets: [{data: s.map(function(x){ return [Math.min(x.lo, x.hi), Math.max(x.lo, x.hi)]; }),
+        backgroundColor: s.map(function(x, i){ return i === 0 ? BLUE : GRAY; }), barThickness: 18, minBarLength: 2}]},
+    options: {indexAxis: 'y', scales: {x: {min: sr.min, max: sr.max, ticks: {maxTicksLimit: 7, callback: function(v){ return m(v); }}, grid: {color: '#eef2f7'}}, y: {grid: {display: false}, ticks: {font: {size: 11}}}},
+      plugins: {endLabels: {fmt: function(v){ return v[0] === v[1] ? ['', '0 (지급 시점만 이동)'] : [m(v[0]), m(v[1])]; }}}}, plugins: [endLabels]});
+})();
+</script>
+{% endif %}
+{% endblock %}

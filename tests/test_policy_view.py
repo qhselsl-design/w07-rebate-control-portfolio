@@ -1,0 +1,106 @@
+"""경영진 화면 /policy와 AI 정책 메모 테스트 (12/06).
+
+- 화면: 진단·선택지·What-If·민감도·목표 역산·이번 달 효과가 그려지고, 숫자는 w07.policy 결과와 같다.
+- 역할: 다른 역할도 볼 수 있지만 확정(초안)은 경영진만. 초안은 세션에만 남고 사건 기록은 늘지 않는다.
+- AI 메모: 가짜 모드 예시 메모의 숫자는 모두 계산 결과와 맞고, 결과에 없는 숫자는 대조에서 걸린다.
+원본 데이터룸이 없으면 건너뛴다 (tests/test_policy.py와 같음).
+"""
+import os
+import unittest
+
+os.environ.setdefault("W07_AI_MODE", "가짜")
+
+from w07 import config, policy as P, policy_memo as M  # noqa: E402
+
+HAVE = P.available()
+
+
+@unittest.skipUnless(HAVE, "원본 데이터룸(04_원본데이터)이 없음")
+class TestMemo(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.diag, cls.cmp = P.diagnosis(), P.compare_options()
+
+    def test_fake_memo_numbers_match(self):
+        for pol in (P.Policy(), P.Policy(share=0.5, response=0.03, hold_days=90)):
+            r = M.write(self.diag, self.cmp, P.what_if(pol))
+            self.assertEqual([t for t, _ in r["sections"]], list(M.SECTIONS))
+            self.assertEqual(len(r["memo"]["diagnosis"]), 3)
+            self.assertTrue(r["check"]["ok"], r["check"]["unknown"])
+            self.assertGreater(r["check"]["checked"], 10)
+
+    def test_fake_memo_content(self):
+        r = M.write(self.diag, self.cmp, P.what_if())
+        text = " ".join(x for _, xs in r["sections"] for x in xs)
+        for s in ("64.8%", "73.6%", "15.58%", "13.98%", "10.75%", "6,406만원", "20.2%", "C안", "소명"):
+            self.assertIn(s, text)
+        self.assertNotIn("부정입니다", text)
+
+    def test_unknown_numbers_flagged(self):
+        f = M.facts(self.diag, self.cmp, P.what_if())
+        memo = {"diagnosis": ["장려금이 이익의 64.8%를 가져갑니다", "연 444만원 감소", "장려율 12.3%"],
+                "recommendation": ["C안, 2027년 하반기, D-011 6월분"], "risks": [], "decisions": []}
+        got = M.check_numbers(memo, f)
+        self.assertEqual(got["unknown"], ["444만원", "12.3%"])
+
+    def test_inputs_only_policy_results(self):
+        f = M.facts(self.diag, self.cmp, P.what_if())
+        self.assertEqual(set(f), {"진단", "선택지", "현재_WhatIf"})
+        self.assertEqual(f["선택지"]["추천"], "C")
+
+
+@unittest.skipUnless(HAVE, "원본 데이터룸(04_원본데이터)이 없음")
+class TestPage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from web.server import app
+        app.config["TESTING"] = True
+        cls.app = app
+
+    def _client(self, role):
+        c = self.app.test_client()
+        c.get("/policy", query_string={"role": role})
+        return c
+
+    def test_page_numbers_from_policy(self):
+        c = self._client("경영진")
+        html = c.get("/policy").get_data(as_text=True)
+        C = next(x for x in P.compare_options()["cards"] if x["key"] == "C")
+        for s in ("AI 추천", "6,406만원", "10.75%", "데이터로 알 수 없는 가정값", "확정 (초안 표시)", "소명 필요",
+                  "ch-growth", "ch-tiers", "ch-range", "ch-tornado", "장려금 정책"):
+            self.assertIn(s, html)
+        self.assertIn(M.man(C["june_hold"]), html)
+
+    def test_what_if_and_goal(self):
+        c = self._client("영업지원팀")
+        html = c.get("/policy", query_string={"share": 50, "resp": 3, "hold": 90, "gpm": 0.178,
+                                              "goal_metric": "annual_saving", "goal_value": "10000"}).get_data(as_text=True)
+        wi = P.what_if(P.Policy(share=0.5, response=0.03, hold_days=90, ch_gpm=0.178))
+        self.assertIn(M.man(wi["annual_saving"]), html)
+        self.assertIn("필요한 장려금 몫", html)
+        self.assertIn("확정 (경영진만)", html)  # 다른 역할은 단추가 잠김
+
+    def test_confirm_only_exec(self):
+        n0 = sum(1 for _ in open(config.SESSION_FILE, encoding="utf-8")) if config.SESSION_FILE.exists() else 0
+        c = self._client("영업지원팀")
+        c.post("/policy/confirm", data={"option": "C", "reason": "테스트"})
+        self.assertNotIn("확정 초안 — 다음 정산부터 적용 예정</b> ·", c.get("/policy").get_data(as_text=True))
+        c = self._client("경영진")
+        c.post("/policy/confirm", data={"option": "C", "reason": "원가 상승 부담을 원래 비율로"})
+        html = c.get("/policy").get_data(as_text=True)
+        self.assertIn("확정 초안 — 다음 정산부터 적용 예정", html)
+        self.assertIn("원가 상승 부담을 원래 비율로", html)
+        n1 = sum(1 for _ in open(config.SESSION_FILE, encoding="utf-8")) if config.SESSION_FILE.exists() else 0
+        self.assertEqual(n0, n1)  # 사건 기록은 늘지 않음
+
+    def test_memo_button(self):
+        c = self._client("내부통제담당")
+        r = c.post("/policy/memo", data={"share": 55.7})
+        self.assertEqual(r.status_code, 302)
+        html = c.get("/policy").get_data(as_text=True)
+        self.assertIn("가짜 AI(예시 메모)", html)
+        self.assertIn("모두 계산 결과와 맞습니다", html)
+
+
+if __name__ == "__main__":
+    unittest.main()
