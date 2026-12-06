@@ -29,7 +29,7 @@ https://github.com/user-attachments/assets/33d959b8-f706-4d98-b330-c423c5c3e5c2
 | 규칙 엔진 | 식별정보 일치로 관련자 그룹 연결, 그룹 월 합산 한도, 입금계좌 정황, 장기 연체 지급 보류, 적용일 기준 재판정, 정보 변경을 통한 우회 방지 |
 | 부서 신호 결합 | 채권·마스터·영업·회계 신호를 대리점 단위로 모아 AI가 종합. 결재 화면에 "다른 부서만 아는 사실" 표시 |
 | 업무 흐름 | 결재(전결·임원·그룹 상신), 채권 검토, 소명 요청·회신, 사후검토, 지급·은행 회신. 상태는 사건 목록으로 계산하고 이력은 수정·삭제 불가(SQLite 트리거) |
-| AI 초안 | 결재 브리핑, 소명 요청서 PDF, 사후검토 보고서, 채권 브리핑, 정책 메모 (Gemini, 가짜 모드로도 동작) |
+| AI 초안 | 결재 브리핑, 소명 요청서 PDF, 사후검토 보고서, 채권 브리핑, 정책 메모 (Gemini) |
 | 정책 화면 | 새 지급 기준 선택지 비교, What-If, 민감도, 목표 역산, 이번 달 효과 |
 | 규칙 백테스트 | 지난 기간으로 기준값을 정하고 다음 달에 적용해 검증 |
 
@@ -63,7 +63,7 @@ python -m pip install -r requirements.txt
 $env:PYTHONUTF8='1'; python -m web.server        # http://127.0.0.1:8507
 ```
 
-- AI는 기본이 가짜 모드라 키 없이 동작합니다. Gemini를 쓰려면 `.env`에 `W07_AI_MODE=gemini`와 `GEMINI_API_KEY`를 넣습니다(저장소에 올리지 않음).
+- AI는 Gemini를 씁니다. `.env`에 `W07_AI_MODE=gemini`와 `GEMINI_API_KEY`를 넣습니다(저장소에 올리지 않음).
 - 테스트: `$env:PYTHONUTF8='1'; python -m unittest discover -s tests -t .`
 
 ## 폴더
