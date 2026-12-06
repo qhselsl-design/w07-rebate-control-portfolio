@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from urllib.parse import urlencode
 
-from flask import Blueprint, redirect, render_template, request, session as fsession
+from flask import Blueprint, jsonify, redirect, render_template, request, session as fsession
 
 from w07 import policy, policy_memo, ui
 
@@ -153,13 +153,18 @@ def view():
     return render_template(
         "policy.html", top=TOP, subs=None, sub=None, view="policy:" + _qs(k), missing=False,
         diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
-        goal_choices=GOAL_CHOICES, k=k, qs=_qs(k), knobs_open=bool(request.args.get("share") or request.args.get("open")),
+        goal_choices=GOAL_CHOICES, k=k, qs=_qs(k),
         default_k=is_default(k), gpm_choices=GPM_CHOICES, hold_choices=HOLD_CHOICES, knob_def=KNOBS,
         eff=month_effect(pol), memo=memo, draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
         options=opts, pct=pct, man=man,
         charts=dict(growth=diag["charts"]["growth"], tiers=diag["charts"]["rate_tiers"], range=diag["charts"]["rate_range"],
                     tornado=[dict(label=x["label"], lo=x["delta_lo"], hi=x["delta_hi"]) for x in sens["rows"]]),
     )
+
+
+def _wants_json() -> bool:
+    """화면의 fetch 호출이면 JSON으로 칸만 돌려준다. 폼 제출(자바스크립트 없음·테스트)은 예전처럼 다시 그리기."""
+    return request.headers.get("X-Requested-With") == "fetch"
 
 
 @bp.post("/policy/memo")
@@ -172,6 +177,21 @@ def memo():
     res["at"] = datetime.now().strftime("%m-%d %H:%M")
     res["qs"] = _qs(k)
     _MEMO[_sid()] = res
+    if _wants_json():
+        html = render_template("_policy_memo.html", memo=res, qs=_qs(k))
+        return jsonify(ok=True, html=html, check=dict(ok=res["check"]["ok"], checked=res["check"]["checked"],
+                                                      unknown=res["check"]["unknown"]), source=res["source"])
+    return redirect(f"/policy?{_qs(k)}#memo")
+
+
+def _confirm_reply(k: dict, kind: str, text: str):
+    """확정 결과: fetch면 알림·초안 칸 HTML(JSON), 폼 제출이면 세션에 알림을 남기고 다시 그리기."""
+    if _wants_json():
+        draft, r = fsession.get("policy_draft"), fsession.get("role")
+        ctx = dict(msg=(kind, text), draft=draft, k=k, pct=pct, can_confirm=r == EXEC_ROLE)
+        return jsonify(ok=kind == "ok", html=render_template("_policy_draft.html", **ctx),
+                       top=render_template("_policy_draft_top.html", draft=draft))
+    fsession["policy_msg"] = (kind, text)
     return redirect(f"/policy?{_qs(k)}#memo")
 
 
@@ -180,12 +200,12 @@ def confirm():
     r = _gate()
     k = knobs(request.form)
     if request.form.get("act") == "clear":
-        if r == EXEC_ROLE:
-            fsession.pop("policy_draft", None)
-        return redirect(f"/policy?{_qs(k)}#memo")
+        if r != EXEC_ROLE:
+            return _confirm_reply(k, "err", f"초안은 '{EXEC_ROLE}' 역할만 지울 수 있습니다.")
+        fsession.pop("policy_draft", None)
+        return _confirm_reply(k, "ok", "확정 초안을 지웠습니다.")
     if r != EXEC_ROLE:
-        fsession["policy_msg"] = ("err", f"확정 초안은 '{EXEC_ROLE}' 역할만 만들 수 있습니다. 위쪽 역할을 바꿔 주세요.")
-        return redirect(f"/policy?{_qs(k)}#memo")
+        return _confirm_reply(k, "err", f"확정 초안은 '{EXEC_ROLE}' 역할만 만들 수 있습니다. 위쪽 역할을 바꿔 주세요.")
     opt, reason = request.form.get("option", ""), request.form.get("reason", "").strip()
     cmp = policy.compare_options()
     labels = {c["key"]: c for c in cmp["cards"]}
@@ -195,12 +215,9 @@ def confirm():
     elif opt in labels:
         chosen = dict(key=opt, label=labels[opt]["label"], policy=labels[opt]["policy"])
     else:
-        fsession["policy_msg"] = ("err", "선택안을 골라 주세요.")
-        return redirect(f"/policy?{_qs(k)}#memo")
+        return _confirm_reply(k, "err", "선택안을 골라 주세요.")
     if not reason:
-        fsession["policy_msg"] = ("err", "선택 이유를 적어 주세요. 이유는 결정 근거로 남습니다.")
-        return redirect(f"/policy?{_qs(k)}#memo")
+        return _confirm_reply(k, "err", "선택 이유를 적어 주세요. 이유는 결정 근거로 남습니다.")
     fsession["policy_draft"] = dict(chosen, reason=reason, by=r, at=datetime.now().strftime("%Y-%m-%d %H:%M"),
                                     recommended=cmp["recommended"], follows_ai=opt == cmp["recommended"])
-    fsession["policy_msg"] = ("ok", "확정 초안을 저장했습니다 — 다음 정산부터 적용 예정 (아직 사건 기록 전)")
-    return redirect(f"/policy?{_qs(k)}#memo")
+    return _confirm_reply(k, "ok", "확정 초안을 저장했습니다 — 다음 정산부터 적용 예정 (아직 사건 기록 전)")

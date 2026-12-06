@@ -115,5 +115,39 @@ class TestPage(unittest.TestCase):
         self.assertIn("모두 계산 결과와 맞습니다", html)
 
 
+@unittest.skipUnless(HAVE, "원본 데이터룸(04_원본데이터)이 없음")
+class TestFetch(unittest.TestCase):
+    """메모·확정 단추의 fetch 호출: JSON으로 칸만 돌려준다 (폼 제출은 위 테스트처럼 그대로)."""
+    H = {"X-Requested-With": "fetch"}
+    setUpClass = TestPage.__dict__["setUpClass"]
+    _client = TestPage._client
+
+    def test_memo_json(self):
+        c = self._client("영업지원팀")
+        r = c.post("/policy/memo", data={"share": 50, "resp": 3}, headers=self.H)
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertTrue(d["ok"] and d["check"]["ok"], d["check"])
+        self.assertIn("pv-memo", d["html"])
+        self.assertIn("모두 계산 결과와 맞습니다", d["html"])
+        self.assertNotIn("<html", d["html"])
+
+    def test_confirm_json(self):
+        c = self._client("영업지원팀")
+        d = c.post("/policy/confirm", data={"option": "C", "reason": "x"}, headers=self.H).get_json()
+        self.assertFalse(d["ok"])
+        self.assertIn("역할만", d["html"])
+        c = self._client("경영진")
+        d = c.post("/policy/confirm", data={"option": "D", "reason": ""}, headers=self.H).get_json()
+        self.assertFalse(d["ok"])
+        d = c.post("/policy/confirm", data={"option": "D", "reason": "단계 적용 전 비교"}, headers=self.H).get_json()
+        self.assertTrue(d["ok"])
+        self.assertIn("D 이익 연동 50%", d["html"])
+        self.assertIn("확정 초안 — 다음 정산부터 적용 예정", d["top"])
+        d = c.post("/policy/confirm", data={"act": "clear"}, headers=self.H).get_json()
+        self.assertTrue(d["ok"])
+        self.assertNotIn("pv-draft", d["top"])
+
+
 if __name__ == "__main__":
     unittest.main()

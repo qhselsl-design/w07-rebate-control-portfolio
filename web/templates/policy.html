@@ -66,10 +66,7 @@
   {{ st.alert("정책 계산에 필요한 원본 파일(손익계산서·주문·제품 마스터)을 찾지 못했습니다. 원본 폴더를 확인해 주세요.", "err") }}
 {% else %}
 
-{% if draft %}
-<div class="pv-draft" id="draft-top"><b>확정 초안 — 다음 정산부터 적용 예정</b> · {{ draft.label }} · {{ draft.by }} {{ draft.at }}
-  <div class="pv-note">아직 사건 기록 전입니다(세션에만 저장). 팀원과 정책확정 사건을 맞춘 뒤 이력으로 남깁니다.</div></div>
-{% endif %}
+<div id="draft-top-box">{% include "_policy_draft_top.html" %}</div>
 <div class="pv-role">지금 역할: <b>{{ role }}</b> · {{ "확정(초안)을 할 수 있습니다" if can_confirm else "모든 화면을 볼 수 있고, 확정은 '" ~ exec_role ~ "' 역할만 합니다" }}</div>
 
 {% set tabs = [("diag", "진단"), ("options", "선택지 비교"), ("whatif", "What-If"), ("sens", "민감도·목표 역산"), ("month", "이번 달 효과"), ("memo", "AI 메모·확정")] %}
@@ -222,36 +219,15 @@
 <section class="pv-pane" id="pane-memo" role="tabpanel" data-tab="memo" hidden>
 <div class="pv-sec">AI 정책 메모</div>
 <div class="pv-note" style="margin-top:-4px;margin-bottom:8px">AI에는 진단·선택지·지금 What-If 계산 결과만 넘깁니다. 메모 속 숫자는 계산 결과와 자동으로 대조합니다. AI는 추천만 하고 결정은 경영진이 합니다.</div>
-<form method="post" action="/policy/memo" data-busy="1" class="st-inline">
+<form method="post" action="/policy/memo" class="st-inline" data-ajax="memo">
   {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
-  <button class="st-btn pri">{{ "메모 다시 쓰기" if memo else "AI 정책 메모 쓰기" }}</button></form>
-{% if memo %}
-<div class="pv-memo" style="margin-top:10px">
-  <div class="pv-note" style="margin-top:0">{{ memo.source }} · {{ memo.at }} · 기준: {{ memo.basis }}{% if memo.qs != qs %} · <b>지금 What-If 값과 다릅니다(다시 쓰기 권장)</b>{% endif %}{% if memo.note %} · {{ memo.note }}{% endif %}</div>
-  {% for title, lines in memo.sections %}<h5>{{ title }}</h5><ul>{% for x in lines %}<li>{{ x }}</li>{% endfor %}</ul>{% endfor %}
-</div>
-{% if memo.check.ok %}{{ st.alert("숫자 대조: 메모의 숫자 " ~ memo.check.checked ~ "개가 모두 계산 결과와 맞습니다.", "ok") }}
-{% else %}{{ st.alert("**숫자 대조 경고:** 계산 결과에 없는 숫자 " ~ memo.check.unknown|length ~ "개 — " ~ memo.check.unknown|join(", ") ~ ". 이 숫자는 믿지 말고 '선택지 비교'·'What-If' 탭의 값을 보세요.", "warn") }}{% endif %}
-{% endif %}
+  <button class="st-btn pri" id="memo-btn">{{ "메모 다시 쓰기" if memo else "AI 정책 메모 쓰기" }}</button></form>
+<div id="memo-box" aria-live="polite">{% include "_policy_memo.html" %}</div>
 
 {# ---------------- 6. 확정 (초안) #}
 <div class="pv-sec" style="margin-top:26px">정책 확정 (초안 표시)</div>
-{% if msg %}{{ st.alert(msg[1], "ok" if msg[0] == "ok" else "err") }}{% endif %}
-{% if draft %}
-<div class="pv-draft"><b>확정 초안 — 다음 정산부터 적용 예정</b>
-  <table class="pv-kv" style="margin-top:6px;max-width:640px">
-    <tr><td>선택안</td><td>{{ draft.label }}</td></tr>
-    <tr><td>AI 추천과 같은가</td><td>{{ "예 (추천 " ~ draft.recommended ~ ")" if draft.follows_ai else "아니요 (AI 추천 " ~ draft.recommended ~ ", 경영진이 다르게 선택)" }}</td></tr>
-    <tr><td>장려금 몫 · 보류 기준</td><td>{% if draft.policy.current %}현행(재량){% elif draft.policy.base_rate %}매출 정률 {{ pct(draft.policy.base_rate, 2) }}{% else %}{{ pct(draft.policy.share) }}{% endif %} · {{ "연체 시 모두" if draft.policy.hold_days == 0 else draft.policy.hold_days ~ "일 초과" }}</td></tr>
-    <tr><td>이유</td><td style="white-space:normal;text-align:left">{{ draft.reason }}</td></tr>
-    <tr><td>누가 · 언제</td><td>{{ draft.by }} · {{ draft.at }}</td></tr>
-  </table>
-  <div class="pv-note">세션에만 저장한 초안입니다. 정책확정 사건(이력)은 팀원과 사건 구조를 맞춘 뒤 넣습니다.</div>
-  {% if can_confirm %}<form method="post" action="/policy/confirm" class="st-inline" style="margin-top:8px"><input type="hidden" name="act" value="clear">
-    {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}<button class="st-btn">초안 지우기</button></form>{% endif %}
-</div>
-{% endif %}
-<form method="post" action="/policy/confirm" class="pv-form" style="margin-top:12px;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto">
+<div id="draft-box" aria-live="polite">{% include "_policy_draft.html" %}</div>
+<form method="post" action="/policy/confirm" class="pv-form" data-ajax="confirm" style="margin-top:12px;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto">
   {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
   <div><label for="c-opt">선택안</label><select class="st-select" id="c-opt" name="option">{% for v, t in options %}<option value="{{ v }}" {{ 'selected' if v == cmp.recommended }}>{{ t }}{{ " (AI 추천)" if v == cmp.recommended }}</option>{% endfor %}</select></div>
   <div><label for="c-why">선택 이유 (결정 근거로 남김)</label><input class="st-input" id="c-why" name="reason" placeholder="예: 원가 상승 부담을 원래 비율로 나누고 G-01 재량 지급을 바로잡음"></div>
@@ -301,6 +277,36 @@
   var first = tabOf(location.hash);
   show(first, false);
 
+  // 메모·확정 단추: fetch로 칸만 바꾼다 (새로고침·그래프 다시 그리기·화면 튐 없음). 안 되면 예전처럼 폼 제출.
+  var BUSY = {memo: '작성 중…', confirm: '저장 중…'};
+  document.addEventListener('submit', function(e){
+    var fm = e.target, kind = fm.dataset && fm.dataset.ajax;
+    if (!kind || !window.fetch || fm.dataset.plain) return;
+    e.preventDefault();
+    var btn = fm.querySelector('button'), label = btn ? btn.textContent : '';
+    var box = document.getElementById(kind === 'memo' ? 'memo-box' : 'draft-box');
+    if (btn) { btn.disabled = true; btn.textContent = BUSY[kind]; }
+    fetch(fm.action, {method: 'POST', body: new FormData(fm), headers: {'X-Requested-With': 'fetch'}, credentials: 'same-origin'})
+      .then(function(r){
+        if (!r.ok) throw new Error('응답 ' + r.status);
+        if ((r.headers.get('Content-Type') || '').indexOf('json') < 0) throw new Error('old');  // 서버가 아직 예전 코드면
+        return r.json();
+      })
+      .then(function(d){
+        box.innerHTML = d.html;
+        if (d.top !== undefined) document.getElementById('draft-top-box').innerHTML = d.top;
+        if (kind === 'memo' && btn) label = '메모 다시 쓰기';
+        if (kind === 'confirm' && d.ok && !fm.querySelector('input[name=act]')) { var why = fm.querySelector('[name=reason]'); if (why) why.value = ''; }
+        if (btn) { btn.disabled = false; btn.textContent = label; }
+      })
+      .catch(function(err){
+        if (err && err.message === 'old') { fm.dataset.plain = '1'; fm.submit(); return; }
+        if (btn) { btn.disabled = false; btn.textContent = label; }
+        box.querySelectorAll('.pv-fetch-err').forEach(function(x){ x.remove(); });
+        box.insertAdjacentHTML('afterbegin', '<div class="st-alert err pv-fetch-err">처리하지 못했습니다 (' + String(err && err.message || err).replace(/[<>&]/g, '') + '). 잠시 뒤 다시 눌러 주세요.</div>');
+      });
+  });
+
   if (!window.Chart) return;
   var D = {{ charts|tojson }};
   var GRAY = '#9CA3AF', BLUE = '#2563EB', RED = '#DC2626', COL = {gray: GRAY, blue: BLUE, red: RED};
@@ -334,13 +340,13 @@
     ctx.restore();
   }};
   function pad(lo, hi, k){ var r = (hi - lo) || 1; return {min: lo - r * k, max: hi + r * k}; }
-  // 숨은 탭의 그래프는 크기 0으로 그려지므로, 탭을 열 때 처음 그리고 다시 열면 resize
+  // 숨은 탭의 그래프는 크기 0으로 그려지므로, 보이는 탭의 그래프만 처음 열 때 한 번 그린다 (이미 그렸으면 그대로)
   var CFG = {}, MADE = {};
   function bar(id, cfg){ CFG[id] = cfg; }
   window.__pvDraw = function(key){
     var pane = document.getElementById('pane-' + key); if (!pane) return;
     pane.querySelectorAll('canvas[id]').forEach(function(el){
-      if (MADE[el.id]) { MADE[el.id].resize(); return; }
+      if (MADE[el.id]) return;
       if (CFG[el.id]) MADE[el.id] = new Chart(el, CFG[el.id]);
     });
   };
