@@ -96,6 +96,9 @@ def original_root() -> Path:
     """정책 계산에 필요한 원본 폴더 (손익계산서·주문·제품 마스터가 있어야 함)."""
     root = find_original_dir()
     missing = [r for r in _REL.values() if not (root / r).is_file()]
+    raw = Path(__file__).resolve().parents[1] / "rawdata" / "04_원본데이터"  # 저장소 안 원본 전체 사본
+    if missing and all((raw / r).is_file() for r in _REL.values()):
+        return raw
     if missing:
         raise FileNotFoundError(f"정책 계산에 필요한 원본 파일이 없습니다 ({root}): {', '.join(missing)}")
     return root
