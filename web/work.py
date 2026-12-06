@@ -9,15 +9,15 @@ import json
 import re
 from datetime import date
 
-from w07 import ar_view, config, engine, item_view, session, ui
+from w07 import ar_view, attachments, config, engine, item_view, pdfdoc, report, session, ui
 from w07.engine import FLAG_AR as engine_flag_ar
 from w07.enums import OPEN_WORK, EventType, WorkKind, WorkStatus
-from w07.workflow import allowed_decisions, final_approver
+from w07.workflow import allowed_decisions, final_approver, post_only
 
 from . import shell, state, stx
 from .stx import Go, Rerun
 
-DONE_TOPS = ("결재", "채권 검토")  # 이 화면에서 그리는 위쪽 메뉴
+DONE_TOPS = ("결재", "채권 검토", "소명", "사후검토")  # 이 화면에서 그리는 위쪽 메뉴
 
 
 def work_amount(s, wid: str) -> tuple[int, int]:
@@ -43,18 +43,46 @@ def next_open(s, role_: str, skip: str | None = None):
     return (ws[0]["work_id"], ui.readable(ws[0]["title"])[:24]) if ws else None
 
 
-def go_work(S: dict, wid_: str | None):
-    """app.py go(PAGES[1], work=…) / open_home."""
+def go(S: dict, url: str, **state):
+    """app.py go(page, **state): 이동할 곳과 넘길 상태(iq_review·reply_iq 등)를 적어 두고 그 주소로.
+    서버가 이동한 화면을 그리기 전에 기본값(열린 건 닫기 · iq_review 끔 …)을 먼저 놓고 이 상태를 덮는다."""
     reset_open(S)
-    raise Go(f"/work/{wid_}" if wid_ else "/")
+    S["_goto"] = state
+    raise Go(url)
+
+
+def go_work(S: dict, wid_: str | None, **state):
+    """app.py go(PAGES[1], work=…) / open_home."""
+    go(S, f"/work/{wid_}" if wid_ else "/", **state)
+
+
+def go_reply(S: dict, iq: str):
+    """app.py go_reply: 소명 회신 화면을 그 소명으로 (영업지원팀)."""
+    go(S, "/inquiries/reply", reply_iq=iq, reply_focus=True, role=config.TEAM_SALES_SUPPORT)
+
+
+def reply_iq_for(s, wid: str):
+    d = json.loads(s.work(wid)["detail"])
+    return next((iq for iq in reversed(d.get("관계 확인", []))
+                 if WorkStatus(s.work(iq)["status"]) in OPEN_WORK), None)
+
+
+def cond_of_iq(s, iq: str) -> str | None:
+    for w_ in s.q("SELECT work_id, detail FROM work_item WHERE kind='조건이행' ORDER BY work_id DESC"):
+        if json.loads(w_["detail"]).get("소명") == iq:
+            return w_["work_id"]
+    return json.loads(s.work(iq)["detail"]).get("조건")
 
 
 class Submit(Exception):
-    """결정 제출 (app.py do_submit): 서버가 사건을 넘기고 결과 알림을 남긴 뒤 같은 화면으로."""
+    """결정 제출 (app.py do_submit): 서버가 사건을 넘기고 결과 알림을 남긴 뒤 같은 화면으로.
+    then: 성공하면 갈 곳 {"url": …, 상태…} · event: 사건 종류 · kw: 날짜 등."""
 
-    def __init__(self, payload: dict, ref: str, reason: str):
+    def __init__(self, payload: dict, ref: str, reason: str, then: dict | None = None, event=None, **kw):
         super().__init__(reason)
-        self.payload, self.ref, self.reason = payload, ref, reason
+        self.payload, self.ref, self.reason, self.then = payload, ref, reason, then
+        self.event = event or EventType.작업결정
+        self.kw = kw
 
 
 def first_of_top(s, role_: str, top: str):
@@ -170,6 +198,13 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
 
     if d.get("이해충돌") and is_open:
         st.markdown(f'{ui.chip(config.POST_CONFLICT, "red")}<span class="w-small"> {ui.esc(d["이해충돌"])}</span>')
+    if kind == WorkKind.사후검토 and d.get("단계") == "회신 대기" and reply_iq_for(s, wid):
+        if st.button("관계 확인 회신 넣으러 가기 ▸", key=f"to-reply-{wid}"):
+            go_reply(S, reply_iq_for(s, wid))
+    if kind == WorkKind.소명요청 and is_open and (d.get("발송일") or ui.replied(d)):
+        _got = ui.replied(d)
+        if st.button("받은 회신·증빙 하나 더 넣기 ▸" if _got else "받은 회신·증빙 넣기 ▸", key=f"to-reply-iq-{wid}", pri=not _got):
+            go_reply(S, wid)
     flow_txt = ""
     if kind == WorkKind.승인:
         two_step = final_approver(w) != config.TEAM_SALES_SUPPORT
@@ -254,7 +289,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 st.caption("이 결재에 딸린 문서가 아직 없습니다 — 소명 요청서·상계 안내는 결정 뒤에 생깁니다.")
             for x_ in _docs:
                 if st.toggle(f"소명 요청서 {x_['work_id']} 미리보기", key=f"doc-{wid}-{x_['work_id']}"):
-                    _pdf_preview(st, f"/pdf/inquiry/{x_['work_id']}")
+                    pdfdoc.show_preview(st, pdfdoc.md_to_pdf(report.inquiry_letter(s, x_["work_id"])))
     if kind == WorkKind.승인 and j and not (two or sub_wait):
         f_cnt = {}
         for i_ in final.get("items", []):
@@ -285,7 +320,19 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 t_fact.markdown(ui.sec("왜 한 그룹인가", "대표자·주소·정산계좌가 같은지 · 그룹 월 합산"))
             item_view.group_panel(t_fact or st, s, g_members, state.agencies(), ag_names, lines[0]["period_ym"], engine.THRESHOLD_KRW)
     head_ = None
-    if kind == WorkKind.채권협의:
+    rec_ = (j or {}).get("recommendation") or "-"
+    if kind == WorkKind.사후검토:
+        st_word = {"상신": f"{config.TEAM_SALES_SUPPORT} 상신", "회신 대기": "관계 확인 회신 대기",
+                   "결정": f"{config.TEAM_SALES_EXEC} 결정"}.get(stage or "", stage or "-") if is_open else "결정 완료"
+        head_ = (("사후검토 › " + ("회수 협의" if d.get("type") == "회수협의" else "권한 미달 지급")),
+                 ("지급 완료", "현재 기준 재판정", "AI 확인", "사후검토"),
+                 "사후검토 요약", "이미 지급된 건 · 결정은 영업임원 (G36)",
+                 [("대상", f"{n}건", f"{amt:,.0f}원" + (f" · {d['기간']}" if d.get("기간") else "")),
+                  ("원인", d.get("원인") or ("회수 협의" if d.get("type") == "회수협의" else "-"),
+                   ", ".join(ag_names.get(m_, m_) for m_ in d.get("members", []))[:40]),
+                  ("지금 단계", st_word, f"담당 {w['assignee']}"),
+                  ("AI 추천", rec_, "추천만 · 결정은 사람")])
+    elif kind == WorkKind.채권협의:
         _cards, _recs, _ = ar_view._latest(s, wid)
         _cnt = {}
         for _c in _cards:
@@ -300,9 +347,19 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         head_ = (f"{shell.top_of_work(w)} › 조건 확인", ("결재", "조건부 승인", "조건 확인"), "조건 요약", "조건이 이행돼야 지급예정",
                  [("대상", f"{n}건", f"{amt:,.0f}원"), ("조건", w["condition"] or "-", f"담당 {w['assignee']}"),
                   ("기한", (w["due_date"] or "-")[5:].replace("-", "/"), "기한 지나면 상위자에게")])
+    elif kind == WorkKind.소명요청 and (not d.get("questions") or not S.get("iq_review") or not is_open):
+        head_ = ("소명 › 소명 요청", ("규칙 판정", "소명 요청", "회신 확인"), "소명 요약", "회신 전까지 해당 건 지급 보류",
+                 [("대상", f"{n}건", f"{amt:,.0f}원"),
+                  ("단계", stage or (("회신 들어옴" if ui.replied(d) else "회신 대기" if d.get("발송일") else "요청 전") if is_open else "닫힘"),
+                   f"담당 {w['assignee']}"),
+                  ("AI 추천", rec_, "추천만 · 결정은 사람")])
     if head_:
         head_slot.markdown(item_view.header_html(ui.name(w) + ("" if is_open else " — 처리 완료"), head_[4],
                                                  crumb=head_[0], steps=head_[1], box=head_[2], note=head_[3]))
+        if kind == WorkKind.사후검토 and d.get("members"):
+            from w07 import rollforward
+            head_slot.markdown(rollforward.mini_html(d["members"], ("장려금", "채권"),
+                                                     f'{ui.glabel(d.get("group")) or "대상"} 장려금·채권 증감 (1~6월, 천원)'))
     if kind == WorkKind.에스컬레이션:
         item_view.escalation_panel(st, s, w, s.work(w["parent_work_id"]) if w["parent_work_id"] else None, ag_names)
     if sub_wait:
@@ -318,9 +375,45 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             + (f'<div class="w-ai" style="border-left:4px solid #8a8a85;margin-top:8px"><b>상신 의견</b><div>{ui.esc(_sb.get("판단") or "(의견 없음)")}</div></div>'
                if _sb else ""))
         _done_actions(st, S, wid, next_open(s, role, wid))
+    iq_review = kind == WorkKind.소명요청 and bool(S.get("iq_review"))
+    iq_hide = kind == WorkKind.소명요청 and is_open and not iq_review  # 소명 요청 탭에는 결정 없음
+    if iq_hide:
+        _got = ui.replied(d)
+        with st.container(border=True):
+            st.markdown(ui.sec("소명 요청서", "질문·제출 자료는 요청서에 모두 있음 · 검토·결정은 소명 회신 단계에서"))
+            _letter = pdfdoc.md_to_pdf(report.inquiry_letter(s, wid))
+            st.download_button("소명 요청서 PDF 내려받기 (대리점 발송용)", _letter, file_name=f"소명요청서_{wid}_{today:%Y%m%d}.pdf",
+                               mime="application/pdf", key=f"iq-letter-top-{wid}")
+            with st.expander("소명 요청서 미리보기", expanded=False):
+                pdfdoc.show_preview(st, _letter)
+            if not _got and not d.get("발송일"):
+                st.markdown(f'{ui.chip("요청 전", "gry")} 질문 {len(d.get("questions", []))}개 · 회신 기한 {ui.esc(w["due_date"] or "-")}'
+                            + (f' · 조건부 승인 조건 확인 포함 ({ui.esc(cond_of_iq(s, wid))})' if cond_of_iq(s, wid) else ""))
+                if st.button("소명 요청 완료 → 소명대기 · 이 건 소명 회신으로", pri=True, key=f"iq-send-{wid}",
+                             disabled=role != w["assignee"], busy=True):
+                    raise Submit({"work_id": wid, "decision": "요청 발송", "decided_by": role, "items": "",
+                                  "condition": "", "note": "", "form": "c19"},
+                                 f"work_item#{wid}", f"{wid} 소명 요청서 발송 ({role}, 화면)",
+                                 then={"url": "/inquiries/reply", "reply_iq": wid, "reply_focus": True})
+            elif not _got:
+                st.markdown(f'{ui.chip("회신 대기", "yel")} {ui.esc(d["발송일"])} 발송 · 회신 기한 {ui.esc(w["due_date"] or "-")} · '
+                            '회신이 오면 소명 회신 탭에서 증빙을 넣습니다')
+            if _got:
+                st.markdown(f'{ui.chip("회신 들어옴", "grn")} 질문 {len(d.get("questions", []))}개 중 '
+                            f'{sum(q["status"] == "답함" for q in d.get("questions", []))}개 답함 · 검토를 기다립니다')
+                if st.button("회신 검토하고 결정 ▸", pri=True, key=f"iq-review-{wid}"):
+                    go_work(S, wid, iq_review=True)
+    if iq_review and is_open:
+        if st.button("← 소명 회신으로", key=f"iq-back-{wid}"):
+            go(S, "/inquiries/reply")
+    if iq_hide and S.get("iq_pick"):
+        if back_slot.button("← 소명 요청 목록", key=f"iq-list-{wid}"):
+            go(S, "/inquiries")
+    if kind == WorkKind.소명요청 and d.get("questions") and not iq_hide:
+        item_view.reply_panel(st, ui.name(w), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
     _items_out = st.container()
     _dec_slot = st.empty()
-    hide_dec = sub_wait or it_open
+    hide_dec = iq_hide or sub_wait or it_open
     if it_open or ar_det:
         _head_ph.clear()
     ar_open = kind == WorkKind.채권협의 and is_open and d.get("단계") != "확인 대기"  # 채권 검토는 ar.py가 2단으로 그림
@@ -423,6 +516,47 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 merged = t_ai.expander(f"부서 신호 {_nsig}건 — 다른 부서만 아는 사실")
             else:
                 ai_box.markdown(ui.points_html(pt_row, ag_names, final, links))
+        elif j and j.get("report"):  # C4 사후검토: AI 확인할 점 → AI 추천 → (접은) 보고서 PDF
+            rep_ = j["report"]
+            _f = json.loads(r["facts_json"]) if r else {}
+            _stmt = _f.get("statement") or {}
+            _rel = _f.get("relation") or []
+            _risk = [("1~5월 권한 미달 지급", f"{_f.get('count', n)}건 {ui.won(_f.get('total', amt))} 영업지원팀 전결 · 현재 마스터 기준 영업임원 승인 대상"),
+                     ("승인 당시 관련자 여부", "확인 불가 — 승인 당시 마스터 이력 없음(D1)"
+                      + (f" · 결재 부서 진술: 관계 인지 '{_stmt['관계 인지']}'(증빙 아님)" if _stmt.get("관계 인지") not in (None, "기록 없음") else "")),
+                     ("승인 요청의 그룹 합산액", "원본 기록 없음(D3)"
+                      + (f" · 결재 부서 진술: '{_stmt['합산액 기재']}'(증빙 아님)" if _stmt.get("합산액 기재") not in (None, "기록 없음") else ""))]
+            _ok = [f"{q_['work_id']} {q_['id']} " + (f"({q_['연결']}) " if q_.get("연결") else "") + (q_["answer"] or "")[:90]
+                   for q_ in _rel if q_["status"] == "답함"]
+            _rok = [q_ for q_ in _rel if q_["status"] == "답함" and (q_["answer"] or "").strip()]
+            _ok += [x for x in rep_.get("다른 업무에서 확인된 정보", []) if not x.startswith("부서 신호")
+                    and not any(x.startswith(q_["work_id"] + " ") and q_["answer"].strip()[:30] in x for q_ in _rok)][:4]
+            _sig = [x.split("부서 신호 · ", 1)[1] for x in rep_.get("다른 업무에서 확인된 정보", []) if x.startswith("부서 신호")]
+            _pg = ui.RISK_STYLE["지급 적정성 위험"]
+            st.markdown(
+                '<div class="w-card"><div class="w-card-hd"><b>AI 확인할 점</b> '
+                '<span class="w-small">결재와 같은 틀 · 이미 지급된 1~5월 건 · 결정은 영업임원(G36)</span></div>'
+                + "".join(f'<div class="w-sig"><span class="w-chip" style="{_pg};font-weight:600">지급 적정성 위험</span> '
+                          f'<b>{ui.esc(a_)}</b><div class="w-small">{ui.esc(b_)}</div></div>' for a_, b_ in _risk)
+                + (f'<div class="w-sig"><span class="w-chip w-grn">확인된 것</span> <b>1~5월 관계 회신·다른 업무에서 확인</b>'
+                   f'<ul class="w-small">{"".join(f"<li>{ui.esc(ui.named(x, ag_names))}</li>" for x in _ok)}</ul></div>' if _ok else
+                   '<div class="w-sig"><span class="w-chip w-yel">아직 없음</span> <b>1~5월 관계 회신</b>'
+                   '<div class="w-small">회신 전 · 영업지원팀 상신 뒤 확인 (이미 인정된 답이 있으면 다시 묻지 않음)</div></div>')
+                + (f'<div class="w-sig"><span class="w-chip w-gry">부서 신호</span><ul class="w-small">'
+                   f'{"".join(f"<li>{ui.esc(ui.named(x, ag_names))}</li>" for x in _sig[:6])}</ul></div>' if _sig else "")
+                + '</div>')
+            st.markdown(
+                f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
+                f'{ui.chip("사실 정확도 " + r["fact_conf"], ui.conf_color(r["fact_conf"]))}'
+                f'{ui.chip("권고 확신 " + r["rec_conf"], ui.conf_color(r["rec_conf"]))}'
+                f'{ui.chip("검증 " + r["verdict"], "grn" if r["verdict"] == "통과" else "yel" if r["verdict"] == "사람 확인" else "red")}'
+                f'<div style="margin-top:4px">{ui.esc((rep_.get("권고") or "").split(" — ", 1)[-1][:220])}</div>'
+                f'<div class="w-small">사후 승인은 빠진 결재를 채우는 것이며 장려금이 적정했는지 판정이 아닙니다 · 추천만, 결정은 사람</div></div>')
+            _prpdf = pdfdoc.md_to_pdf(report.post_review_report(s, wid))
+            st.download_button(f"사후검토 보고서 PDF 내려받기 (요약·원인 분석·근거 · 검증 {sum(c['ok'] for c in v['checks'])}/{len(v['checks'])} 통과)",
+                               _prpdf, file_name=f"사후검토보고서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf", key=f"prr-{wid}")
+            with st.expander("사후검토 보고서 미리보기", expanded=False):
+                pdfdoc.show_preview(st, _prpdf)
         elif j and not ar_open:
             st.markdown(
                 f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
@@ -487,6 +621,10 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         elif kind == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK and is_open:
             from . import ar as _ar
             _ar.render_plan_check(st, S, s, w, d, role, ag_names, _ar_submit, today)
+        elif is_open and kind == WorkKind.소명요청 and post_only(d) and not allowed_decisions(w):
+            _prs = sorted({q_["사후검토"] for q_ in d.get("questions", [])})
+            st.info(f"이 소명은 1~5월 사후검토({', '.join(_prs)})용입니다. 회신 판단은 **영업임원이 사후검토 결정에서 함께** 합니다. "
+                    "영업지원팀은 요청서 발송과 회신 입력만 하고, 결정이 나면 이 소명은 자동으로 닫힙니다.")
         elif is_open and not allowed_decisions(w):
             st.info("지금은 결정할 단계가 아닙니다. " + ("소명 회신이 끝나면 같은 결재자에게 다시 돌아옵니다." if stage == "보류"
                                                     else "관계 확인 회신이 오면 영업임원 결정 단계로 넘어갑니다."))
@@ -496,10 +634,28 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 st.warning(f"이 작업의 담당은 **{w['assignee']}**입니다. 지금 사용자 {role}이(가) 결정하면 시스템이 권한 검사로 거부합니다. "
                            "오른쪽 위에서 역할을 바꾸세요.")
             choices = [x.value for x in allowed_decisions(w)]
+            if kind == WorkKind.소명요청 and not d.get("correction_events"):
+                choices = [c_ for c_ in choices if ui.key(c_) != "관계해소상신"] or choices
+            if kind == WorkKind.소명요청 and ui.run_line(d, today):
+                st.caption(ui.run_line(d, today))
+            if kind == WorkKind.소명요청 and not ui.replied(d):
+                st.caption("회신이 오기 전에도 '추가자료 요청' 등 결정은 할 수 있지만, 보통은 회신을 받은 뒤 결정합니다.")
             opinion = ""
             if stage == "상신" and risk:
                 quoted = ", ".join(f"‘{ui.esc(x)}’" for x in ui.risk_lines(facts, risk))
                 st.markdown(f"**영업임원이 특히 볼 점** — 규칙 추천의 {quoted}. <span class='w-small'>의견은 선택입니다</span>")
+            if kind == WorkKind.사후검토 and stage == "결정":  # B안: 회신 판단 = 이 결정
+                _rel = json.loads(r["facts_json"]).get("relation", []) if r else []
+                with st.expander(f"1~5월 관계 회신 {len(_rel)}개 — 이 결정이 회신 판단을 겸합니다 (사후 승인·회수 협의 = 회신 인정, 소명 자동 종료)",
+                                 expanded=True):
+                    for q_ in _rel:
+                        st.markdown(f"<div class='w-small'><b>{ui.esc(q_['work_id'])} {ui.esc(q_['id'])}</b> "
+                                    + (f"<span class='w-chip w-blu'>{ui.esc(q_['연결'])}</span> " if q_.get("연결") else "")
+                                    + f"{ui.esc(ui.named(q_['text'], ag_names))}</div>"
+                                    f"<div style='margin:2px 0 8px 10px'>{ui.esc(q_['answer'] or '(답 없음)')}"
+                                    f"<div class='w-small'>증빙: {ui.esc(', '.join(q_['files']) or '없음')}</div></div>")
+                    if not _rel:
+                        st.caption("관계 회신이 없습니다. 추가 확인 요청을 고르면 다시 묻습니다.")
             checked = []
             if stage in ("승인", "결정") and d.get("사실 확인"):
                 if not two:
@@ -637,7 +793,19 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             need_note = differs or bool(hold or reject) or ui.key(decision or "") in {
                 "반려", "보류", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
                 "회수협의", "추가확인요청", "회수결과기록"}
-            if stage == "상신" and decision == "상신":
+            stmt_sum = stmt_known = ""
+            if kind == WorkKind.사후검토 and decision == "상신":  # 판단 대신 당시 사실 진술
+                st.markdown("**당시 사실 진술** <span class='w-small'>판단이 아니라 그때 있었던 일을 적습니다 · "
+                            "AI 원인 분석의 '확인 불가(D1·D3)' 칸을 채우는 진술(증빙 아님)</span>")
+                c1_, c2_ = st.columns(2)
+                stmt_sum = c1_.radio("승인 요청서에 그룹 합산액이 적혀 있었나", list(config.POST_STMT_SUM), index=None,
+                                     horizontal=True, key=f"stsum-{wid}") or ""
+                stmt_known = c2_.radio("당시 세 곳이 관련자인 줄 알았나", list(config.POST_STMT_KNOWN), index=None,
+                                       horizontal=True, key=f"stknown-{wid}") or ""
+                note = st.text_area(f"당시 경위 (필수, {config.RISK_NOTE_MIN}자 이상)", key=f"note-{wid}", height=80,
+                                    placeholder="예: 대리점별 승인 요청만 올라와 합산을 보지 못하고 대리점 단위로 전결함")
+                st.caption(f"{len(note.strip())}자 · 영업임원 화면과 AI 원인 분석에 '결재 부서 진술'로 들어갑니다")
+            elif stage == "상신" and decision == "상신":
                 label = "덧붙일 의견 (선택)"
                 draft = final.get("why", "") if final else ""
                 if draft:
@@ -682,6 +850,11 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 why_blocked.append("조건을 고르세요")
             if decision == "보류" and not check.strip():
                 why_blocked.append("확인할 내용을 적으세요")
+            if kind == WorkKind.사후검토 and decision == "상신":
+                if not (stmt_sum and stmt_known):
+                    why_blocked.append("당시 사실 진술 두 칸을 고르세요")
+                if len(note.strip()) < config.RISK_NOTE_MIN:
+                    why_blocked.append(f"당시 경위를 {config.RISK_NOTE_MIN}자 이상 적으세요")
             if why_blocked and decision:
                 st.caption(" · ".join(why_blocked))
             go_label = ("결정 제출 — 영업임원에게 상신 →" if decision == "상신" else
@@ -695,8 +868,11 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                               "condition": condition, "note": note, "extend_to": extend or "",
                               "opinion": opinion or "", "checked": ";".join(checked), "form": "c19", "check": check,
                               "item_conditions": ";".join(f"{k}={v_}" for k, v_ in item_cond.items()),
-                              "draft": draft if stage == "상신" and decision == "상신" else ""},
-                             f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)")
+                              "draft": draft if stage == "상신" and decision == "상신" else "",
+                              **({"stmt_sum": stmt_sum, "stmt_known": stmt_known} if stmt_sum else {})},
+                             f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)",
+                             then=({"url": "/inquiries/done", "done_iq": wid}
+                                   if kind == WorkKind.소명요청 and decision != "추가자료 요청" else None))
             if two and decision:
                 st.markdown(f'<div class="w-small" style="margin-top:4px">{ui.chip("AI 추천과 다름" if differs else "AI 추천과 같음", "yel" if differs else "grn")}'
                             f' {rec_name} {ui.esc(ai_rec or "-")} · 이력에 남음</div>')
@@ -715,7 +891,52 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
     corrections = [a for a in s.processor.corrections if a.event_id in set(d.get("correction_events") or [])]
     if d.get("reason"):
         st.caption(f"사유: {d['reason']}")
-    with st.container(border=bool(corrections or "offset" in d)):
+    with st.container(border=bool((d.get("questions") and not iq_hide) or corrections or "offset" in d)):
+        if d.get("questions") and kind == WorkKind.소명요청:  # 질문별 내용은 위 '질문별 대조' → 증빙 원본만 한 칸에
+            _refs = list(dict.fromkeys(f_ for q_ in d["questions"] for f_ in q_["files"] if attachments.is_ref(f_)))
+            if _refs and not iq_hide:
+                with st.expander(f"증빙 파일 원본 보기 ({len(_refs)}개)"):
+                    for k_, item in enumerate(attachments.parse(";".join(_refs))):
+                        data = attachments.read(item)
+                        c1_, c2_ = st.columns([4, 1], vc=True)
+                        c1_.markdown(f'📎 <b>{ui.esc(item["name"])}</b> <span class="w-small">{item["size"] // 1024 + 1}KB · {ui.esc(item["status"])} · '
+                                     f'질문 {", ".join(q_["id"] for q_ in d["questions"] if any(item["sha256"] in f_ for f_ in q_["files"]))}</span>')
+                        if data is not None:
+                            c2_.download_button("내려받기", data, file_name=item["name"], mime=item["mime"], key=f"ev-{wid}-{k_}")
+            if not iq_hide:
+                st.download_button("소명 요청서 PDF (보낸 문서)", pdfdoc.md_to_pdf(report.inquiry_letter(s, wid)),
+                                   file_name=f"소명요청서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf", key=f"letter-{wid}")
+        elif d.get("questions") and not iq_hide:  # G39 그룹 합본 소명: 질문마다 답함/미답
+            ai_items = {i["id"]: i for i in (j or {}).get("items", [])}
+            st.markdown(f'<div class="w-small">무엇을 물었나 · 질문 {len(d["questions"])}개 '
+                        f'(답함 {sum(q["status"] == "답함" for q in d["questions"])}개)</div>')
+            for q in d["questions"]:
+                cls = ai_items.get(q["id"], {}).get("class")
+                st.markdown(
+                    f'{ui.chip(q["status"], "grn" if q["status"] == "답함" else "yel")}'
+                    f'{ui.chip("결정 항목", "gry") if q["trigger"] else ""}'
+                    f'<b>{q["id"]}</b> {ui.esc(q["text"])}'
+                    f'<div class="w-small">증빙 {ui.esc(", ".join(attachments.display(f) for f in q["files"])) or "없음"}'
+                    + (f' · 답: {ui.esc(q["answer"][:80])}' if q["answer"] else "")
+                    + (f' · AI 분류 <b>{ui.esc(cls)}</b>' if cls else "")
+                    + (f' — {ui.esc(ai_items[q["id"]]["note"])}' if ai_items.get(q["id"], {}).get("note") else "")
+                    + "</div>")
+                refs = [f for f in q["files"] if attachments.is_ref(f)]
+                for k, item in enumerate(attachments.parse(";".join(refs)) if refs else []):
+                    data = attachments.read(item)
+                    if data is None:
+                        st.warning(f"{item['name']}: {item['status']} — AI에 보내지 않았고 증빙으로 치지 않습니다")
+                        continue
+                    with st.expander(f"📎 {item['name']} ({item['size'] // 1024 + 1}KB · 해시 {item['sha256'][:12]}… · {item['status']})"):
+                        if item["mime"].startswith("image/"):
+                            st.image(data)
+                        elif item["mime"] == "text/plain":
+                            st.html(f'<pre class="st-text">{ui.esc(data.decode("utf-8", errors="replace")[:2000])}</pre>')
+                        st.download_button("내려받기", data, file_name=item["name"], mime=item["mime"],
+                                           key=f"dl-{wid}-{q['id']}-{k}")
+            st.caption("결정 항목 = 이번 보류·정정을 풀지 판단하는 질문. 나머지는 6월 결재·사후검토가 함께 쓰는 참고 항목(G38)")
+            st.download_button("소명 요청서 내려받기 (대리점 발송용 PDF)", pdfdoc.md_to_pdf(report.inquiry_letter(s, wid)),
+                               file_name=f"소명요청서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf", key=f"letter-{wid}")
         if corrections:
             st.markdown('<div class="w-small">무엇이 바뀌었나</div>')
             names = {"representative": "대표자", "address": "주소", "bank_account": "정산계좌"}
@@ -741,9 +962,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 _df(st, [{"장려금": l["rebate_id"], "대리점": f'{ag_names.get(l["agency_id"], "")} ({l["agency_id"]})'.strip(), "금액": ui.won(l["amount"]),
                           "표시": ui.flags(evals[l["rebate_id"]]["flags"]), "현재 상태": l["cstatus"],
                           **({"건별 결과": l["result"] or ""} if has_result else {})} for l in lines], height=min(38 + 35 * len(lines), 260))
-    if d.get("replies"):
+    if d.get("replies") and kind != WorkKind.소명요청:
         with st.expander(f"대리점 회신 원문과 증빙 파일 ({len(d['replies'])}건)"):
-            from w07 import attachments
             for rp in d["replies"]:
                 st.markdown(f"**{rp.get('date', '')}** {'(기한 후)' if rp.get('late') else ''} — {rp.get('text', '')}")
                 st.caption("증빙: " + (", ".join(attachments.display(a) for a in rp.get("attachments", [])) or "없음"))
@@ -769,10 +989,6 @@ def _df(st, rows: list[dict], height: int | None = None) -> None:
     body = "".join("<tr>" + "".join(f"<td>{ui.esc('None' if r_.get(c) is None else r_.get(c))}</td>" for c in cols) + "</tr>" for r_ in rows)
     st.html(f'<div class="st-df"' + (f' style="max-height:{height}px"' if height else "") + '><table><tr>'
             + "".join(f"<th>{ui.esc(c)}</th>" for c in cols) + f"</tr>{body}</table></div>")
-
-
-def _pdf_preview(st, url: str) -> None:
-    st.html(f'<div class="st-pdf" data-src="{url}"><img src="{url}?png=1" alt="미리보기" style="width:100%"></div>')
 
 
 def _two_col(st, key: str, tabs: list[str]):

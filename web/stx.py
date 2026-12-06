@@ -281,6 +281,22 @@ class Block:
                         f'<button name="addrow" value="1" class="add">+ 행 더하기</button></div>')
         return cur
 
+    def file_uploader(self, label: str, types: list[str], key: str = "", help: str = "", limit_mb: int = 5) -> list:
+        """st.file_uploader(accept_multiple_files=True): 끌어 놓기 칸 + 올린 파일 목록(× 빼기).
+        돌려줌: [UploadedFile 비슷한 것(name · getvalue())]."""
+        cur = self._val(key, [])
+        files = "".join(
+            f'<div class="st-upfile"><span class="ic">📄</span><span class="nm">{_e(f.name)}</span>'
+            f'<span class="sz">{f.size_txt}</span><button name="uprm" value="{i}" title="빼기">×</button></div>' for i, f in enumerate(cur))
+        tip = f' <span class="st-help" title="{_e(help)}">?</span>' if help else ""
+        self.html(f'<form class="st-w" method="post" action="{self.p.action}" data-auto="1" novalidate enctype="multipart/form-data">'
+                  f'<input type="hidden" name="act" value="set"><input type="hidden" name="k" value="{_e(key)}"><input type="hidden" name="up" value="1">'
+                  f'<label class="st-label{" hlp" if help else ""}">{shell.mdi(label)}{tip}</label>'
+                  f'<label class="st-drop"><span class="st-btn up"><svg viewBox="0 0 24 24"><path d="M11 16V7.85l-2.6 2.6L7 9l5-5 5 5-1.4 1.45-2.6-2.6V16zm-5 4q-.82 0-1.41-.59Q4 18.83 4 18v-3h2v3h12v-3h2v3q0 .82-.59 1.41Q18.83 20 18 20z"/></svg>Upload</span>'
+                  f'<span class="tx">{limit_mb}MB per file • {_e(", ".join(sorted({x.upper().replace("JPEG", "JPG") for x in types})))}</span>'
+                  f'<input type="file" name="files" multiple accept="{_e(",".join("." + t for t in types))}" hidden></label>{files}</form>')
+        return cur
+
     def image(self, data: bytes, **_) -> None:
         import base64
         self.html(f'<img class="st-img" src="data:image/png;base64,{base64.b64encode(data).decode()}" style="width:100%">')
@@ -308,11 +324,32 @@ class Proxy:
         return self._top().container(border=border, key=key, card=True)
 
 
-def set_widget(S: dict, form) -> None:
+class Upload:
+    """st.file_uploader가 돌려주는 파일 (name · getvalue())."""
+
+    def __init__(self, name: str, data: bytes):
+        self.name, self._data = name, data
+        n = len(data)
+        self.size_txt = f"{n / 1024 / 1024:.1f}MB" if n >= 1024 * 1024 else f"{n / 1024:.1f}KB" if n >= 1024 else f"{n}B"
+
+    def getvalue(self) -> bytes:
+        return self._data
+
+
+def set_widget(S: dict, form, files=None) -> None:
     """위젯 폼(act=set) 값을 상태에 넣는다."""
     w = S.setdefault("w", {})
     k = form.get("k", "")
     if not k:
+        return
+    if form.get("up"):  # file_uploader
+        cur = list(w.get(k) or [])
+        if form.get("uprm", "") != "":
+            del cur[int(form["uprm"])]
+        for f in (files.getlist("files") if files else []):
+            if f and f.filename:
+                cur = [x for x in cur if x.name != f.filename] + [Upload(f.filename, f.read())]
+        w[k] = cur
         return
     opts = w.get(f"_opts:{k}")
     if "ed" in form:  # data_editor

@@ -21,7 +21,7 @@ from w07 import config, session, ui
 from w07.enums import ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.workflow import add_bdays
 
-from . import shell, state, stx
+from . import inq as inqv, shell, state, stx
 from . import work as workv
 
 app = Flask(__name__)
@@ -329,24 +329,73 @@ def intake_filter():
 # ------------------------------------------------------------------ 결재·작업 (web/work.py)
 def _work_view(S: dict, wid: str | None) -> str:
     """app.py _last_view: 화면이 바뀌면(업무·건 상세 열고 닫기) 맨 위부터, 위젯만 바뀌면 제자리."""
-    return repr((wid, sorted((str(k), str(v.get("open"))) for k, v in S.items()
+    return repr((wid, bool(S.get("iq_review")), sorted((str(k), str(v.get("open"))) for k, v in S.items()
                              if str(k).startswith(("itst-", "arst-", "pcst-")) and isinstance(v, dict))))
 
 
-def _work_page(top: str, wid: str | None, click: str = ""):
+REPLY_PATHS = ("/inquiries/reply", "/fix")
+
+
+def _apply_nav(S: dict, wid: str | None = None) -> None:
+    """app.py go(): 다른 화면에서 왔거나 단추가 이동을 적어 뒀으면(_goto) 기본값(열린 건 닫기 · iq_review 끔 …)을 놓고
+    넘긴 상태로 덮는다. 같은 화면 안의 다시 그리기는 그대로."""
+    g = S.pop("_goto", None)
+    ref = (request.referrer or "").split("?")[0]
+    if g is None and ref.endswith(request.path):
+        return
+    workv.reset_open(S)
+    g = dict(g or {})
+    S["iq_review"] = False
+    S["iq_pick"] = wid if str(wid or "").startswith("IQ-") and not g.get("iq_review") else None
+    if not (request.path in REPLY_PATHS and g):
+        S["reply_focus"] = False
+        S["fix_done"] = False
+    r = g.pop("role", None)
+    if r in shell.ROLES:
+        fsession["role"] = r
+    S.update(g)
+
+
+def _stx_run(fn, after_post: str):
+    """stx로 그리는 화면 공통: 이동(Go) · 다시 그리기(Rerun) · 제출(Submit)을 처리한다. 그린 HTML 또는 응답."""
     S = uis()
     try:
-        body = workv.render(S, role(), top, wid, click)
+        return fn(S)
     except stx.Go as g:
         return redirect(g.url)
     except stx.Rerun:
-        return redirect(request.path)
+        return redirect(after_post)
     except workv.Submit as x:
-        submit(EventType.작업결정, x.payload, x.ref, x.reason)
-        return redirect(request.path)
+        dest = x.then["url"] if x.then else request.path  # 알림은 도착한 화면 기준 (app.py show_flash)
+        ok = submit(x.event, x.payload, x.ref, x.reason,
+                    head_word="접수됨" if dest in REPLY_PATHS else "처리됨", **x.kw)
+        if ok and x.then:
+            then = dict(x.then)
+            url = then.pop("url")
+            S["_goto"] = {"reply_focus": False, "fix_done": False, **then}
+            return redirect(url)
+        return redirect(after_post)
+
+
+def _post_common(S: dict) -> str:
+    """POST 공통: 위젯 값(act=set)이면 넣고 빈 문자열, 단추면 그 key. 단추와 함께 온 글 칸 값(pk/pv)을 먼저 넣는다."""
+    act = request.form.get("act", "")
+    if act == "set":
+        stx.set_widget(S, request.form, request.files)
+        return ""
+    for k, v in zip(request.form.getlist("pk"), request.form.getlist("pv")):
+        S.setdefault("w", {})[k] = v
+    return act
+
+
+def _work_page(top: str, wid: str | None, click: str = ""):
+    out = _stx_run(lambda S: workv.render(S, role(), top, wid, click), request.path)
+    if not isinstance(out, str):
+        return out
     if request.method == "POST":
         return redirect(request.path)
-    return page("work.html", top, body=Markup(body), view=_work_view(S, wid), wid=wid)
+    sub = "소명 회신" if top == "소명" and uis().get("iq_review") else None
+    return page("work.html", top, sub, body=Markup(out), view=_work_view(uis(), wid), wid=wid)
 
 
 @app.get("/dl/<key>")
@@ -369,8 +418,8 @@ def top_menu(top):
     top = unquote(top)
     if top not in shell.TOP:
         abort(404)
-    if top not in workv.DONE_TOPS:
-        return page("todo.html", top)
+    if top in shell.SUBS or top not in workv.DONE_TOPS:
+        return redirect(shell.TOP_URL.get(top, "/"))
     workv.reset_open(uis())
     return _work_page(top, None)
 
@@ -388,19 +437,38 @@ def work(wid):
         return page("todo.html", top, wid=wid)
     S = uis()
     if request.method == "POST":
-        act = request.form.get("act", "")
-        if act == "set":
-            stx.set_widget(S, request.form)
+        act = _post_common(S)
+        if not act:
             return redirect(request.path)
         return _work_page(top, wid, click=act)
-    ref = request.referrer or ""
-    if not ref.split("?")[0].endswith(request.path):  # 다른 화면에서 들어옴 = 이동(go): 건 상세는 닫고 요약부터
-        workv.reset_open(S)
+    _apply_nav(S, wid)
     return _work_page(top, wid)
 
 
-for _p, _top in [("/inquiries", "소명"), ("/inquiries/reply", "소명"), ("/inquiries/done", "소명"), ("/fix", "정보변경"),
-                 ("/pay", "지급"), ("/history", "이력"), ("/history/claims", "이력"), ("/history/rollforward", "이력"),
+def _inq_page(kind: str, top: str):
+    """소명 요청 목록 · 소명 회신 · 소명 완료 · 정보변경 (web/inq.py)."""
+    S = uis()
+    click = ""
+    if request.method == "POST":
+        click = _post_common(S)
+        if not click:
+            return redirect(request.path)
+    else:
+        _apply_nav(S)
+    out = _stx_run(lambda S_: inqv.render(kind, S_, role(), request.path, click), request.path)
+    if not isinstance(out, str):
+        return out
+    if request.method == "POST":
+        return redirect(request.path)
+    sub = next((x for x, u in shell.SUBS.get(top, []) if u == request.path), None)
+    return page("work.html", top, sub, body=Markup(out), view=repr((request.path,)))
+
+
+for _p, _kind, _top in [("/inquiries", "list", "소명"), ("/inquiries/reply", "reply", "소명"), ("/inquiries/done", "done", "소명"),
+                        ("/fix", "fix", "정보변경")]:
+    app.add_url_rule(_p, "inq_" + _kind, gate(lambda _kind=_kind, _top=_top: _inq_page(_kind, _top)), methods=["GET", "POST"])
+
+for _p, _top in [("/pay", "지급"), ("/history", "이력"), ("/history/claims", "이력"), ("/history/rollforward", "이력"),
                  ("/history/raw", "이력")]:
     def _todo(_top=_top, _p=_p):
         sub = next((x for x, u in shell.SUBS.get(_top, []) if u == _p), None)

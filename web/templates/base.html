@@ -121,13 +121,33 @@
   cb.addEventListener('change', function(){ rb.disabled = !cb.checked; });
   // 위젯: 값을 바꾸면 바로 보낸다 (Streamlit은 고르기·체크는 즉시, 글 칸은 Enter·칸을 벗어날 때)
   document.querySelectorAll('form[data-auto]').forEach(function(f){
-    f.querySelectorAll('select, input[type=radio], input[type=checkbox], input[type=date]').forEach(function(x){ x.addEventListener('change', function(){ f.submit(); }); });
+    f.querySelectorAll('select, input[type=radio], input[type=checkbox], input[type=date], input[type=file]').forEach(function(x){ x.addEventListener('change', function(){ f.submit(); }); });
     f.querySelectorAll('input.st-input:not([type=date]), .st-ed input:not([type=date]), textarea').forEach(function(x){
       var v0 = x.value;
-      x.addEventListener('blur', function(){ if (x.value !== v0) f.submit(); });
+      x.dataset.v0 = v0;
+      x.addEventListener('blur', function(){ if (x.value !== v0) window.__blurT = setTimeout(function(){ f.submit(); }, 150); });
       if (x.tagName === 'INPUT') x.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); f.submit(); } });
       else x.addEventListener('keydown', function(e){ if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); f.submit(); } });
     });
+  });
+  // 글 칸에 쓰고 바로 단추를 누르면: 쓴 값을 단추와 함께 보낸다 (Streamlit은 칸을 벗어날 때 값을 넣고 단추를 처리)
+  document.querySelectorAll('form.st-inline').forEach(function(bf){
+    bf.addEventListener('submit', function(){
+      clearTimeout(window.__blurT);
+      document.querySelectorAll('form[data-auto] input.st-input, form[data-auto] textarea, form[data-auto] .st-ed input').forEach(function(x){
+        if (x.dataset.v0 !== undefined && x.value !== x.dataset.v0 && !x.closest('.st-ed')) {
+          var k = x.form.querySelector('[name=k]').value;
+          [['pk', k], ['pv', x.value]].forEach(function(p){ var h = document.createElement('input'); h.type = 'hidden'; h.name = p[0]; h.value = p[1]; bf.appendChild(h); });
+        }
+      });
+    });
+  });
+  // 파일 끌어 놓기 (st.file_uploader)
+  document.querySelectorAll('.st-drop').forEach(function(z){
+    var inp = z.querySelector('input[type=file]');
+    ['dragenter','dragover'].forEach(function(ev){ z.addEventListener(ev, function(e){ e.preventDefault(); z.classList.add('over'); }); });
+    z.addEventListener('dragleave', function(){ z.classList.remove('over'); });
+    z.addEventListener('drop', function(e){ e.preventDefault(); z.classList.remove('over'); if (e.dataTransfer.files.length) { inp.files = e.dataTransfer.files; inp.form.submit(); } });
   });
   // 탭: 고른 탭은 같은 key인 동안 기억 (Streamlit도 다시 그려도 탭 유지, key가 바뀌면 첫 탭)
   document.querySelectorAll('.st-tabs').forEach(function(tb){
