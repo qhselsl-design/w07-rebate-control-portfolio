@@ -34,6 +34,7 @@
 - 반응 가정 민감도: 장려율 1%p당 실적 0/1/3% 반응(대칭)일 때 장려금 후 매출총이익 변화와 손익분기
 - 3구간 연체 보류 (A·E1·E2 6월분): 판정단위 최대 연체일 0~30일 보류 없음 / 31~90일 × 연체 잔액÷채권 잔액 /
   90일 초과 전액(한도 = 연체 잔액). 완납 시 다음 정산 지급, 상계 없음. 기존 D·E 보류와 비교
+- 경영진 선택지 카드 A~D: docs/장려금지급기준_안.md 확정 규칙(채널 이익률 기본율·성장 가산·상한·90일 보류)
 - 적격 대리점 추정: 대상 아님 10곳은 실적이 없어 주문 금액 × (대상 대리점의 실적/주문 비율)로 추정 (추정치)
 """
 from __future__ import annotations
@@ -43,6 +44,7 @@ import statistics as st
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import Optional
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
@@ -586,6 +588,376 @@ def three_tier_report(d: dict, o: dict, g01: list[str], P) -> None:
     P()
 
 
+# ---------------------------------------------------------------- 경영진 선택지 카드 (docs/장려금지급기준_안.md 확정 규칙)
+CH_GPM = 0.1926       # 채널 매출총이익률 (지급 기준 안의 현재 추정값, 모든 대리점 같은 기본율)
+SEASON_Q1Q2 = 1.0897  # 1→2분기 계절 지수 (2024~25 평균)
+MARKET_Q = 1.0383     # 분기 시장 성장 0.83% + 여유 3%p
+BONUS_RATE = 0.10     # 성장 가산율
+CAP_SHARE = 0.65      # 판정단위별 상한: 기본 + 가산 ≤ 매출총이익(채널 이익률 기준)의 65%
+BONUS_CAP = 0.03      # 가산 총액 ≤ 그 분기 기본 장려금 총액의 3%
+Q1, Q2 = PERIODS[:3], PERIODS[3:]
+
+
+def hold_rule(d: dict, june: dict, hold_days: int = OVERDUE, by_group: bool = True) -> tuple[dict, dict]:
+    """6월분 보류 (상계 없음, 지급 시점 이동). 판정단위(그룹은 합산) 안에 약정일 경과 hold_days일 초과 미회수 잔액이
+    있으면 6월분을 판정단위 연체 잔액(약정일 지난 잔액) 한도로 보류. hold_days=0이면 연체 전체, 30·90일도 가능.
+    반환: (대리점별 보류액, 판정단위별 {구성원, 6월분, 연체 잔액, 보류액, 한도 걸림})
+    """
+    A = d["agencies"]
+    units = defaultdict(list)
+    for a in A:
+        units[d["unit_of"][(a, PERIODS[-1])] if by_group else a].append(a)
+    hold, info = {}, {}
+    for u, ms in units.items():
+        ju = sum(june[a] for a in ms)
+        due = sum(d["ar_due"][a] for a in ms)
+        on = any(d["ar_maxage"][a] > hold_days for a in ms)
+        hu = min(ju, due) if on else 0.0
+        for a in ms:
+            hold[a] = hu * (june[a] / ju if ju else 0.0)
+        info[u] = dict(members=ms, june=ju, due=due, hold=hu, bound=on and due < ju,
+                       maxage=max(d["ar_maxage"][a] for a in ms))
+    return hold, info
+
+
+def card_policy(d: dict, base_rate: float, by_group: bool = True, ch_gpm: float = CH_GPM,
+                bonus_rate: float = BONUS_RATE, cap_share: float = CAP_SHARE, hold_days: int = OVERDUE) -> dict:
+    """확정 규칙으로 대리점별 지급액을 계산한다.
+
+    기본 = 월 실적 × 기본율. 성장 가산 = max(0, 2분기 − 1분기 × 1.0897 × 1.0383) × 10% (판정단위, 미달 감액 없음).
+    상한: 분기마다 판정단위의 기본 + 가산 ≤ 0.65 × 채널 매출총이익률 × 분기 실적, 가산 총액 ≤ 2분기 기본 총액 × 3%.
+    6월분 = 6월 기본 (가산은 분기 정산이라 7월 이후 지급). 보류: 판정단위에 90일 초과 연체가 있으면
+    6월분을 판정단위 연체 잔액 한도로 보류 (지급 시점 이동). 판정단위 안에서는 실적 비중으로 나눈다.
+    """
+    A, last = d["agencies"], PERIODS[-1]
+    units = defaultdict(list)
+    for a in A:
+        units[d["unit_of"][(a, last)] if by_group else a].append(a)
+    sq = lambda ms, q: sum(d["sales"][a][ym] for a in ms for ym in q)  # noqa: E731
+    cap_rate = cap_share * ch_gpm
+    # 1) 판정단위 가산 (상한 1: 판정단위 분기 상한)
+    raw, info = {}, {}
+    for u, ms in units.items():
+        s1, s2 = sq(ms, Q1), sq(ms, Q2)
+        thr = s1 * SEASON_Q1Q2 * MARKET_Q
+        b = bonus_rate * max(0.0, s2 - thr)
+        b = min(b, max(0.0, cap_rate * s2 - base_rate * s2))
+        raw[u] = b
+        info[u] = (s1, s2, thr, s2 / (s1 * SEASON_Q1Q2) - 1 if s1 else 0.0)
+    # 2) 가산 총액 상한
+    base_q2 = sum(base_rate * sq(ms, Q2) for ms in units.values())
+    tot_b = sum(raw.values())
+    scale = min(1.0, BONUS_CAP * base_q2 / tot_b) if tot_b else 1.0
+    pay, june, bonus, hold = {}, {}, {}, {}
+    for u, ms in units.items():
+        su = sq(ms, PERIODS)
+        s2 = sq(ms, Q2)
+        b = raw[u] * scale
+        # 분기 상한을 기본에도 적용 (기본율이 상한율을 넘는 경우)
+        base_q = {tuple(q): min(base_rate, cap_rate) * sq(ms, q) for q in (Q1, Q2)}
+        ju = min(base_rate, cap_rate) * sum(d["sales"][a][last] for a in ms)
+        long_ = any(d["ar_maxage"][a] > hold_days for a in ms)  # hold_rule()과 같은 판정
+        hu = min(ju, sum(d["ar_due"][a] for a in ms)) if long_ else 0.0
+        for a in ms:
+            sh = sum(d["sales"][a][ym] for ym in PERIODS) / su if su else 0.0
+            sh2 = sum(d["sales"][a][ym] for ym in Q2) / s2 if s2 else 0.0
+            shj = d["sales"][a][last] / sum(d["sales"][m][last] for m in ms)
+            bonus[a] = b * sh2
+            pay[a] = sum(base_q.values()) * sh + bonus[a]
+            june[a] = ju * shj
+            hold[a] = hu * shj
+    return dict(pay=pay, june=june, bonus=bonus, hold=hold, units=units, info=info, raw=raw, scale=scale,
+                base_q2=base_q2, bonus_units=[u for u in units if raw[u] > 0])
+
+
+def card_report(d: dict, o: dict, g01: list[str], P) -> None:
+    A, S, R = d["agencies"], o["S"], o["R"]
+    tot_s, tot_r, gp = o["tot_s"], o["tot_r"], o["tot_gp"]
+    g = gp / tot_s
+    r0 = tot_r / tot_s
+    s_g = sum(S[a] for a in g01)
+    cards = [("A 현행", None), ("B 매출 정률 12.47%", o["rate_a"]),
+             ("C 이익 연동 55.7%", CH_GPM * 0.557), ("D 이익 연동 50%", CH_GPM * 0.50)]
+    P("## 12. 경영진 선택지 카드 A~D (확정 규칙, docs/장려금지급기준_안.md)")
+    P()
+    P(f"공통 조건(B·C·D): 관련자 그룹 합산 판정 / 성장 가산 = max(0, 2분기 − 1분기 × {SEASON_Q1Q2} × {MARKET_Q}) × "
+      f"{BONUS_RATE:.0%} (그룹 단위, 미달 감액 없음, 1~6월은 2분기 1회) / 상한: 판정단위 기본 + 가산 ≤ 매출총이익의 "
+      f"{CAP_SHARE:.0%} (채널 이익률 {pct(CH_GPM)} 기준 = 실적의 {pct(CAP_SHARE * CH_GPM)}), 가산 총액 ≤ 2분기 기본 총액의 "
+      f"{BONUS_CAP:.0%} / 6월분 90일 초과 연체 판정단위는 연체 잔액 한도로 보류 (지급 시점 이동, 절감 아님).")
+    P(f"기본율은 채널 매출총이익률 {pct(CH_GPM)}(지급 기준 안의 추정값)로 정했다. 이익·손익분기는 이 문서의 추정 매출총이익 "
+      f"{won(gp)}원(이익률 {pct(g)})으로 계산했다.")
+    P()
+    rows_, res = [], {}
+    for name, rate in cards:
+        if rate is None:
+            pay = {a: float(R[a]) for a in A}
+            june = {a: float(d["rebate"][a][PERIODS[-1]]) for a in A}
+            c = dict(pay=pay, june=june, hold=None, bonus=None, split=None, split_hold=None)
+        else:
+            c = card_policy(d, rate)
+            ci = card_policy(d, rate, by_group=False)
+            c["split"] = sum(ci["pay"].values()) - sum(c["pay"].values())
+            c["split_hold"] = sum(ci["hold"].values()) - sum(c["hold"].values())
+            c["base"] = rate
+        c["hold0"], c["hold0_info"] = hold_rule(d, c["june"], 0)
+        c["split_hold0"] = (sum(hold_rule(d, c["june"], 0, by_group=False)[0].values()) - sum(c["hold0"].values())
+                            if c["split"] is not None else None)
+        res[name] = c
+    for name, c in res.items():
+        pay = c["pay"]
+        tot = sum(pay.values())
+        nr = tot / tot_s
+        chg = [(pay[a] - R[a]) / R[a] for a in A]
+        gpay = sum(pay[a] for a in g01)
+        be = (g - r0) / (g - nr) - 1 if abs(nr - r0) > 1e-12 else None
+        jt = sum(c["june"].values())
+        row = {
+            "기본율": pct(c["base"]) if "base" in c else "기준 없음 (10~17%)",
+            "평균 장려율": pct(nr),
+            "장려금 ÷ 매출총이익": pct(tot / gp, 1),
+            "반기 장려금": won(tot),
+            "연 환산 장려금": won(2 * tot),
+            "연 절감": won(2 * (tot_r - tot)),
+            "회사에 남는 이익 (매출총이익 − 장려금, 반기)": won(gp - tot),
+            "G-01 반기 지급 (장려율)": f"{won(gpay)} ({pct(gpay / s_g, 2)})",
+            "대리점 평균 변화율": "—" if c["split"] is None else f"{st.mean(chg) * 100:+.1f}%",
+            "감소 대리점 수": "—" if c["split"] is None else f"{sum(1 for x in chg if x < -1e-9)}곳",
+            "손익분기 (실적이 몇 % 줄면 현행보다 이익 감소)": "—" if be is None else f"{be * 100:+.1f}%",
+            "쪼개기 이득 (대리점 단위 − 그룹 단위, 반기)": "재량 지급" if c["split"] is None else signed(c["split"]),
+            "6월분 지급 (보류 전)": won(jt),
+            "6월분 보류액 (대상 수)": "—" if c["hold"] is None else
+            f"{won(sum(c['hold'].values()))} ({sum(1 for a in A if c['hold'][a] > 0.5)}곳)",
+            "6월분 지급 (보류 후)": "—" if c["hold"] is None else won(jt - sum(c["hold"].values())),
+            "6월분 보류액 · 연체 전체 기준 (대상 수)": ("(참고) " if c["split"] is None else "") +
+            f"{won(sum(c['hold0'].values()))} ({sum(1 for a in A if c['hold0'][a] > 0.5)}곳)",
+            "6월분 지급 (보류 후) · 연체 전체 기준": ("(참고) " if c["split"] is None else "") +
+            won(jt - sum(c["hold0"].values())),
+            "연체액 한도에 걸린 판정단위 · 연체 전체 기준": ", ".join(
+                u for u, x in c["hold0_info"].items() if x["bound"]) or "없음",
+            "성장 가산 총액 (대상)": "—" if c["bonus"] is None else
+            f"{won(sum(c['bonus'].values()))} ({', '.join(c['bonus_units']) or '없음'})",
+        }
+        rows_.append((name, row))
+    keys = list(rows_[0][1])
+    P("| 항목 | " + " | ".join(n for n, _ in rows_) + " |")
+    P("|---|" + "---:|" * len(rows_))
+    for k in keys:
+        P(f"| {k} | " + " | ".join(r[k] for _, r in rows_) + " |")
+    P()
+    # 가산 상세
+    c = res["C 이익 연동 55.7%"]
+    P("성장 가산 판정 (2분기, 판정단위별, 계절 보정 성장률 = 2분기 ÷ (1분기 × 계절 지수) − 1)")
+    P()
+    P("| 판정단위 | 1분기 실적 | 2분기 실적 | 문턱 실적 | 계절 보정 성장률 | 가산 전 금액 (상한 1 적용) |")
+    P("|---|---:|---:|---:|---:|---:|")
+    show = sorted(c["units"], key=lambda u: -c["info"][u][3])[:5] + [u for u in c["units"] if u.startswith("G-")]
+    for u in dict.fromkeys(show):
+        s1, s2, thr, gr = c["info"][u]
+        P(f"| {u} | {won(s1)} | {won(s2)} | {won(thr)} | {gr * 100:+.1f}% | {won(c['raw'][u])} |")
+    P()
+    for name in ("B 매출 정률 12.47%", "C 이익 연동 55.7%", "D 이익 연동 50%"):
+        cc = res[name]
+        P(f"- {name}: 가산 합계 {won(sum(cc['raw'].values()))} → 총액 상한(2분기 기본 {won(cc['base_q2'])} × 3% = "
+          f"{won(BONUS_CAP * cc['base_q2'])}) 적용 배율 {cc['scale']:.3f}, 쪼개기 보류 차이 {signed(cc['split_hold'])}")
+    P()
+    # 연체 전체 기준 상세
+    P("보류 기준 '연체 전체'(약정일 지난 미회수 잔액이 있으면 6월분을 연체 잔액 한도로 보류) 상세")
+    P()
+    cC = res["C 이익 연동 55.7%"]
+    on = [u for u, x in cC["hold0_info"].items() if x["hold"] > 0.5]
+    off = [u for u, x in cC["hold0_info"].items() if x["hold"] <= 0.5]
+    P(f"보류 판정단위 {len(on)}개 (대리점 {sum(len(cC['hold0_info'][u]['members']) for u in on)}곳), "
+      f"제외 {len(off)}개 (약정일 전: {', '.join(sorted(off))})")
+    P()
+    P("연체액 한도에 걸리는 판정단위 (연체 잔액 < 6월분)")
+    P()
+    P("| 판정단위 | 최대 연체일 | 연체 잔액 | B 6월분 → 보류 | C 6월분 → 보류 | D 6월분 → 보류 |")
+    P("|---|---:|---:|---|---|---|")
+    bound = sorted({u for n in ("B 매출 정률 12.47%", "C 이익 연동 55.7%", "D 이익 연동 50%")
+                    for u, x in res[n]["hold0_info"].items() if x["bound"]})
+    for u in bound:
+        xs = [res[n]["hold0_info"][u] for n in ("B 매출 정률 12.47%", "C 이익 연동 55.7%", "D 이익 연동 50%")]
+        P(f"| {u} | {xs[0]['maxage']} | {won(xs[0]['due'])} | " + " | ".join(
+            f"{won(x['june'])} → {won(x['hold'])}" for x in xs) + " |")
+    if not bound:
+        P("| 없음 | | | | | |")
+    P()
+    P("G-01 (그룹 판정, 최대 연체 " + str(cC["hold0_info"]["G-01"]["maxage"]) + "일, 연체 잔액 "
+      + won(cC["hold0_info"]["G-01"]["due"]) + "): " + " / ".join(
+        f"{n.split()[0]} 6월분 {won(res[n]['hold0_info']['G-01']['june'])} → 보류 {won(res[n]['hold0_info']['G-01']['hold'])}"
+        for n in ("B 매출 정률 12.47%", "C 이익 연동 55.7%", "D 이익 연동 50%")))
+    P()
+    P("쪼개기 이득 (연체 전체 기준 보류, 대리점별 판정 − 그룹 판정): " + " / ".join(
+        f"{n.split()[0]} {signed(res[n]['split_hold0'])}" for n in ("B 매출 정률 12.47%", "C 이익 연동 55.7%", "D 이익 연동 50%")))
+    P()
+    # ※ 추정치 대조
+    P("경영진 보고 3-1 ※ 추정치와 대조")
+    P()
+    P("| 항목 | ※ 추정 | 확정 계산 | 차이 |")
+    P("|---|---:|---:|---:|")
+    cC, cB = res["C 이익 연동 55.7%"], res["B 매출 정률 12.47%"]
+    totC = sum(cC["pay"].values())
+    gC = sum(cC["pay"][a] for a in g01)
+    beC = (g - r0) / (g - totC / tot_s) - 1
+    jB = sum(cB["june"].values())
+    for k, est, val, fmt in (
+        ("C 연 절감", 65_000_000, 2 * (tot_r - totC), won),
+        ("C 회사에 남는 이익 (반기)", 160_000_000, gp - totC, won),
+        ("C G-01 반기", 16_900_000, gC, won),
+        ("B 6월분 즉시 지급 (보류 전)", 38_000_000, jB, won),
+    ):
+        P(f"| {k} | 약 {won(est)} | {fmt(val)} | {signed(val - est)} |")
+    P(f"| C 손익분기 | 약 −18% | {beC * 100:+.1f}% | {(beC * 100 + 18):+.1f}%p |")
+    P()
+
+
+# ---------------------------------------------------------------- What-if · 민감도 · 목표 역산 (앱으로 옮기기 쉽게 함수로 분리)
+BASE_POLICY = dict(share=0.557, bonus_rate=BONUS_RATE, cap_share=CAP_SHARE, hold_days=OVERDUE, ch_gpm=CH_GPM,
+                   response=0.0)
+
+
+def what_if(d: dict, o: dict, policy: dict, response: Optional[float] = None) -> dict:
+    """정책 하나의 결과 (반기·연 환산).
+
+    policy: share(장려금 몫) · bonus_rate · cap_share · hold_days · ch_gpm(채널 이익률) · response(장려율 1%p당 실적 반응).
+    채널 이익률을 바꾸면 기본율·상한과 함께 실제 매출총이익률도 같은 폭으로 바뀐다고 본다 (원가 시나리오).
+    실적 반응: 새 실적 = 실적 × (1 + 반응률 × (새 평균 장려율 − 현행 장려율, %p)), 장려금도 같은 비율로 변한다.
+    """
+    pol = {**BASE_POLICY, **policy}
+    beta = pol["response"] if response is None else response
+    rate = pol.get("base_rate") or pol["ch_gpm"] * pol["share"]
+    c = card_policy(d, rate, ch_gpm=pol["ch_gpm"], bonus_rate=pol["bonus_rate"], cap_share=pol["cap_share"],
+                    hold_days=pol["hold_days"])
+    S, r0 = o["tot_s"], o["tot_r"] / o["tot_s"]
+    g = o["tot_gp"] / S + (pol["ch_gpm"] - CH_GPM)
+    T = sum(c["pay"].values())
+    nr = T / S
+    k = 1 + beta * (nr - r0) * 100
+    S2, T2 = S * k, T * k
+    profit = S2 * (g - nr)
+    june = sum(c["june"].values())
+    return dict(policy=pol, response=beta, base_rate=rate, avg_rate=nr, sales=S2, rebate=T2, gp=S2 * g,
+                profit=profit, annual_profit=2 * profit, annual_saving=2 * (o["tot_r"] - T2),
+                company_share=1 - T2 / (S2 * g), june=june, hold=sum(c["hold"].values()),
+                hold_n=sum(1 for v in c["hold"].values() if v > 0.5), bonus=sum(c["bonus"].values()),
+                pay=c["pay"], bonus_units=c["bonus_units"])
+
+
+def sensitivity(d: dict, o: dict, base: dict, deltas: list[tuple]) -> tuple[dict, list[dict]]:
+    """토네이도 데이터. deltas = [(이름, 키, 낮은 값, 높은 값)]. 연 회사 이익 변화가 큰 순으로 돌려준다."""
+    b = what_if(d, o, base)
+    rows_ = []
+    for label, key, lo, hi in deltas:
+        rl, rh = what_if(d, o, {**base, key: lo}), what_if(d, o, {**base, key: hi})
+        dl, dh = rl["annual_profit"] - b["annual_profit"], rh["annual_profit"] - b["annual_profit"]
+        rows_.append(dict(label=label, key=key, lo=lo, hi=hi, res_lo=rl, res_hi=rh, d_lo=dl, d_hi=dh,
+                          swing=abs(dh - dl)))
+    rows_.sort(key=lambda r: -r["swing"])
+    return b, rows_
+
+
+def goal_seek(fn, target: float, lo: float, hi: float, tol: float = 1e-7) -> Optional[float]:
+    """fn(x) = target 인 x를 [lo, hi]에서 이분법으로 찾는다 (fn은 단조). 범위 밖이면 None."""
+    flo, fhi = fn(lo) - target, fn(hi) - target
+    if flo == 0:
+        return lo
+    if fhi == 0:
+        return hi
+    if flo * fhi > 0:
+        return None
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        fm = fn(mid) - target
+        if abs(hi - lo) < tol:
+            break
+        if (fm < 0) == (flo < 0):
+            lo, flo = mid, fm
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+TORNADO = [
+    ("장려금 몫 50.7% ↔ 60.7%", "share", 0.507, 0.607),
+    ("가산율 5% ↔ 15%", "bonus_rate", 0.05, 0.15),
+    ("상한 이익의 60% ↔ 70%", "cap_share", 0.60, 0.70),
+    ("보류 기준 연체 전체(0일) ↔ 90일 초과", "hold_days", 0, 90),
+    ("채널 이익률 17.76% ↔ 20.76%", "ch_gpm", 0.1776, 0.2076),
+    ("실적 반응률 0% ↔ 1%p당 3%", "response", 0.0, 0.03),
+]
+SHARE_RANGE = (0.0, 1.0)
+
+
+def whatif_report(d: dict, o: dict, g01: list[str], P) -> None:
+    base = dict(BASE_POLICY)
+    b, rows_ = sensitivity(d, o, base, TORNADO)
+    cur_profit = 2 * (o["tot_gp"] - o["tot_r"])
+
+    def fmt(key, v):
+        return ("연체 전체" if v == 0 else f"{v}일 초과") if key == "hold_days" else (f"{v * 100:.0f}%" if key == "response" else pct(v, 2 if key in ("share", "ch_gpm") else 0))
+
+    P("## 13. C안 민감도와 목표 역산")
+    P()
+    P(f"기준: C안 (몫 55.7%, 가산율 10%, 상한 이익의 65%, 90일 보류, 채널 이익률 19.26%, 실적 반응 0%). "
+      f"연 회사 이익(매출총이익 − 장려금, 연 환산) {won(b['annual_profit'])}원, 평균 장려율 {pct(b['avg_rate'])}.")
+    P("채널 이익률을 바꾸면 기본율·상한과 함께 실제 매출총이익률도 같은 폭으로 바뀐다고 본다(원가 시나리오). "
+      "실적 반응은 현행 장려율(12.47%) 대비 평균 장려율 변화 1%p당 실적이 그 비율만큼 같은 방향으로 변한다(대칭).")
+    P()
+    P("### 13-1. 민감도 (토네이도 데이터, 영향 큰 순)")
+    P()
+    P("| 순위 | 변수 | 낮은 값 | 높은 값 | 연 이익 (낮은 값) | 연 이익 (높은 값) | 변화 (낮은 값) | 변화 (높은 값) | 폭 | 6월분 보류액 (낮은 값 → 높은 값) |")
+    P("|---:|---|---:|---:|---:|---:|---:|---:|---:|---|")
+    for i, r in enumerate(rows_, 1):
+        P(f"| {i} | {r['label']} | {fmt(r['key'], r['lo'])} | {fmt(r['key'], r['hi'])} | "
+          f"{won(r['res_lo']['annual_profit'])} | {won(r['res_hi']['annual_profit'])} | {signed(r['d_lo'])} | "
+          f"{signed(r['d_hi'])} | {won(r['swing'])} | {won(r['res_lo']['hold'])} ({r['res_lo']['hold_n']}곳) → "
+          f"{won(r['res_hi']['hold'])} ({r['res_hi']['hold_n']}곳) |")
+    P()
+    P(f"기준 6월분 보류액 {won(b['hold'])} ({b['hold_n']}곳). 보류는 지급 시점 이동이라 이익 변화가 0이다.")
+    P()
+    P("보류 기준일별 C안 6월분 (이익 변화 0, hold_days 파라미터)")
+    P()
+    P("| 보류 기준 | 보류 대상 | 6월분 (보류 전) | 보류액 | 보류 후 지급 |")
+    P("|---|---:|---:|---:|---:|")
+    for hd in (0, 30, 90):
+        r = what_if(d, o, {**base, "hold_days": hd})
+        P(f"| {fmt('hold_days', hd)} | {r['hold_n']}곳 | {won(r['june'])} | {won(r['hold'])} | {won(r['june'] - r['hold'])} |")
+    P()
+    P("### 13-2. 목표 역산 (장려금 몫을 풀어서)")
+    P()
+    lo, hi = SHARE_RANGE
+    f_save = lambda x: what_if(d, o, {**base, "share": x})["annual_saving"]  # noqa: E731
+    f_cshare = lambda x: what_if(d, o, {**base, "share": x})["company_share"]  # noqa: E731
+    f_profit3 = lambda x: what_if(d, o, {**base, "share": x, "response": 0.03})["annual_profit"]  # noqa: E731
+    cur3 = cur_profit  # 반응률 3%에서 현행(장려율 변화 0)의 이익 = 현행 이익
+    goals = [
+        ("연 절감 1억원", goal_seek(f_save, 100_000_000, lo, hi), 0.0),
+        ("연 절감 5,000만원", goal_seek(f_save, 50_000_000, lo, hi), 0.0),
+        ("회사 몫 ≥ 40% (장려금 ÷ 매출총이익 ≤ 60%) — 최대 몫", goal_seek(f_cshare, 0.40, lo, hi), 0.0),
+        ("반응률 3%에서 연 이익 ≥ 현행 — 경계 몫", goal_seek(f_profit3, cur3, 0.30, hi), 0.03),
+    ]
+    P("| 목표 | 장려금 몫 | 기본율 | 평균 장려율 | 장려금 ÷ 매출총이익 | 연 장려금 | 연 절감 | 연 회사 이익 | G-01 반기 | 6월분 (보류 전) |")
+    P("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for label, x, beta in goals:
+        if x is None:
+            P(f"| {label} | 불가능 (몫 {pct(lo, 0)}~{pct(hi, 0)} 밖) | | | | | | | | |")
+            continue
+        r = what_if(d, o, {**base, "share": x, "response": beta})
+        P(f"| {label} | {pct(x, 2)} | {pct(r['base_rate'])} | {pct(r['avg_rate'])} | {pct(1 - r['company_share'], 1)} | "
+          f"{won(2 * r['rebate'])} | {won(r['annual_saving'])} | {won(r['annual_profit'])} | "
+          f"{won(sum(r['pay'][a] for a in g01))} | {won(r['june'])} |")
+    P()
+    x3 = goals[3][1]
+    p0 = what_if(d, o, {**base, "share": 0.0, "response": 0.03})["annual_profit"]
+    P(f"반응률 3%: 몫 {pct(x3, 2) if x3 else '—'} 이하이면 연 이익이 현행 이상이다. 몫을 낮출수록 이익이 늘어 "
+      f"이 범위 안에서는 하한이 없다 (몫 0%에서도 연 이익 {won(p0)} ≥ 현행 {won(cur3)}; 선형 반응 가정이 큰 인하에는 맞지 않음).")
+    # 손익분기 반응률: C안이 현행과 같은 이익이 되는 반응률
+    f_beta = lambda bta: what_if(d, o, {**base, "response": bta})["annual_profit"]  # noqa: E731
+    bb = goal_seek(f_beta, cur3, 0.0, 0.5)
+    P(f"참고: C안이 현행과 같은 이익이 되는 실적 반응률 = 장려율 1%p당 {bb * 100:.1f}%" if bb else "참고: 손익분기 반응률 없음")
+    P()
+
+
 def contrib(out: dict, pay: dict) -> dict:
     return {a: out["GP"][a] - pay[a] for a in out["GP"]}
 
@@ -856,8 +1228,10 @@ def main() -> None:
     response_sensitivity(o, P)
 
     three_tier_report(d, o, g01, P)
+    card_report(d, o, g01, P)
+    whatif_report(d, o, g01, P)
 
-    P("## 12. 대리점별 비교 (상반기, 원)")
+    P("## 14. 대리점별 비교 (상반기, 원)")
     P()
     cur_cb = contrib(o, R)
     cur_rk = ranks(cur_cb)
