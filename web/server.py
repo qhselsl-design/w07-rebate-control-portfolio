@@ -118,14 +118,15 @@ def common():
     }
 
 
-def page(tpl: str, top: str, sub: str | None = None, **ctx):
+def page(tpl: str, top: str | None, sub: str | None = None, stage: str = shell.CONTROL, **ctx):
     """위쪽 메뉴·하위 화면 띠와 함께 그린다. 결재·작업 화면이 아니면 그 화면의 위젯 값은 버린다 (Streamlit과 같다)."""
     if tpl != "work.html":
         S = uis()
         S.get("w", {}).clear()
         workv.reset_open(S)
     subs = shell.SUBS.get(top)
-    return render_template(tpl, top=top, subs=subs, sub=sub or (subs[0][0] if subs else None), **ctx)
+    return render_template(tpl, top=top, subs=subs, sub=sub or (subs[0][0] if subs else None), stage=stage,
+                           stages=shell.STAGES, **ctx)
 
 
 # ------------------------------------------------------------------ 위쪽 띠 · 사이드바 조작
@@ -478,6 +479,63 @@ for _p, _kind, _top in [("/pay", "pay", "지급"), ("/history", "history", "이�
                         ("/history/rollforward", "rollforward", "이력"), ("/history/raw", "raw", "이력")]:
     app.add_url_rule(_p, "pg_" + _kind, gate(lambda _kind=_kind, _top=_top: _inq_page(_kind, _top, pagesv)),
                      methods=["GET", "POST"])
+
+
+# ------------------------------------------------------------------ 순환 메뉴 1·2·3·5 (12/06)
+def _work_of(agency_ids) -> dict:
+    """대리점 → 관련 업무(승인 건 먼저). 화면의 '관련 업무 열기'."""
+    s = state.store()
+    out: dict = {}
+    for r in s.q("SELECT l.work_id, c.agency_id, w.assignee FROM work_claim l JOIN claim c ON c.rebate_id=l.rebate_id "
+                 "JOIN work_item w ON w.work_id=l.work_id ORDER BY l.work_id DESC"):
+        if r["agency_id"] in agency_ids:
+            out[r["agency_id"]] = (r["work_id"], r["assignee"])
+    return out
+
+
+@app.get("/diag")
+@gate
+def diag():
+    from . import cycle
+    m = cycle.month(cycle.REAL_LAST)
+    return page("diag.html", None, stage="1 부정 진단", m=m, g01=cycle.G01_WORK)
+
+
+@app.get("/rules")
+@gate
+def rules():
+    from . import cycle
+    t = request.args.get("m") if request.args.get("m") in cycle.TEST_MONTHS else cycle.REAL_LAST
+    adopted = fsession.get("adopted")
+    return page("rules.html", None, stage="2 규칙 검증", m=cycle.month(t), months=cycle.TEST_MONTHS, adopted=adopted,
+                can_adopt=role() == config.TEAM_MASTER)
+
+
+@app.post("/rules/adopt")
+@gate
+def rules_adopt():
+    from . import cycle
+    t = request.form.get("m") if request.form.get("m") in cycle.TEST_MONTHS else cycle.REAL_LAST
+    if role() != config.TEAM_MASTER:
+        fsession["flash"] = shell.flash_err("기준 채택은 마스터관리담당만 할 수 있습니다", "기준 채택")
+    else:
+        m = cycle.month(t)
+        fsession["adopted"] = {"line": round(m["line"], 2), "train": m["train"], "by": role(), "on": state.today().isoformat()}
+    return redirect(f"/rules?m={t}")
+
+
+@app.get("/ai")
+@gate
+def ai_combine():
+    from . import cycle
+    rows = cycle.departments()
+    return page("ai.html", None, stage="3 AI 신호 결합", rows=rows, work=_work_of({r["id"] for r in rows}))
+
+
+@app.get("/policy")
+@gate
+def policy():
+    return page("policy.html", None, stage="5 정책 선택")
 
 
 @app.errorhandler(404)

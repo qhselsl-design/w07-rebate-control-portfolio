@@ -174,3 +174,15 @@ form.st-w { display:flex; flex-direction:column; margin:0; }
 .st-text{font-family:"Source Code Pro",monospace;font-size:14px;white-space:pre-wrap;margin:0}
 .st-label.hlp{display:flex;justify-content:space-between;align-items:center}
 .st-label.hlp .st-help{width:16px;height:16px;font-size:11px}
+/* 12/06 순환 메뉴: 4 지급 통제 안의 업무 메뉴 띠 */
+.st-key-ctl { background:#EFF6FF; border-radius:10px; padding:6px 8px; }
+.st-key-ctl .st-seg button { border:none; border-radius:8px; margin:0; background:transparent; color:#1E3A8A; }
+.st-key-ctl .st-seg [aria-checked="true"] { background:#2563EB; color:#fff; }
+/* 1·2·3번 신호 표 */
+.cy-t { width:100%; border-collapse:collapse; font-size:14px; background:#fff; border:1px solid rgba(47,45,43,.15); border-radius:8px; }
+.cy-t th { background:#F8F8F7; color:var(--st-mute); font-weight:400; text-align:center; padding:7px 10px; border-bottom:1px solid rgba(47,45,43,.15); }
+.cy-t td { padding:7px 10px; border-bottom:1px solid rgba(47,45,43,.08); text-align:center; }
+.cy-t td:first-child, .cy-t th:first-child { text-align:left; }
+.cy-t tr.hit td { background:#FEF2F2; font-weight:600; }
+.cy-t .on { color:#DC2626; } .cy-t .off { color:#D4D4D4; }
+.cy-big { font-size:1.05rem; }

@@ -41,6 +41,16 @@
         "web.server"
       ],
       "port": 8507
+    },
+    {
+      "name": "w07-web-8508",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set W07_PORT=8508&& python -X utf8 -m web.server"
+      ],
+      "port": 8508,
+      "autoPort": false
     }
   ]
 }

@@ -76,36 +76,43 @@ def load():
     return master_at, rebates, deposits
 
 
-def part_b(master_at, rebates, deposits):
+def signals(master_at, rebates, deposits, test):
+    """검증 달 하나의 신호 (학습 = 그 앞 달 전부). 앱 '2 규칙 검증' 화면도 이 함수를 쓴다."""
     rate = {(a, p): amt / s * 100 for a, p, s, amt, _ in rebates if s}
     amt = {(a, p): x for a, p, _, x, _ in rebates}
+    train = MONTHS[:MONTHS.index(test)]
+    seen = train + [test]
+    end = engine.period_end(test)
+    master = master_at(end)
+    line, _ = trimmed_line([(a, v) for (a, p), v in rate.items() if p in train])
+    by_a = defaultdict(list)
+    for (a, p), v in rate.items():
+        if p in seen:
+            by_a[a].append(v)
+    avg = {a: st.mean(vs) for a, vs in by_a.items()}
+    r1 = {a for a, v in avg.items() if v > line}
+    band = Counter(a for (a, p), v in amt.items() if p in seen and BAND[0] <= v < BAND[1])
+    r2 = {a for a, c in band.items() if c >= 2}
+    links, near = engine.build_links(master)
+    idm = {x for l in links for x in (l.a, l.b)} | {x for n in near for x in (n.a, n.b)}
+    dep = {e.payer_agency for e in engine.deposit_evidence(master, deposits, end)}
+    sig = Counter({a: (a in r1) + (a in r2) + (a in idm) + (a in dep) for a in master})
+    return {"train": train, "line": line, "avg": avg, "band": band, "r1": r1, "r2": r2, "idm": idm, "dep": dep,
+            "links": links, "near": near, "two": {a for a, n in sig.items() if n >= 2},
+            "one": {a for a, n in sig.items() if n == 1}, "sig": sig}
+
+
+def part_b(master_at, rebates, deposits):
     out = ["## B. 부정 의심 (1~6월에 확정한 규칙 그대로)", "",
            "| 학습 → 검증 | 장려율 선 | 장려율 이탈 | 한도 근접 2회+ | 식별정보 일치 | 대납 | **신호 2개 이상** | 신호 1개 |",
            "|---|---|---|---|---|---|---|---|"]
     first = {}
     for test in TESTS:
-        train = MONTHS[:MONTHS.index(test)]
-        seen = train + [test]
-        end = engine.period_end(test)
-        master = master_at(end)
-        line, _ = trimmed_line([(a, v) for (a, p), v in rate.items() if p in train])
-        by_a = defaultdict(list)
-        for (a, p), v in rate.items():
-            if p in seen:
-                by_a[a].append(v)
-        r1 = {a for a, vs in by_a.items() if st.mean(vs) > line}
-        band = Counter(a for (a, p), v in amt.items() if p in seen and BAND[0] <= v < BAND[1])
-        r2 = {a for a, c in band.items() if c >= 2}
-        links, near = engine.build_links(master)
-        idm = {x for l in links for x in (l.a, l.b)} | {x for n in near for x in (n.a, n.b)}
-        dep = {e.payer_agency for e in engine.deposit_evidence(master, deposits, end)}
-        sig = Counter({a: (a in r1) + (a in r2) + (a in idm) + (a in dep) for a in master})
-        two = {a for a, n in sig.items() if n >= 2}
-        one = {a for a, n in sig.items() if n == 1}
-        for a in two:
+        x = signals(master_at, rebates, deposits, test)
+        for a in x["two"]:
             first.setdefault(a, test)
-        out.append(f"| ~{train[-1][5:]}월 → {test[5:]}월 | {line:.2f}% | {fmt(r1)} | {fmt(r2)} | {fmt(idm)} | {fmt(dep)} | "
-                   f"**{fmt(two)}** | {fmt(one)} |")
+        out.append(f"| ~{x['train'][-1][5:]}월 → {test[5:]}월 | {x['line']:.2f}% | {fmt(x['r1'])} | {fmt(x['r2'])} | "
+                   f"{fmt(x['idm'])} | {fmt(x['dep'])} | **{fmt(x['two'])}** | {fmt(x['one'])} |")
     out += ["", "부정 의심 후보로 처음 올라간 달 (채점 때 정답표와 맞춰 본다):", "",
             "| 대리점 | 처음 올라간 달 |", "|---|---|"]
     out += [f"| {a} | {m[5:]}월 |" for a, m in sorted(first.items(), key=lambda x: (x[1], x[0]))]

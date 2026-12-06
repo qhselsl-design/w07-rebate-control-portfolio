@@ -13,7 +13,7 @@
 {# ---------- 위쪽 띠 (app.py 'topbar': 메뉴 · 날짜 · 역할) #}
 {% set tw = colw(8.6, 1.0, 1.5) %}<div class="st-key-topbar">
   <div class="tb-menu" data-testid="stColumn" style="{{ tw[0] }}"><div class="st-seg" role="radiogroup">
-    {% for t in tops %}<button type="button" data-href="{{ top_url[t] }}" role="radio" aria-checked="{{ 'true' if t == top else 'false' }}"><p>{{ t }}</p></button>{% endfor %}
+    {% for label, u in stages %}<button type="button" data-href="{{ u }}" role="radio" aria-checked="{{ 'true' if label == stage else 'false' }}"><p>{{ label }}</p></button>{% endfor %}
   </div></div>
   <div class="tb-date" data-testid="stColumn" style="{{ tw[1] }}"><div class="w-topdate">{{ today_s }}</div></div>
   <div class="tb-role" data-testid="stColumn" style="{{ tw[2] }}"><form method="post" action="/role" data-testid="stSelectbox">
@@ -74,6 +74,9 @@
 <section data-testid="stMain" id="st-main">
 <div data-testid="stMainBlockContainer" style="max-width:1180px">
 <div data-testid="stVerticalBlock">
+  {% if stage == "4 지급 통제" %}{# 4번 안의 업무 메뉴 (12/06 전에는 위쪽 띠) #}
+  <div class="st-key-ctl"><div class="st-seg" role="radiogroup">{% for t in tops %}<button type="button" data-href="{{ top_url[t] }}" role="radio" aria-checked="{{ 'true' if t == top else 'false' }}"><p>{{ t }}</p></button>{% endfor %}</div></div>
+  {% endif %}
   {% if subs %}{# 하위 화면 띠 #}
   <div class="st-key-sub-x"><div class="st-seg" role="radiogroup">{% for label, u in subs %}<button type="button" data-href="{{ u }}" role="radio" aria-checked="{{ 'true' if label == sub else 'false' }}"><p>{{ label }}</p></button>{% endfor %}</div></div>
   {% endif %}

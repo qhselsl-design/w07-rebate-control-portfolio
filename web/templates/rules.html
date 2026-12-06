@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% from "_cy.html" import signal_table %}
+{% block body %}
+<form method="get" action="/rules" data-auto style="max-width:260px"><label class="st-label">검증 달 (앞 달 전부로 기준을 정하고 이 달에 적용)</label>
+  <select class="st-select" name="m">{% for x in months %}<option value="{{ x }}" {{ 'selected' if x == m.test }}>{{ x[5:]|int }}월{{ ' · 가정' if x > '2026-06' }}</option>{% endfor %}</select></form>
+<div class="cy-big">학습 {{ m.train }} → 검증 {{ m.test[5:]|int }}월 · 장려율 기준선 <b>{{ '%.2f'|format(m.line) }}%</b>
+  {% if m.gasang %}<span class="w-chip w-red">가정 데이터</span>{% endif %}</div>
+{{ st.caption("기준선 = 튀는 대리점을 빼고 다시 그은 평균+2σ (정답을 보지 않고 분포로만 정함)") }}
+{{ signal_table(m.rows|selectattr("n", "ge", 2)|list) }}
+{{ st.caption("신호 1개뿐인 " ~ (m.rows|selectattr("n", "eq", 1)|list|length) ~ "곳은 의심으로 올리지 않습니다") }}
+{% if m.gasang %}{{ st.caption("7~12월 채점 (정답은 규칙을 고정한 뒤 열었음): 부정 5그룹 중 **3그룹** 잡음 · 함정 8곳 중 **7곳** 통과 · 잘못 잡음 **1곳**(D‑018)") }}{% endif %}
+<div>{{ st.button("이 기준선 채택", action="/rules/adopt", fields={"m": m.test}, pri=True, disabled=not can_adopt, title="" if can_adopt else "마스터관리담당만 채택합니다") }}</div>
+{% if adopted %}{{ st.caption("채택됨: 기준선 **" ~ adopted.line ~ "%** (학습 " ~ adopted.train ~ ") · " ~ adopted.by ~ " · " ~ adopted.on) }}{% endif %}
+{% endblock %}
