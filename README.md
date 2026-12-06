@@ -41,7 +41,6 @@ https://github.com/user-attachments/assets/33d959b8-f706-4d98-b330-c423c5c3e5c2
   - 식별정보 1개 일치도 신호로 보도록 원본 규칙을 고친 효과가 새 그룹 탐지로 확인됨
   - 가정 데이터 결과는 설계 검증이며 성능 주장이 아닙니다
 
-결과: [docs/발표/규칙백테스트_결과.md](docs/발표/규칙백테스트_결과.md) · [docs/발표/규칙백테스트_채점_h2.md](docs/발표/규칙백테스트_채점_h2.md)
 
 ## 팀
 
@@ -55,7 +54,7 @@ https://github.com/user-attachments/assets/33d959b8-f706-4d98-b330-c423c5c3e5c2
 
 ## 기술 스택
 
-Python · Flask · Streamlit · SQLite · Google Gemini (google-genai) · PyMuPDF · Playwright(시연 녹화)
+Python · Flask · Streamlit · SQLite · Google Gemini (google-genai) · PyMuPDF
 
 ## 실행
 
@@ -74,8 +73,7 @@ $env:PYTHONUTF8='1'; python -m web.server        # http://127.0.0.1:8507
 | `w07/` | 규칙 엔진, 사건 처리, 상태 저장, AI, 정책 계산 |
 | `web/` | Flask 화면 |
 | `app.py` | 이전 Streamlit 화면 |
-| `tools/` | 백테스트, 화면 점검, 시연 녹화 |
+| `tools/` | 백테스트, 정책 계산, 화면 점검 |
 | `data/` | 원본 CSV(가상 데이터), 모의 입력, 7~12월 가정 데이터 |
-| `docs/` | 설계·결정·발표 문서 |
 
 데이터는 모두 과제용 가상 회사 데이터입니다.
