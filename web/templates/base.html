@@ -122,7 +122,7 @@
   // 위젯: 값을 바꾸면 바로 보낸다 (Streamlit은 고르기·체크는 즉시, 글 칸은 Enter·칸을 벗어날 때)
   document.querySelectorAll('form[data-auto]').forEach(function(f){
     f.querySelectorAll('select, input[type=radio], input[type=checkbox], input[type=date]').forEach(function(x){ x.addEventListener('change', function(){ f.submit(); }); });
-    f.querySelectorAll('input.st-input:not([type=date]), textarea').forEach(function(x){
+    f.querySelectorAll('input.st-input:not([type=date]), .st-ed input:not([type=date]), textarea').forEach(function(x){
       var v0 = x.value;
       x.addEventListener('blur', function(){ if (x.value !== v0) f.submit(); });
       if (x.tagName === 'INPUT') x.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); f.submit(); } });

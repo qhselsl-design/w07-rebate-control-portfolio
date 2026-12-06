@@ -144,3 +144,20 @@ form.st-w { display:flex; flex-direction:column; margin:0; }
 .st-tablist button[aria-selected="true"] { color:var(--st-pri); border-bottom-color:var(--st-pri); }
 .st-tab { display:flex; flex-direction:column; gap:16px; padding-top:16px; }
 .st-tab[hidden] { display:none; }
+
+/* number_input: 칸 + −/+ 단추 (Streamlit: 단추 폭 32, 칸과 한 상자) */
+.st-num{display:flex;align-items:stretch;background:#F8F8F7;border:1px solid #DCD8D4;border-radius:8px;overflow:hidden}
+.st-num .st-input{border:0;border-radius:0;flex:1;min-width:0;-moz-appearance:textfield}
+.st-num .st-input::-webkit-inner-spin-button,.st-num .st-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.st-num button{width:32px;border:0;background:transparent;font-size:16px;color:rgb(49,51,63);cursor:pointer}
+.st-num button:hover{background:#ff4b4b;color:#fff}
+/* data_editor: 표 칸이 곧 입력 칸 */
+.st-ed table{border-collapse:collapse;width:100%;font-size:14px;border:1px solid #DCD8D4;border-radius:8px}
+.st-ed th{background:#F8F8F7;font-weight:400;color:rgba(49,51,63,.6);text-align:left;padding:0 8px;height:35px;border:1px solid #EAE7E4}
+.st-ed td{border:1px solid #EAE7E4;padding:0;height:35px}
+.st-ed td.rn,.st-ed th.rn{width:32px;text-align:center;color:rgba(49,51,63,.6);background:#F8F8F7;font-size:12px}
+.st-ed td input{width:100%;height:34px;border:0;background:transparent;padding:0 8px;font:inherit}
+.st-ed td input:focus{outline:2px solid #ff4b4b;outline-offset:-2px}
+.st-ed td.rm{width:32px;text-align:center}
+.st-ed td.rm button{border:0;background:none;color:rgba(49,51,63,.5);cursor:pointer;font-size:16px}
+.st-ed .add{margin-top:4px;border:0;background:none;color:rgba(49,51,63,.6);cursor:pointer;font-size:14px;padding:4px 0}

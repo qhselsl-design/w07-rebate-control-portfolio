@@ -349,6 +349,19 @@ def _work_page(top: str, wid: str | None, click: str = ""):
     return page("work.html", top, body=Markup(body), view=_work_view(S, wid), wid=wid)
 
 
+@app.get("/dl/<key>")
+@gate
+def download(key):
+    """st.download_button 파일 (그린 화면이 세션 상태에 넣어 둔 것)."""
+    got = (uis().get("_files") or {}).get(key)
+    if not got:
+        abort(404)
+    data, name, mime = got
+    from urllib.parse import quote as _q
+    return Response(data, mimetype=mime or "application/octet-stream",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_q(name)}"})
+
+
 @app.get("/t/<path:top>")
 @gate
 def top_menu(top):

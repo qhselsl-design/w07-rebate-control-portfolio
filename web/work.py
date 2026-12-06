@@ -1,6 +1,6 @@
 """결재·작업 화면 (app.py `elif page == PAGES[1]` 부분을 순서 그대로 옮김, 12/06).
 
-지금 옮긴 범위: 위쪽 메뉴 '결재'의 작업(승인 · 조건 확인 · 기한 경과). 소명·채권 검토·사후검토는 다음 차례.
+지금 옮긴 범위: 위쪽 메뉴 '결재'·'채권 검토'의 작업. 소명·사후검토는 다음 차례.
 st 대신 stx.Proxy를 쓰므로 app.py와 줄 단위로 맞대어 볼 수 있다. 단추는 누른 뒤 다시 그릴 때 True (Streamlit과 같다).
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from w07.workflow import allowed_decisions, final_approver
 from . import shell, state, stx
 from .stx import Go, Rerun
 
-DONE_TOPS = ("결재",)  # 이 화면에서 그리는 위쪽 메뉴
+DONE_TOPS = ("결재", "채권 검토")  # 이 화면에서 그리는 위쪽 메뉴
 
 
 def work_amount(s, wid: str) -> tuple[int, int]:
@@ -205,6 +205,9 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         rec_name = "AI 최종 추천"
     sub_wait = kind == WorkKind.승인 and is_open and stage == "승인" and role != w["assignee"]
     it_open = (kind == WorkKind.승인 and is_open and not sub_wait and bool((S.get(f"itst-{wid}") or {}).get("open")))
+    ar_det = is_open and bool(
+        (kind == WorkKind.채권협의 and (S.get(f"arst-{wid}") or {}).get("open"))
+        or (kind == WorkKind.조건이행 and (S.get(f"pcst-{wid}") or {}).get("open")))
     grp_id = next((evals[l_["rebate_id"]]["group_id"] for l_ in lines if evals[l_["rebate_id"]]["group_id"]), None)
     one_grp = bool(grp_id) and len({evals[l_["rebate_id"]]["group_id"] or "" for l_ in lines}) == 1
     two = kind == WorkKind.승인 and is_open and bool(j) and not sub_wait and one_grp and not it_open
@@ -282,7 +285,18 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 t_fact.markdown(ui.sec("왜 한 그룹인가", "대표자·주소·정산계좌가 같은지 · 그룹 월 합산"))
             item_view.group_panel(t_fact or st, s, g_members, state.agencies(), ag_names, lines[0]["period_ym"], engine.THRESHOLD_KRW)
     head_ = None
-    if kind == WorkKind.조건이행:
+    if kind == WorkKind.채권협의:
+        _cards, _recs, _ = ar_view._latest(s, wid)
+        _cnt = {}
+        for _c in _cards:
+            _k = (_recs.get(_c["단위"]) or {}).get("추천", "전액 상계")
+            _cnt[_k] = _cnt.get(_k, 0) + 1
+        rec_ = (f"{len(_cards)}단위" if _cards else "-")
+        head_ = ("채권 검토 › 대리점별 결정", ("규칙 판정", "채권 카드", "AI 추천", "채권 검토"), "채권 검토 요약",
+                 "상계·보류·회수 계획은 채권관리팀이 정함",
+                 [("대상", f"{n}건", f"{amt:,.0f}원"), ("단계", stage or ("결정 완료" if not is_open else "검토"), f"담당 {w['assignee']}"),
+                  ("AI 추천", rec_, " · ".join(f"{k_} {v_}" for k_, v_ in _cnt.items()) or "채권 카드 없음")])
+    elif kind == WorkKind.조건이행:
         head_ = (f"{shell.top_of_work(w)} › 조건 확인", ("결재", "조건부 승인", "조건 확인"), "조건 요약", "조건이 이행돼야 지급예정",
                  [("대상", f"{n}건", f"{amt:,.0f}원"), ("조건", w["condition"] or "-", f"담당 {w['assignee']}"),
                   ("기한", (w["due_date"] or "-")[5:].replace("-", "/"), "기한 지나면 상위자에게")])
@@ -307,13 +321,14 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
     _items_out = st.container()
     _dec_slot = st.empty()
     hide_dec = sub_wait or it_open
-    if it_open:
+    if it_open or ar_det:
         _head_ph.clear()
-    with (_dec_slot.container() if hide_dec else R_box if two else st.container(border=True)):
+    ar_open = kind == WorkKind.채권협의 and is_open and d.get("단계") != "확인 대기"  # 채권 검토는 ar.py가 2단으로 그림
+    with (_dec_slot.container() if hide_dec else R_box if two else st.container(border=not ar_open)):
         if two:
             st.markdown(item_view.decide_head([("대상", f"{n}건", (f"{grp_id} 합산" if one_grp else "장려금")),
                                                ("합산 금액", ui.man(amt), f"{amt:,.0f}원")]))
-        elif is_open:
+        elif is_open and not ar_open:
             st.markdown(f'<div class="w-q">{ui.esc(q)}</div>')
         items_slot = (_items_out if it_open else t_items if two else st.container() if kind == WorkKind.승인 and is_open else None)
         evid_slot = t_fact if two else st.container() if kind == WorkKind.승인 else None
@@ -408,7 +423,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 merged = t_ai.expander(f"부서 신호 {_nsig}건 — 다른 부서만 아는 사실")
             else:
                 ai_box.markdown(ui.points_html(pt_row, ag_names, final, links))
-        elif j:
+        elif j and not ar_open:
             st.markdown(
                 f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> '
                 f'{ui.chip("사실 정확도 " + r["fact_conf"], ui.conf_color(r["fact_conf"]))}'
@@ -464,7 +479,15 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                         f'{ui.chip("원본: " + h.get("원본 대응", ""), "gry")}'
                         f'<div>사유: {ui.esc(h.get("사유") or "")}</div><div>확인할 내용: {ui.esc(h.get("확인할 내용", ""))}</div>'
                         f'<div class="w-small">{ui.esc(h.get("결정자", ""))} · {ui.esc(h.get("날짜", ""))} · 소명 {ui.esc(", ".join(h.get("소명", [])))}</div></div>')
-        if is_open and not allowed_decisions(w):
+        def _ar_submit(payload: dict, reason: str) -> None:
+            raise Submit(payload, f"work_item#{payload['work_id']}", reason)
+        if kind == WorkKind.채권협의 and is_open and d.get("단계") != "확인 대기":
+            from . import ar as _ar
+            _ar.render_ar_review(st, S, s, w, d, role, ag_names, _ar_submit)
+        elif kind == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK and is_open:
+            from . import ar as _ar
+            _ar.render_plan_check(st, S, s, w, d, role, ag_names, _ar_submit, today)
+        elif is_open and not allowed_decisions(w):
             st.info("지금은 결정할 단계가 아닙니다. " + ("소명 회신이 끝나면 같은 결재자에게 다시 돌아옵니다." if stage == "보류"
                                                     else "관계 확인 회신이 오면 영업임원 결정 단계로 넘어갑니다."))
         elif is_open:
@@ -706,6 +729,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                         st.markdown(f'{nm_} <span class="w-old">{ui.esc(getattr(prev, k))}</span><br>'
                                     f'<b>{ui.esc(getattr(a, k))}</b>')
                 st.caption(f"{ui.NAMES.get(a.agency_id, a.agency_id)} ({a.agency_id.replace('-', '‑')}) · 변경 {ev_row['occurred_at'] if ev_row else '-'} · 적용 {a.valid_from}")
+        elif "offset" in d and kind == WorkKind.채권협의 and is_open:
+            pass  # 채권 검토 화면의 대리점 카드에 이미 있음
         elif "offset" in d:
             st.markdown('<div class="w-small">대리점별 상계 계산 (R7)</div>')
             _df(st, [{"대리점": k, **{kk: ui.man(vv) for kk, vv in val.items()}} for k, val in d["offset"].items()])

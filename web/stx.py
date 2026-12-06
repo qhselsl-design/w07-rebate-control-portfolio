@@ -174,7 +174,7 @@ class Block:
         return self.p.w[key]
 
     def _form(self, key: str, inner: str, cls: str = "") -> None:
-        self.html(f'<form class="st-w {cls}" method="post" action="{self.p.action}" data-auto="1">'
+        self.html(f'<form class="st-w {cls}" method="post" action="{self.p.action}" data-auto="1" novalidate>'
                   f'<input type="hidden" name="act" value="set"><input type="hidden" name="k" value="{_e(key)}">{inner}</form>')
 
     @staticmethod
@@ -235,10 +235,60 @@ class Block:
         self._form(key, self._label(label) + f'<div class="st-multi">{chips}{add}</div>', "ms")
         return cur
 
-    def date_input(self, label: str, key: str = "", value: str = "") -> str:
+    def date_input(self, label: str, key: str = "", value: str = "", min_value: str = "") -> str:
         cur = self._val(key, value) or ""
-        self._form(key, self._label(label) + f'<input class="st-input" type="date" name="v" value="{_e(cur)}">')
+        if min_value and cur and cur < min_value:
+            cur = self.p.w[key] = min_value
+        self._form(key, self._label(label) + f'<input class="st-input" type="date" name="v" value="{_e(cur)}"'
+                        + (f' min="{_e(min_value)}"' if min_value else "") + ">")
         return cur
+
+    def number_input(self, label: str, key: str = "", value: int = 0, min_value: int | None = None,
+                     max_value: int | None = None, step: int = 1) -> int:
+        """st.number_input: 칸 + 오른쪽 −/+ 단추 (step만큼)."""
+        raw = self._val(key, value)
+        try:
+            cur = int(float(raw))
+        except (TypeError, ValueError):
+            cur = value
+        if min_value is not None:
+            cur = max(min_value, cur)
+        if max_value is not None:
+            cur = min(max_value, cur)
+        self.p.w[key] = cur
+        self.p.w[f"_num:{key}"] = (min_value, max_value, step)
+        self.p.seen.add(f"_num:{key}")
+        self._form(key, self._label(label) + f'<div class="st-num"><input class="st-input" type="number" name="v" value="{cur}"'
+                        + (f' min="{min_value}"' if min_value is not None else "") + (f' max="{max_value}"' if max_value is not None else "")
+                        + f' step="{step}"><button name="step" value="-1" title="빼기">−</button>'
+                          f'<button name="step" value="1" title="더하기">+</button></div>')
+        return cur
+
+    def data_editor(self, rows: list[dict], key: str = "", cols: dict | None = None) -> list[dict]:
+        """st.data_editor(num_rows="dynamic"): 행 고치기·더하기·빼기. cols: {열 이름: (머리글, 'date'|'int')}."""
+        cur = self._val(key, [dict(r) for r in rows])
+        cols = cols or {k: (k, "text") for k in (rows[0] if rows else {})}
+        self.p.w[f"_ed:{key}"] = {k: t for k, (_, t) in cols.items()}
+        self.p.seen.add(f"_ed:{key}")
+        head = '<tr><th class="rn"></th>' + "".join(f"<th>{_e(h)}</th>" for h, _ in cols.values()) + "<th></th></tr>"
+        body = "".join(
+            f'<tr><td class="rn">{i}</td>' + "".join(
+                f'<td><input name="c{i}:{_e(k)}" type="{"date" if t == "date" else "number" if t == "int" else "text"}" '
+                f'value="{_e(str(r.get(k) if r.get(k) is not None else ""))}"></td>' for k, (_, t) in cols.items())
+            + f'<td class="rm"><button name="delrow" value="{i}" title="행 빼기">×</button></td></tr>'
+            for i, r in enumerate(cur))
+        self._form(key, f'<input type="hidden" name="ed" value="{len(cur)}"><div class="st-ed"><table>{head}{body}</table>'
+                        f'<button name="addrow" value="1" class="add">+ 행 더하기</button></div>')
+        return cur
+
+    def image(self, data: bytes, **_) -> None:
+        import base64
+        self.html(f'<img class="st-img" src="data:image/png;base64,{base64.b64encode(data).decode()}" style="width:100%">')
+
+    def download_button(self, label: str, data: bytes, file_name: str = "", mime: str = "", key: str = "", wide: bool = False, **_) -> None:
+        """st.download_button: 파일은 세션 상태에 두고 /dl/<key>로 내려준다."""
+        self.p.S.setdefault("_files", {})[key] = (data, file_name, mime)
+        self.download(label, f"/dl/{key}", wide=wide)
 
 
 class Proxy:
@@ -265,6 +315,32 @@ def set_widget(S: dict, form) -> None:
     if not k:
         return
     opts = w.get(f"_opts:{k}")
+    if "ed" in form:  # data_editor
+        types = w.get(f"_ed:{k}") or {}
+        rows = []
+        for i in range(int(form["ed"])):
+            r = {}
+            for c, t in types.items():
+                v = form.get(f"c{i}:{c}", "").strip()
+                r[c] = (int(float(v)) if v else None) if t == "int" else (v or None)
+            rows.append(r)
+        if form.get("delrow", "") != "":
+            del rows[int(form["delrow"])]
+        if form.get("addrow"):
+            rows.append({c: None for c in types})
+        w[k] = rows
+        return
+    if form.get("step"):  # number_input −/+
+        lo, hi, st_ = w.get(f"_num:{k}") or (None, None, 1)
+        try:
+            cur = int(float(form.get("v") or w.get(k) or 0))
+        except ValueError:
+            cur = int(w.get(k) or 0)
+        cur += int(form["step"]) * int(st_)
+        w[k] = max(lo, cur) if lo is not None else cur
+        if hi is not None:
+            w[k] = min(hi, w[k])
+        return
     if "rm" in form or "add" in form:  # multiselect
         cur = list(w.get(k) or [])
         if form.get("rm", "") != "" and opts:
