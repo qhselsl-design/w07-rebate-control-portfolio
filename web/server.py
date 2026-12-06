@@ -483,7 +483,7 @@ for _p, _kind, _top in [("/pay", "pay", "지급"), ("/history", "history", "이�
                      methods=["GET", "POST"])
 
 
-# ------------------------------------------------------------------ 순환 메뉴 1·2·3·5 (12/06)
+# ------------------------------------------------------------------ 순환 메뉴 1·2·5 (12/06, 3번은 12/07 삭제)
 def _work_of(agency_ids) -> dict:
     """대리점 → 관련 업무(승인 건 먼저). 화면의 '관련 업무 열기'."""
     s = state.store()
@@ -500,7 +500,8 @@ def _work_of(agency_ids) -> dict:
 def diag():
     from . import cycle
     m = cycle.month(cycle.REAL_LAST)
-    return page("diag.html", None, stage="1 부정 진단", m=m, g01=cycle.G01_WORK)
+    return page("diag.html", None, stage="1 부정 진단", m=m, overdue=cycle.overdue(),
+                work=_work_of({r["id"] for r in m["rows"] if r["n"] >= 2}))
 
 
 @app.get("/rules")
@@ -524,14 +525,6 @@ def rules_adopt():
         m = cycle.month(t)
         fsession["adopted"] = {"line": round(m["line"], 2), "train": m["train"], "by": role(), "on": state.today().isoformat()}
     return redirect(f"/rules?m={t}")
-
-
-@app.get("/ai")
-@gate
-def ai_combine():
-    from . import cycle
-    rows = cycle.departments()
-    return page("ai.html", None, stage="3 AI 신호 결합", rows=rows, work=_work_of({r["id"] for r in rows}))
 
 
 @app.errorhandler(404)

@@ -186,3 +186,4 @@ form.st-w { display:flex; flex-direction:column; margin:0; }
 .cy-t tr.hit td { background:#FEF2F2; font-weight:600; }
 .cy-t .on { color:#DC2626; } .cy-t .off { color:#D4D4D4; }
 .cy-big { font-size:1.05rem; }
+.cy-wrap { overflow-x:auto; } .cy-t th, .cy-t td { white-space:nowrap; }
