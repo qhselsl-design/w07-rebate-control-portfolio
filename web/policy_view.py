@@ -182,10 +182,10 @@ def confirm():
     if request.form.get("act") == "clear":
         if r == EXEC_ROLE:
             fsession.pop("policy_draft", None)
-        return redirect(f"/policy?{_qs(k)}#confirm")
+        return redirect(f"/policy?{_qs(k)}#memo")
     if r != EXEC_ROLE:
         fsession["policy_msg"] = ("err", f"확정 초안은 '{EXEC_ROLE}' 역할만 만들 수 있습니다. 위쪽 역할을 바꿔 주세요.")
-        return redirect(f"/policy?{_qs(k)}#confirm")
+        return redirect(f"/policy?{_qs(k)}#memo")
     opt, reason = request.form.get("option", ""), request.form.get("reason", "").strip()
     cmp = policy.compare_options()
     labels = {c["key"]: c for c in cmp["cards"]}
@@ -196,11 +196,11 @@ def confirm():
         chosen = dict(key=opt, label=labels[opt]["label"], policy=labels[opt]["policy"])
     else:
         fsession["policy_msg"] = ("err", "선택안을 골라 주세요.")
-        return redirect(f"/policy?{_qs(k)}#confirm")
+        return redirect(f"/policy?{_qs(k)}#memo")
     if not reason:
         fsession["policy_msg"] = ("err", "선택 이유를 적어 주세요. 이유는 결정 근거로 남습니다.")
-        return redirect(f"/policy?{_qs(k)}#confirm")
+        return redirect(f"/policy?{_qs(k)}#memo")
     fsession["policy_draft"] = dict(chosen, reason=reason, by=r, at=datetime.now().strftime("%Y-%m-%d %H:%M"),
                                     recommended=cmp["recommended"], follows_ai=opt == cmp["recommended"])
     fsession["policy_msg"] = ("ok", "확정 초안을 저장했습니다 — 다음 정산부터 적용 예정 (아직 사건 기록 전)")
-    return redirect(f"/policy?{_qs(k)}#confirm")
+    return redirect(f"/policy?{_qs(k)}#memo")

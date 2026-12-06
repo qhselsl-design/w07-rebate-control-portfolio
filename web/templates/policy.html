@@ -4,7 +4,16 @@
 <style>
 .pv-h{font-size:1.45rem;font-weight:700;margin:4px 0 2px}
 .pv-sub{color:#475569;font-size:.92rem;margin-bottom:6px}
-.pv-sec{font-size:1.12rem;font-weight:700;margin:26px 0 8px;padding-top:6px;border-top:1px solid #e2e8f0}
+.pv-sec{font-size:1.12rem;font-weight:700;margin:18px 0 8px}
+.pv-sec:first-child{margin-top:4px}
+.pv-role{font-size:.85rem;color:#334155;margin:2px 0 8px}
+.pv-tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;border-bottom:2px solid #e2e8f0;margin:12px 0 10px;background:#fff}
+.pv-tabs button{flex:0 0 auto;border:0;background:none;padding:9px 14px;font:inherit;font-size:.93rem;color:#475569;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px;white-space:nowrap}
+.pv-tabs button[aria-selected=true]{color:#1d4ed8;font-weight:700;border-bottom-color:#2563EB}
+.pv-tabs button:hover{color:#0f172a}
+.pv-pane[hidden]{display:none}
+.pv-try{display:inline-block;margin-top:8px;font-size:.83rem;color:#1d4ed8;text-decoration:none;font-weight:600}
+.pv-try:hover{text-decoration:underline}
 .pv-grid{display:grid;gap:12px}
 .pv-g5{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 .pv-g3{grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}
@@ -61,9 +70,14 @@
 <div class="pv-draft" id="draft-top"><b>확정 초안 — 다음 정산부터 적용 예정</b> · {{ draft.label }} · {{ draft.by }} {{ draft.at }}
   <div class="pv-note">아직 사건 기록 전입니다(세션에만 저장). 팀원과 정책확정 사건을 맞춘 뒤 이력으로 남깁니다.</div></div>
 {% endif %}
+<div class="pv-role">지금 역할: <b>{{ role }}</b> · {{ "확정(초안)을 할 수 있습니다" if can_confirm else "모든 화면을 볼 수 있고, 확정은 '" ~ exec_role ~ "' 역할만 합니다" }}</div>
 
-{# ---------------- 1. 진단 #}
-<div class="pv-sec">1. 진단 — 지금 무슨 일이 일어나고 있나</div>
+{% set tabs = [("diag", "진단"), ("options", "선택지 비교"), ("whatif", "What-If"), ("sens", "민감도·목표 역산"), ("month", "이번 달 효과"), ("memo", "AI 메모·확정")] %}
+<div class="pv-tabs" role="tablist" id="pv-tabs">{% for key, name in tabs %}<button type="button" role="tab" data-tab="{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-controls="pane-{{ key }}">{{ name }}</button>{% endfor %}</div>
+
+{# ---------------- 진단 #}
+<section class="pv-pane" id="pane-diag" role="tabpanel" data-tab="diag">
+<div class="pv-sec">진단 — 지금 무슨 일이 일어나고 있나</div>
 <div class="pv-grid pv-g5">
   {% for c in diag.cards %}
   <div class="pv-card{{ ' pv-red' if c.key == 'g01' }}"><h4>{{ c.title }}</h4><div class="pv-big">{{ c.headline }}</div>
@@ -85,8 +99,11 @@
     <div class="pv-note">1~6월 월 장려율 최저~최고. 정황이며 소명 필요(부정 확정 아님)</div></div>
 </div>
 
-{# ---------------- 2. 선택지 #}
-<div class="pv-sec">2. 선택지 A~D — 재무 효과와 대가 (반기 {{ cmp.period }}, 연 = ×2)</div>
+</section>
+
+{# ---------------- 선택지 #}
+<section class="pv-pane" id="pane-options" role="tabpanel" data-tab="options" hidden>
+<div class="pv-sec">선택지 A~D — 재무 효과와 대가 (반기 {{ cmp.period }}, 연 = ×2)</div>
 <div class="pv-grid pv-g4">
   {% for c in cmp.cards %}{% set h0 = c.hold_by_days[0] %}{% set h90 = c.hold_by_days[90] %}
   <div class="pv-card pv-opt{{ ' rec' if c.key == cmp.recommended }}">
@@ -111,19 +128,22 @@
     </table>
     {% if c.hold_by_days[c.hold_days].capped_units %}<div class="pv-note">연체액 한도에 걸린 곳: {{ c.hold_by_days[c.hold_days].capped_units|join(", ") }}</div>{% endif %}
     {% if c.note %}<div class="pv-note">{{ c.note }}</div>{% endif %}
+    {% if not c.current and c.policy.base_rate is none %}<a class="pv-try" href="/policy?share={{ '%g'|format((c.policy.share * 100)|round(4)) }}&bonus={{ '%g'|format(k.bonus) }}&cap={{ '%g'|format(k.cap) }}&hold={{ k.hold }}&gpm={{ '%g'|format(k.gpm) }}&resp={{ '%g'|format(k.resp) }}#whatif">이 안으로 조절해 보기 →</a>{% endif %}
   </div>
   {% endfor %}
 </div>
 <div class="pv-note">보류는 삭감이 아니라 지급 시점 이동(완납 시 다음 정산 지급)이라 절감에 넣지 않습니다. 공통 조건(관련자 그룹 합산, 성장 가산, 상한, 연체 보류)은 B~D에 똑같이 붙습니다.
   B안 손익분기는 현행과 총액이 같아 의미가 없어 빼 두었습니다.</div>
 
-{# ---------------- 3. What-If #}
-<div class="pv-sec">3. What-If — 값을 바꿔 보기</div>
-<div data-testid="stExpander" id="whatif"><details{{ ' open' if knobs_open }}><summary><span class="ar"><svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></span><span>고급 설정 (기본값 = C안){{ "" if default_k else " · 조절 중" }}</span></summary>
+</section>
+
+{# ---------------- What-If #}
+<section class="pv-pane" id="pane-whatif" role="tabpanel" data-tab="whatif" hidden>
+<div class="pv-sec">What-If — 값을 바꿔 보기</div>
+<div data-testid="stExpander"><details open><summary><span class="ar"><svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></span><span>고급 설정 (기본값 = C안){{ "" if default_k else " · 조절 중" }}</span></summary>
 <div data-testid="stExpanderDetails">
   <form method="get" action="/policy#whatif" id="wi-form" class="pv-form">
-    <input type="hidden" name="open" value="1">
-    {% for key, label, unit in [("share", "장려금 몫 (매출총이익 중)", "%"), ("bonus", "성장 가산율", "%"), ("cap", "상한 (매출총이익 중)", "%")] %}
+        {% for key, label, unit in [("share", "장려금 몫 (매출총이익 중)", "%"), ("bonus", "성장 가산율", "%"), ("cap", "상한 (매출총이익 중)", "%")] %}
     {% set d = knob_def[key] %}
     <div><label for="k-{{ key }}">{{ label }} {{ d[1]|round(1) }}~{{ d[2]|round(1) }}%</label>
       <div class="row"><input type="range" id="k-{{ key }}" name="{{ key }}" min="{{ d[1] }}" max="{{ d[2] }}" step="{{ d[3] }}" value="{{ k[key] }}"><output>{{ '%g'|format(k[key]) }}%</output></div></div>
@@ -136,7 +156,7 @@
     <div><label for="k-resp">실적 반응률 (장려율 1%p당 실적 변화) 0~5%</label>
       <div class="row"><input type="range" id="k-resp" name="resp" min="{{ d[1] }}" max="{{ d[2] }}" step="{{ d[3] }}" value="{{ k.resp }}"><output>{{ '%g'|format(k.resp) }}%</output></div>
       <span class="pv-assume">데이터로 알 수 없는 가정값</span></div>
-    <div><a class="st-btn" href="/policy?open=1#whatif">기본값(C안)으로</a></div>
+    <div><a class="st-btn" href="/policy#whatif">기본값(C안)으로</a></div>
   </form>
   <div class="pv-wi">
     <b>What-If 결과</b> — {{ wi.label }} · {{ wi.assumption }}{% if k.resp %} <span class="pv-assume">가정값 포함</span>{% endif %}
@@ -148,13 +168,17 @@
     </table>
   </div>
 </div></details></div>
+</section>
 
-<div class="pv-grid pv-g32" style="margin-top:14px">
+{# ---------------- 민감도·목표 역산 #}
+<section class="pv-pane" id="pane-sens" role="tabpanel" data-tab="sens" hidden>
+<div class="pv-sec">민감도·목표 역산 — 지금 What-If 값({{ wi.label }}) 기준</div>
+<div class="pv-grid pv-g32">
   <div class="pv-card"><div class="pv-msg">경영진이 정할 핵심 숫자는 장려금 몫입니다</div>
     <div class="pv-chart" style="height:{{ 50 + sens.rows|length * 38 }}px"><canvas id="ch-tornado"></canvas></div>
     <div class="pv-note">민감도: 각 값을 정해진 폭으로 바꿨을 때 연 회사 이익 변화(기준 {{ man(sens.base_annual_profit) }}, 지금 What-If 값). {{ sens.note }}</div></div>
-  <div class="pv-card" id="goal"><div class="pv-msg">목표 역산 — 목표에 맞는 장려금 몫</div>
-    <form method="get" action="/policy#goal" class="pv-form" style="grid-template-columns:1fr">
+  <div class="pv-card"><div class="pv-msg">목표 역산 — 목표에 맞는 장려금 몫</div>
+    <form method="get" action="/policy#sens" class="pv-form" style="grid-template-columns:1fr">
       {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
       <div><label for="g-m">목표</label><select class="st-select" id="g-m" name="goal_metric">{% for v, t in goal_choices %}<option value="{{ v }}" {{ 'selected' if v == goal_metric }}>{{ t }}</option>{% endfor %}</select></div>
       <div><label for="g-v">값</label><input class="st-input" id="g-v" name="goal_value" value="{{ goal_value }}" placeholder="예: 10000 (= 연 1억원)" inputmode="decimal"></div>
@@ -170,8 +194,11 @@
   </div>
 </div>
 
-{# ---------------- 4. 이번 달 적용 효과 #}
-<div class="pv-sec">4. 이번 달(6월분)에 적용하면 — {{ wi.label }}</div>
+</section>
+
+{# ---------------- 이번 달 적용 효과 #}
+<section class="pv-pane" id="pane-month" role="tabpanel" data-tab="month" hidden>
+<div class="pv-sec">이번 달(6월분)에 적용하면 — {{ wi.label }}</div>
 <div class="pv-note" style="margin-top:-4px;margin-bottom:8px">현행 6월분 청구 {{ man(eff.current_total) }} → 선택안 기본분 {{ man(eff.rule.amount_before) }} → 연체 보류 {{ eff.rule.held_agencies }}곳 {{ man(eff.rule.hold_total) }} → 지금 지급 {{ man(eff.rule.amount_after) }}.
   늘어나는 곳 {{ eff.n_up }} · 줄어드는 곳 {{ eff.n_down }}. {{ eff.rule.note }}</div>
 <div class="pv-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))">
@@ -189,8 +216,11 @@
       <td>{{ u.max_overdue_days }}일</td><td>{{ man(u.overdue) }}</td><td>{{ man(u.amount) }}</td><td>{{ man(u.hold) }}</td><td class="l">{{ u.reason }}</td></tr>{% endfor %}
   </table></div>
 
-{# ---------------- 5. AI 정책 메모 #}
-<div class="pv-sec" id="memo">5. AI 정책 메모</div>
+</section>
+
+{# ---------------- AI 메모·확정 #}
+<section class="pv-pane" id="pane-memo" role="tabpanel" data-tab="memo" hidden>
+<div class="pv-sec">AI 정책 메모</div>
 <div class="pv-note" style="margin-top:-4px;margin-bottom:8px">AI에는 진단·선택지·지금 What-If 계산 결과만 넘깁니다. 메모 속 숫자는 계산 결과와 자동으로 대조합니다. AI는 추천만 하고 결정은 경영진이 합니다.</div>
 <form method="post" action="/policy/memo" data-busy="1" class="st-inline">
   {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
@@ -201,11 +231,11 @@
   {% for title, lines in memo.sections %}<h5>{{ title }}</h5><ul>{% for x in lines %}<li>{{ x }}</li>{% endfor %}</ul>{% endfor %}
 </div>
 {% if memo.check.ok %}{{ st.alert("숫자 대조: 메모의 숫자 " ~ memo.check.checked ~ "개가 모두 계산 결과와 맞습니다.", "ok") }}
-{% else %}{{ st.alert("**숫자 대조 경고:** 계산 결과에 없는 숫자 " ~ memo.check.unknown|length ~ "개 — " ~ memo.check.unknown|join(", ") ~ ". 이 숫자는 믿지 말고 위 카드의 값을 보세요.", "warn") }}{% endif %}
+{% else %}{{ st.alert("**숫자 대조 경고:** 계산 결과에 없는 숫자 " ~ memo.check.unknown|length ~ "개 — " ~ memo.check.unknown|join(", ") ~ ". 이 숫자는 믿지 말고 '선택지 비교'·'What-If' 탭의 값을 보세요.", "warn") }}{% endif %}
 {% endif %}
 
 {# ---------------- 6. 확정 (초안) #}
-<div class="pv-sec" id="confirm">6. 정책 확정 (초안 표시)</div>
+<div class="pv-sec" style="margin-top:26px">정책 확정 (초안 표시)</div>
 {% if msg %}{{ st.alert(msg[1], "ok" if msg[0] == "ok" else "err") }}{% endif %}
 {% if draft %}
 <div class="pv-draft"><b>확정 초안 — 다음 정산부터 적용 예정</b>
@@ -227,7 +257,9 @@
   <div><label for="c-why">선택 이유 (결정 근거로 남김)</label><input class="st-input" id="c-why" name="reason" placeholder="예: 원가 상승 부담을 원래 비율로 나누고 G-01 재량 지급을 바로잡음"></div>
   <div>{% if can_confirm %}<button class="st-btn pri">확정 (초안 표시)</button>{% else %}<button class="st-btn" disabled title="경영진 역할만 확정할 수 있습니다">확정 (경영진만)</button>{% endif %}</div>
 </form>
-{% if not can_confirm %}<div class="pv-note">지금 역할은 <b>{{ role }}</b>입니다. 화면은 모두 볼 수 있고, 확정은 위쪽 역할을 '{{ exec_role }}'으로 바꾸면 할 수 있습니다.</div>{% endif %}
+{% if not can_confirm %}<div class="pv-note" style="margin-top:6px">지금 역할은 <b>{{ role }}</b>입니다. 화면은 모두 볼 수 있고, 확정은 위쪽 역할을 '{{ exec_role }}'으로 바꾸면 할 수 있습니다.</div>{% endif %}
+
+</section>
 
 <div class="pv-note" style="margin-top:18px">계산 근거: 정책 {{ wi.evidence.policy.label }} · 채널 이익률 {{ pct(wi.evidence.channel_gpm, 2) }} · 실제 이익률 {{ pct(wi.evidence.actual_gpm, 2) }} · 계절 지수 {{ wi.evidence.season_index_q1q2 }} · 성장 문턱 {{ wi.evidence.growth_threshold }} · 채권 기준일 {{ wi.evidence.ar_asof }} · {{ wi.evidence.source }} · 규칙 {{ wi.evidence.rule_doc }}</div>
 {% endif %}
@@ -248,6 +280,27 @@
     });
     f.querySelectorAll('select').forEach(function(x){ x.addEventListener('change', function(){ f.submit(); }); });
   }
+
+  // 탭: 한 번에 한 구역. 보던 탭은 주소 #해시로 기억 (What-If·메모·확정 뒤 다시 그려도 그 탭)
+  var ALIAS = {confirm: 'memo', goal: 'sens'};
+  var bar_ = document.getElementById('pv-tabs');
+  var btns = bar_ ? [].slice.call(bar_.querySelectorAll('[data-tab]')) : [];
+  var panes = [].slice.call(document.querySelectorAll('.pv-pane'));
+  var KEYS = btns.map(function(b){ return b.dataset.tab; });
+  function tabOf(h){ h = (h || '').replace('#', ''); h = ALIAS[h] || h; return KEYS.indexOf(h) >= 0 ? h : KEYS[0]; }
+  function show(key, push){
+    btns.forEach(function(b){ b.setAttribute('aria-selected', b.dataset.tab === key ? 'true' : 'false'); });
+    panes.forEach(function(p){ p.hidden = p.dataset.tab !== key; });
+    if (push && location.hash !== '#' + key) history.replaceState(null, '', location.pathname + location.search + '#' + key);
+    var on = btns.filter(function(b){ return b.dataset.tab === key; })[0];
+    if (on && on.scrollIntoView) on.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    if (window.__pvDraw) window.__pvDraw(key);
+  }
+  btns.forEach(function(b){ b.addEventListener('click', function(){ show(b.dataset.tab, true); }); });
+  window.addEventListener('hashchange', function(){ show(tabOf(location.hash), false); });
+  var first = tabOf(location.hash);
+  show(first, false);
+
   if (!window.Chart) return;
   var D = {{ charts|tojson }};
   var GRAY = '#9CA3AF', BLUE = '#2563EB', RED = '#DC2626', COL = {gray: GRAY, blue: BLUE, red: RED};
@@ -281,7 +334,16 @@
     ctx.restore();
   }};
   function pad(lo, hi, k){ var r = (hi - lo) || 1; return {min: lo - r * k, max: hi + r * k}; }
-  function bar(id, cfg){ var el = document.getElementById(id); if (el) new Chart(el, cfg); }
+  // 숨은 탭의 그래프는 크기 0으로 그려지므로, 탭을 열 때 처음 그리고 다시 열면 resize
+  var CFG = {}, MADE = {};
+  function bar(id, cfg){ CFG[id] = cfg; }
+  window.__pvDraw = function(key){
+    var pane = document.getElementById('pane-' + key); if (!pane) return;
+    pane.querySelectorAll('canvas[id]').forEach(function(el){
+      if (MADE[el.id]) { MADE[el.id].resize(); return; }
+      if (CFG[el.id]) MADE[el.id] = new Chart(el, CFG[el.id]);
+    });
+  };
 
   // ① 연 성장률
   var g = D.growth, gv = g.map(function(x){ return x.value; }), gr = pad(Math.min(0, Math.min.apply(null, gv)), Math.max(0, Math.max.apply(null, gv)), .35);
@@ -310,6 +372,7 @@
         backgroundColor: s.map(function(x, i){ return i === 0 ? BLUE : GRAY; }), barThickness: 18, minBarLength: 2}]},
     options: {indexAxis: 'y', scales: {x: {min: sr.min, max: sr.max, ticks: {maxTicksLimit: 7, callback: function(v){ return m(v); }}, grid: {color: '#eef2f7'}}, y: {grid: {display: false}, ticks: {font: {size: 11}}}},
       plugins: {endLabels: {fmt: function(v){ return v[0] === v[1] ? ['', '0 (지급 시점만 이동)'] : [m(v[0]), m(v[1])]; }}}}, plugins: [endLabels]});
+  window.__pvDraw(first);
 })();
 </script>
 {% endif %}
