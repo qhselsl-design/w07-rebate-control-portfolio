@@ -48,7 +48,7 @@ G01 = "G-01"
 
 @dataclass(frozen=True)
 class Policy:
-    """지급 기준 하나. 기본값은 추천안 C(이익의 55.7%), 보류는 연체 전체(hold_days=0).
+    """지급 기준 하나. 기본값은 추천안 C(이익의 55.7%), 보류는 약정일 지나 30일 초과 연체(hold_days=30, 12/06 변경).
 
     base_rate를 주면 몫 대신 그 기본율을 그대로 쓴다 (B 매출 정률). current=True는 현행(재량 지급, 원본 청구액).
     response는 장려율 1%p 변화당 실적 반응률 (데이터로 알 수 없는 가정값, 기본 0).
@@ -58,7 +58,7 @@ class Policy:
     bonus_rate: float = BONUS_RATE
     cap_share: float = CAP_SHARE
     bonus_pool_cap: float = BONUS_POOL_CAP
-    hold_days: int = 0
+    hold_days: int = 30
     response: float = 0.0
     base_rate: Optional[float] = None
     current: bool = False

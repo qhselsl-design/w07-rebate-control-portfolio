@@ -62,10 +62,22 @@ class TestOptions(unittest.TestCase):
         self.assertEqual((h[0]["count"], h[0]["hold"]), (34, 28_075_747))
         self.assertEqual((h[30]["count"], h[30]["hold"]), (29, 24_406_606))
         self.assertEqual((h[90]["count"], h[90]["hold"]), (21, 18_078_883))
-        # 기본 Policy는 연체 전체(0일)
+        # 기본 Policy는 약정일 지나 30일 초과 연체 (12/06 변경, 이전 기본 0일 = 34곳 28,075,747 · 지급 4,648,622)
+        self.assertEqual(self.C["hold_days"], 30)
         self.assertEqual(self.C["june_before"], 32_724_368)
-        self.assertEqual((self.C["june_hold"], self.C["june_hold_count"]), (28_075_747, 34))
-        self.assertEqual(self.C["june_after"], 4_648_622)  # 시뮬레이션 12장 (원 미만 반올림 차이로 단순 뺄셈과 1원 다름)
+        self.assertEqual((self.C["june_hold"], self.C["june_hold_count"]), (24_406_606, 29))
+        self.assertEqual(self.C["june_after"], 8_317_762)
+
+    def test_cards_hold_default_30(self):
+        res = P.compare_options()
+        want = {"A": (29, 2792, 924), "B": (29, 2829, 974), "C": (29, 2441, 832), "D": (29, 2191, 747)}  # 만원
+        for c in res["cards"]:
+            n, hold, after = want[c["key"]]
+            self.assertEqual(c["hold_days"], 30, c["key"])
+            self.assertEqual((c["june_hold_count"], round(c["june_hold"] / 1e4), round(c["june_after"] / 1e4)),
+                             (n, hold, after), c["key"])
+        b30 = next(c for c in res["cards"] if c["key"] == "B")["hold_by_days"][30]
+        self.assertIn("D-017", b30["capped_units"])  # 연체액 한도에 걸림
 
     def test_outlook_2027(self):
         self.assertAlmostEqual(self.A["outlook"]["rebate_to_gp"], 0.736, places=3)
