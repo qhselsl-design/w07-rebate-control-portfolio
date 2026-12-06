@@ -1,5 +1,7 @@
 # 화면(app.py)에만 필요. 엔진·터미널 명령·테스트는 표준 라이브러리만 사용
 streamlit>=1.50
+# 12/02 새 화면(web/, Flask + HTML). 실행: python -m web.server 또는 시연시작.bat
+flask>=3.0
 pandas>=2.0
 # AI 모드가 gemini일 때만 필요 (가짜 모드·테스트는 없어도 동작)
 google-genai>=3.6

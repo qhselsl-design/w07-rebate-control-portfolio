@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% block body %}
+{{ st.alert("**아직 Flask로 옮기지 않은 화면입니다** — " ~ top ~ (" › " ~ sub if sub else "") ~ (" · " ~ wid if wid else "") ~ "  \n기준 화면(1202_streamlit)에서 확인하세요. 진행 상황은 docs/flask전환_대조표.md", "warn") }}
+{% endblock %}

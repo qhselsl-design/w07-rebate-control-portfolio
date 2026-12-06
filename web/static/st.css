@@ -1,0 +1,146 @@
+/* Streamlit 1.67 기본 모양을 흉내 낸 바탕 (12/06 Flask 전환).
+   기준 화면(1202_streamlit)과 보이는 결과가 같게 하는 것이 목적. 이 프로젝트 고유 모양은 w07/ui.py CSS(그대로 씀)에 있다.
+   ui.CSS가 Streamlit 이름표(data-testid, st-key-…)로 모양을 잡으므로, 여기 HTML도 같은 이름표를 쓴다. */
+@font-face { font-family:"Source Sans"; src:url("fonts/SourceSansVF-Upright.woff2") format("woff2"); font-weight:200 900; font-display:swap; }
+:root { --st-ink:#2F2D2B; --st-ink-40:rgba(47,45,43,.4); --st-line:#D7D3CF; --st-pri:#C53948; --st-side:#F8F8F7; --st-mute:rgba(47,45,43,.6); }
+* { box-sizing:border-box; }
+html, body { margin:0; padding:0; height:100%; overflow:hidden; }
+/* Streamlit처럼 본문은 안쪽 칸(stMain)에서 스크롤 — 페이지 전체 스크롤바가 없어 100vw 계산이 같다 */
+section[data-testid="stMain"] { position:fixed; top:0; left:0; right:0; bottom:0; overflow:auto; background:#F3F5F9; scrollbar-width:thin; }
+body { font-family:"Source Sans", sans-serif; font-size:16px; line-height:1.6; color:var(--st-ink); background:#F3F5F9; -webkit-font-smoothing:auto; }
+a { color:inherit; }
+p { margin:0 0 1rem; }
+h1, h2, h3 { font-weight:600; color:var(--st-ink); margin:0; }
+button, input, select, textarea { font-family:inherit; color:inherit; }
+
+/* ---------- 큰 틀: 위쪽 띠 · 사이드바 · 본문 */
+[data-testid="stMainBlockContainer"] { margin:0 auto; padding:136px 80px 64px; }
+body [data-testid="stMainBlockContainer"] { padding-top:136px; }  /* ui.CSS는 88px — Streamlit은 보이지 않는 칸 3개(각 16px 간격)가 위에 더 있다 */
+[data-testid="stVerticalBlock"] { display:flex; flex-direction:column; gap:16px; }
+[data-testid="stVerticalBlock"] > * { min-width:0; }
+.st-row { display:flex; gap:16px; width:100%; }
+.st-row.vc { align-items:center; } .st-row.vt { align-items:flex-start; }
+.st-row > [data-testid="stColumn"] { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.st-row.vc > [data-testid="stColumn"] { justify-content:center; }
+.st-btn:not(.wide) { align-self:flex-start; }  /* Streamlit 단추는 글자 폭 (width='stretch'만 칸 가득) */
+
+.st-key-topbar { display:flex; align-items:center; gap:16px; }
+
+/* 사이드바 (처음엔 닫힘, 왼쪽 위 » 단추로 연다) */
+#st-side-toggle { position:fixed; top:16px; left:8px; z-index:1000001; width:32px; height:32px; border:none; border-radius:8px;
+  background:#3B82F6; color:#fff; cursor:pointer; display:grid; place-items:center; font-size:18px; line-height:1; }
+section[data-testid="stSidebar"] { position:fixed; top:0; left:0; bottom:0; width:300px; background:var(--st-side); z-index:1000000;
+  overflow-y:auto; scrollbar-width:thin; transform:translateX(-100%); transition:transform .25s; }
+section[data-testid="stSidebar"][data-collapsed="false"] { transform:none; }
+section[data-testid="stSidebar"] .sb-in { padding:76px 24px 96px; display:flex; flex-direction:column; gap:16px; }
+section[data-testid="stSidebar"] .sb-close { position:absolute; top:16px; right:12px; border:none; background:transparent; font-size:20px; cursor:pointer; color:var(--st-mute); }
+body:has(section[data-testid="stSidebar"][data-collapsed="false"]) #st-side-toggle { display:none; }
+body:has(section[data-testid="stSidebar"][data-collapsed="false"]) section[data-testid="stMain"] { left:300px; }
+section[data-testid="stSidebar"] h3 { font-size:18px; font-weight:600; line-height:1.2; padding:12px 0 0; }
+section[data-testid="stSidebar"] h2 { font-size:20px; font-weight:600; line-height:1.2; padding:0; }
+hr.st-hr { border:none; border-top:1px solid rgba(47,45,43,.2); margin:16px 0; width:100%; }
+
+/* ---------- 글 */
+.st-md { font-size:16px; line-height:1.6; margin-bottom:-16px; }  /* Streamlit 글 칸은 아래 여백이 -1rem */
+.st-md ul, .st-md ol { margin:0 0 1rem; padding-left:0; }  /* Streamlit 글 칸 기본값 (ui.CSS가 덮는 곳은 그쪽) */
+.st-md li { margin:.2em 0 .2em 1.15em; padding-left:.3em; }
+.st-md table { margin-bottom:1rem; }
+/* Streamlit 규칙: 글 문단(p)은 아래 여백 1rem, 감싸는 칸은 -1rem → 글 줄은 제 높이, HTML 상자(div)만 16px 줄어든다 */
+[data-testid="stCaptionContainer"] { font-size:14px; line-height:1.6; color:var(--st-mute); margin-bottom:-16px; }
+
+/* ---------- 단추 */
+.st-btn { display:inline-flex; align-items:center; justify-content:center; min-height:40px; padding:4px 12px; border-radius:8px;
+  border:1px solid var(--st-line); background:#fff; color:var(--st-ink); font-size:14px; line-height:1.6; cursor:pointer;
+  text-decoration:none; white-space:nowrap; user-select:none; }
+.st-btn:hover { border-color:var(--st-pri); color:var(--st-pri); }
+.st-btn.pri { background:var(--st-pri); border-color:var(--st-pri); color:#fff; }
+.st-btn.pri:hover { background:#A92F3C; border-color:#A92F3C; color:#fff; }
+.st-btn.wide { width:100%; }
+.st-btn[disabled], .st-btn.off, .st-btn.pri[disabled] { color:var(--st-ink-40); border-color:#DCD8D4; background:transparent; cursor:not-allowed; }
+form.st-inline { display:contents; }
+
+/* ---------- 고르기 단추 (segmented_control) */
+.st-seg { display:inline-flex; flex-wrap:wrap; }
+.st-seg button, .st-seg a { font-family:inherit; display:inline-flex; align-items:center; justify-content:center; min-height:32px; padding:4px 16px; font-size:14px; line-height:1.6;
+  border:1px solid var(--st-line); background:#fff; margin-right:-1px; cursor:pointer; text-decoration:none; color:var(--st-ink); white-space:nowrap; }
+.st-seg > :first-child { border-radius:8px 0 0 8px; } .st-seg > :last-child { border-radius:0 8px 8px 0; margin-right:0; }
+.st-seg [aria-checked="true"] { background:rgba(197,57,72,.1); border-color:var(--st-pri); color:var(--st-pri); position:relative; z-index:1; }
+/* 위쪽 띠·하위 화면 띠는 ui.CSS가 다시 칠한다 (st-key-topbar / st-key-sub-) */
+.st-key-topbar .st-seg button, .st-key-topbar .st-seg a { border:none; border-radius:8px; margin:0; }
+[class*="st-key-sub-"] { display:inline-block; align-self:flex-start; }
+[class*="st-key-sub-"] .st-seg a { border:none; border-radius:0; }
+
+/* ---------- 입력 칸 */
+.st-select, .st-input { width:100%; min-height:40px; border:1px solid #DCD8D4; border-radius:8px; background:#F8F8F7; padding:8px; font-size:14px; line-height:1.4; }
+.st-select { appearance:auto; cursor:pointer; }
+.st-input:focus, .st-select:focus { outline:none; border-color:var(--st-pri); }
+.st-key-topbar .st-select { background:#93C5FD22; color:#fff; border-color:#93C5FD55; }
+.st-key-topbar .st-select option { color:var(--st-ink); }
+.st-label { font-size:14px; line-height:1.6; min-height:24px; margin-bottom:4px; display:block; }
+.st-check { display:flex; align-items:center; gap:8px; font-size:16px; cursor:pointer; }
+.st-check input { width:16px; height:16px; accent-color:var(--st-pri); }
+
+/* ---------- 접는 칸 (expander) */
+[data-testid="stExpander"] > details { border:1px solid #DCD8D4; border-radius:8px; background:transparent; }
+[data-testid="stExpander"] > details > summary { list-style:none; cursor:pointer; padding:4px 12px; min-height:38px; display:flex; align-items:center; gap:8px; border-radius:8px; }
+[data-testid="stExpander"] > details > summary::-webkit-details-marker { display:none; }
+[data-testid="stExpander"] > details > summary:hover { color:var(--st-pri); }
+[data-testid="stExpander"] > details > summary .ar { display:inline-flex; width:20px; height:20px; transition:transform .15s; }
+[data-testid="stExpander"] > details > summary .ar svg { width:20px; height:20px; fill:currentColor; }
+[data-testid="stExpander"] > details[open] > summary .ar { transform:rotate(180deg); }
+[data-testid="stExpanderDetails"] { padding:16px; display:flex; flex-direction:column; gap:16px; }
+section[data-testid="stSidebar"] [data-testid="stExpander"] > details { background:transparent; }
+
+/* ---------- 테두리 상자 (container(border=True)) — ui.CSS의 st-key-wcard-가 흰 카드로 칠한다 */
+.st-box { border:1px solid #DCD8D4; border-radius:8px; padding:15px; display:flex; flex-direction:column; gap:16px; }
+
+/* ---------- 알림 상자 (success / info / warning / error) */
+.st-alert { border-radius:8px; padding:16px; font-size:16px; line-height:1.6; }
+.st-alert p { margin:0 0 1rem; } .st-alert p:last-child { margin:0; }
+.st-alert.ok { background:rgba(33,195,84,.1); color:#177233; }
+.st-alert.info { background:rgba(28,131,225,.1); color:#004280; }
+.st-alert.warn { background:rgba(255,227,18,.1); color:#926C05; }
+.st-alert.err { background:rgba(255,43,43,.09); color:#7D353B; }
+
+/* ---------- 숫자 (metric) · 표 (dataframe) */
+.st-metric .l { font-size:14px; line-height:24px; } .st-metric .v { font-size:36px; line-height:54px; padding-bottom:4px; }
+.st-df { width:100%; overflow:auto; border:1px solid rgba(47,45,43,.15); border-radius:8px; background:#fff; max-height:400px; }
+.st-df table { width:100%; border-collapse:collapse; font-size:14px; }
+.st-df th { position:sticky; top:0; background:#F8F8F7; font-weight:400; color:var(--st-mute); text-align:left; padding:6px 8px; border-bottom:1px solid rgba(47,45,43,.15); white-space:nowrap; }
+.st-df td { padding:6px 8px; border-bottom:1px solid rgba(47,45,43,.08); white-space:nowrap; }
+
+/* ---------- 처리 중 표시 (spinner) */
+#st-busy { position:fixed; inset:0; background:rgba(255,255,255,.6); z-index:2000000; display:none; place-items:center; }
+#st-busy.on { display:grid; }
+#st-busy div { background:#fff; border:1px solid var(--st-line); border-radius:8px; padding:14px 18px; font-size:15px; max-width:420px; }
+
+.st-seg p { margin:0; font-size:14px; line-height:1.4; }
+
+/* ---------- 12/06 결재 화면 위젯: 글자만 단추(tertiary) · 고르기(radio) · 스위치(toggle) · 글 칸(text_area) · 여러 개 고르기(multiselect) · 탭 */
+form.st-w { display:flex; flex-direction:column; margin:0; }
+.st-btn.ter { border:0; background:transparent; padding:0; }
+.st-btn.ter:hover { color:var(--st-pri); border-color:transparent; }
+.st-radio { display:flex; flex-direction:column; gap:4px; }
+.st-radio.h { flex-direction:row; flex-wrap:wrap; align-items:center; gap:16px; min-height:40px; }
+.st-ropt { display:inline-flex; align-items:flex-start; gap:8px; cursor:pointer; font-size:14px; line-height:1.6; padding-right:2px; }
+.st-ropt input { position:absolute; opacity:0; pointer-events:none; }
+.st-ropt .dot { width:16px; height:16px; margin-top:4px; border-radius:50%; border:1px solid #DCD8D4; background:#F8F8F7; flex:0 0 16px; box-sizing:border-box; }
+.st-ropt input:checked + .dot { border:5px solid var(--st-pri); background:#fff; }
+.st-toggle { display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:16px; }
+.st-toggle input { position:absolute; opacity:0; pointer-events:none; }
+.st-toggle .sw { width:32px; height:18px; border-radius:9px; background:#D7D3CF; position:relative; flex:0 0 32px; transition:background .15s; }
+.st-toggle .sw::after { content:""; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%; background:#fff; transition:left .15s; }
+.st-toggle input:checked + .sw { background:var(--st-pri); } .st-toggle input:checked + .sw::after { left:16px; }
+.st-ta { resize:vertical; display:block; padding:12px; line-height:1.4; }
+.st-multi { display:flex; flex-wrap:wrap; align-items:center; gap:4px; min-height:40px; border-radius:8px; border:1px solid #DCD8D4; background:#F8F8F7; padding:4px 8px; }
+.st-tag { display:inline-flex; align-items:center; gap:2px; background:var(--st-pri); color:#fff; border-radius:4px; padding:0 4px 0 8px; font-size:14px; line-height:1.6; }
+.st-tag button { border:none; background:transparent; color:#fff; cursor:pointer; font-size:14px; padding:0 4px; }
+.st-mpick { flex:1; min-width:120px; border:none; background:transparent; font-size:14px; padding:4px; cursor:pointer; }
+.st-tabs { display:flex; flex-direction:column; }
+.st-tablist { display:flex; gap:16px; box-shadow:inset 0 -2px 0 rgba(47,45,43,.1); overflow-x:auto; }
+.st-tablist button { border:none; background:transparent; padding:0; height:40px; border-bottom:2px solid transparent; cursor:pointer; white-space:nowrap; }
+.st-tablist button p { margin:0; font-size:14px; line-height:1.6; }
+.st-tablist button:hover { color:var(--st-pri); }
+.st-tablist button[aria-selected="true"] { color:var(--st-pri); border-bottom-color:var(--st-pri); }
+.st-tab { display:flex; flex-direction:column; gap:16px; padding-top:16px; }
+.st-tab[hidden] { display:none; }

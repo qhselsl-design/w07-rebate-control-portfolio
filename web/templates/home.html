@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{# 업무 요약 › 오늘 업무 (app.py ① 오늘 할 일 + w07/home_view.py) #}
+{% block body %}
+{% if works %}
+<div class="st-md"><div class="h-banner"><span class="ok">✓</span><b>{{ n_all }}건 → 결재·작업 <em>{{ works|length }}건</em> 생성</b><span class="w-small" style="margin-left:auto">{{ first }} · 시스템</span></div></div>
+
+<div class="st-md"><div class="h-sec">업무흐름</div></div>
+{% for x in flow %}
+{% set cw = colw(3.2, 0.3, 5, 0.9) %}<div class="st-row vc">
+  <div data-testid="stColumn" style="{{ cw[0] }}"><div class="st-md"><div class="h-left {{ '' if x.is_open else 'dim' }}"><span class="w-chip w-{{ x.col }}">{{ x.tag }}</span><div class="h-ttl">{{ x.left }}{% if x.k %} <span class="w-chip w-grn">AI 확인할 점 {{ x.k }}</span>{% endif %}</div><div class="w-small">{{ x.sub }}</div></div></div></div>
+  <div data-testid="stColumn" style="{{ cw[1] }}"><div class="st-md"><div class="h-arrow">→</div></div></div>
+  <div data-testid="stColumn" style="{{ cw[2] }}"><div class="st-md"><div class="h-right {{ 'mine' if x.mine else ('' if x.is_open else 'dim') }}"><div>{% if x.mine %}<span class="h-mine">내 할 일</span>{% endif %}<div class="h-team">{{ x.assignee }}</div></div><div style="text-align:right">{% if x.is_open %}<div class="h-act">{{ x.act }}</div><div class="w-small">기한 {{ x.due }}</div>{% else %}<div class="h-act">{{ x.done|nm }}</div><div class="w-small">처리됨</div>{% endif %}</div></div></div></div>
+  <div data-testid="stColumn" style="{{ cw[3] }}">{{ st.button("열기", url="/work/" ~ x.wid, pri=x.mine) }}</div>
+</div>
+{% endfor %}
+
+{% if kids %}
+<div class="st-md"><div class="h-sec">새로 들어온 내 업무 <span class="w-small" style="font-weight:400">{{ kids|length }}건 · 결재 뒤 자동으로 생김</span></div></div>
+{% for x in kids %}
+{% set cw = colw(1.3, 6, 1.4, 0.9) %}<div class="st-row vc">
+  <div data-testid="stColumn" style="{{ cw[0] }}"><span class="w-chip w-{{ 'red' if x.red else 'blu' }}">{{ x.label }}</span></div>
+  <div data-testid="stColumn" style="{{ cw[1] }}"><div class="st-md"><p><b>{{ x.title|nm }}</b></p></div></div>
+  <div data-testid="stColumn" style="{{ cw[2] }}"><div class="st-md"><p><span class="w-small">기한</span> {{ x.due }}</p></div></div>
+  <div data-testid="stColumn" style="{{ cw[3] }}">{{ st.button("열기", url="/work/" ~ x.wid, pri=True) }}</div>
+</div>
+{% endfor %}
+{% endif %}
+
+<div class="st-md"><div class="h-sec">장려금 상태</div><div class="h-row"><span class="w-small">판정 전</span><div class="h-bar"><div style="width:100%;background:#94a3b8">미지급 {{ tot }}</div></div></div><div class="h-row"><span class="w-small">지금</span><div class="h-bar">{% for b in bar %}<div style="width:{{ b.w }}%;background:{{ b.c }}">{{ b.t|nm }}</div>{% endfor %}</div></div></div>
+{% else %}
+{{ st.alert("아직 결재가 만들어지지 않았습니다. 업무 요약 → 적재·판정에서 규칙 판정 뒤 결재를 만드세요.", "info") }}
+{% endif %}
+
+{% call st.expander(role ~ " 대기 업무 " ~ n_mine ~ "건 (소명·조건 이행 등 모든 작업)") %}
+  {% if not cards %}{{ st.alert(role ~ "의 대기 업무가 없습니다. 타 부서 업무는 아래 '전체 현황 자세히'에서 볼 수 있습니다.", "ok") }}{% endif %}
+  {% for c in cards %}
+  <div class="st-box">{% set cw = colw(6, 1) %}<div class="st-row vc">
+    <div data-testid="stColumn" style="{{ cw[0] }}"><div class="st-md">{{ c.html|nm }}</div></div>
+    <div data-testid="stColumn" style="{{ cw[1] }}">{{ st.button("열기", url="/work/" ~ c.wid, wide=True) }}</div>
+  </div></div>
+  {% endfor %}
+{% endcall %}
+
+{% if overdue %}{{ st.alert("기한 지난 작업 " ~ overdue ~ "건 — 상위자에게 올라갔습니다", "warn") }}{% endif %}
+
+{% call st.expander("전체 현황 자세히 (상태별 건수, 모든 부서 작업, 이력 수)") %}
+  <div class="st-md"><p><b>6월 장려금 40건 — 지금 어디에 있나</b></p></div>
+  {% set cw = colw(1, 1, 1, 1, 1, 1, 1, 1) %}<div class="st-row">{% for l, v, c in metrics %}<div data-testid="stColumn" style="{{ cw[0] }}"><div class="st-metric"><div class="l">{{ l }}</div><div class="v">{{ v }}</div></div>{{ st.caption(c) }}</div>{% endfor %}</div>
+  {{ st.caption(stat_cap) }}
+  <div class="st-md"><p><b>모든 부서의 열린 작업</b> (기한 빠른 순 → 금액 큰 순)</p></div>
+  {% if table %}
+  <div class="st-df"><table><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}</tr>
+    {% for r in table %}<tr>{% for c in cols %}<td>{{ r[c] if r[c] is not none else "None" }}</td>{% endfor %}</tr>{% endfor %}</table></div>
+  <form method="get" action="" onsubmit="location.href='/work/'+this.pick.value;return false" style="display:flex;flex-direction:column;gap:16px">
+    <div><label class="st-label">작업 열기</label><select class="st-select" name="pick">{% for r in table %}<option value="{{ r['작업'] }}">{{ r['제목'] }} [{{ r['상태'] }}]</option>{% endfor %}</select></div>
+    <div><button class="st-btn">열기 →</button></div>
+  </form>
+  {% endif %}
+{% endcall %}
+{% endblock %}

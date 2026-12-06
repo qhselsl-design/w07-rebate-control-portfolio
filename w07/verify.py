@@ -559,31 +559,6 @@ LIMITS = {1: "확인 표시까지", 2: "조건부 승인까지", 3: "건별 보�
 AR_MULTIPLE, AR_LARGE, AR_COLLECT = 10.0, 15.0, 65  # config.NEAR_AR_MULTIPLE·NEAR_AR_LARGE·NEAR_COLLECT_PCT와 같게 (순환 import 피함)
 
 
-def ar_flags(ar: dict | None) -> dict[str, bool]:
-    """12/02 채권 신호 기준 하나 (부서 신호 칸·규칙 근처 후보·겹침 세기가 같이 쓴다).
-    규칙 = 오늘 90일 초과(R7이 이미 잡음) / 지급일 초과·근접 = 맞출 지급일 기준 / 규모 큼 = 15배 이상 또는 회수율 65% 미만 /
-    규모 = 10배 이상(기준 근처, 단독으로는 약한 신호)."""
-    ar = ar or {}
-    mult, col = ar.get("이번 장려금 대비 배수") or 0, ar.get("회수율%")
-    return {"규칙": ar.get("90일 초과 규칙") == "해당",
-            "지급일 초과": ar.get("지급일 기준 판정") == "90일 초과",
-            "근접": ar.get("지급일 기준 판정") == "90일 근접",
-            "규모 큼": mult >= AR_LARGE or (col is not None and col < AR_COLLECT),
-            "규모": mult >= AR_MULTIPLE}
-
-
-def ar_notable(ar: dict | None) -> bool:
-    """눈에 띄는 채권 신호: 90일 초과(오늘·지급일) 또는 규모 큼."""
-    f = ar_flags(ar)
-    return bool(ar) and (f["규칙"] or f["지급일 초과"] or f["규모 큼"])
-
-
-def ar_weak(ar: dict | None) -> bool:
-    """기준 아래지만 근처인 채권 신호: 지급일 90일 근접 또는 10배 이상. 혼자서는 넘기고, 다른 부서 신호와 겹치면 본다."""
-    f = ar_flags(ar)
-    return bool(ar) and not ar_notable(ar) and (f["근접"] or f["규모"])
-
-
 def _is_large(ar: dict) -> bool:
     return ((ar.get("이번 장려금 대비 배수") or 0) >= AR_MULTIPLE
             or (ar.get("회수율%") is not None and ar["회수율%"] < AR_COLLECT))
@@ -593,8 +568,9 @@ def signals_of(row: dict) -> list[str]:
     """대리점 한 곳에 겹친 신호 종류 (채권·관계·상대 계좌 입금·지난 회차 반려·마스터 변경)."""
     ar = row.get("채권") or {}
     out = []
-    f = ar_flags(ar)  # 12/02 채권 기준은 ar_flags 하나로
-    if ar and not f["규칙"] and (f["지급일 초과"] or f["근접"] or f["규모 큼"]):
+    strong = ((ar.get("이번 장려금 대비 배수") or 0) >= AR_LARGE
+              or (ar.get("회수율%") is not None and ar["회수율%"] < AR_COLLECT))
+    if ar and ar.get("90일 초과 규칙") != "해당" and (ar.get("지급일 기준 판정") != "해당 없음" or strong):
         out.append("채권")  # 겹침으로 세는 채권 신호는 시점(초과·근접)이거나 아주 큰 규모만 (10~15배 단독 수치는 세지 않음)
     pairs = row.get("관계 후보") or []
     if pairs:

@@ -18,9 +18,7 @@ def _tag(w, d: dict) -> tuple[str, str]:
         return "90일 초과 연체", "blu"
     if w["kind"] == "사후검토":
         return "관련자 · 지난 지급", "red"
-    if "부서 신호 겹침" in t:  # 12/02 규칙은 통과, 부서 신호가 모인 건
-        return "부서 신호 겹침", "pur"
-    if "규칙 통과" in t or "정상" in t:
+    if "정상" in t:
         return "표시 없음", "gry"
     if "G-" in t or d.get("단계") in ("상신", "승인"):
         return "관련자", "red"
@@ -34,10 +32,8 @@ def _what(w, d: dict) -> tuple[str, str]:
         return "채권 일괄 검토", "채권 검토"
     if w["kind"] == "사후검토":
         return "사후검토 · 1~5월 지급", "사후검토"
-    if "부서 신호 겹침" in t:
-        return "부서 신호 겹침 결재", "건별 확인 후 승인"
-    if "규칙 통과" in t or "정상" in t:
-        return "규칙 통과 일괄 결재", "묶음 승인"
+    if "정상" in t:
+        return "정상 일괄 결재", "묶음 승인"
     if d.get("단계") in ("상신", "승인") or "영업임원" in t:
         return "전결 한도 초과 결재", "상신 → 영업임원 결재" if d.get("단계") == "상신" else "영업임원 결재"
     return "예외 결재", "예외 승인"

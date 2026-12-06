@@ -20,9 +20,6 @@ DB_PATH = APP_DIR / "data" / "w07.db"  # 언제든 다시 만드는 결과물 (g
 # 판정 기준 (원본 규정)
 THRESHOLD_KRW = engine.THRESHOLD_KRW  # 그룹 월 합산 200만원 이하 영업지원팀 전결
 OVERDUE_DAYS = engine.OVERDUE_DAYS  # R7 [가정] 90일 초과 연체
-# 12/02 [가정] G16 정함(브랜치 feat/1202-reclass): R7 연체일을 맞출 지급일 기준으로 센다 (스냅샷 연체일 + 스냅샷→지급일 일수).
-# 지급하는 날 90일을 넘는 채권을 규칙이 잡는다. False면 예전처럼 스냅샷(6/30) 기준.
-AR_BY_PAY_DATE = True
 BASIS = engine.BASIS_PERIOD_END  # T1 판정 기준 시점: 귀속월 말일 (R8)
 
 # 날짜·기한

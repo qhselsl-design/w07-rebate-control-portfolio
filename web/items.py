@@ -1,0 +1,228 @@
+"""건별 처리 목록·상세 (w07/item_view.py render_items를 옮김, 12/06).
+
+화면은 판단하지 않는다. 고른 처리를 모아 결재 제출에 넘길 뿐이다. 상태는 S["itst-{작업}"] (Streamlit session_state와 같은 모양).
+"""
+from __future__ import annotations
+
+from html import escape as _e
+
+from w07 import item_view as iv
+from w07.ui import risk_chips
+
+from .stx import Rerun
+
+PASS, COND, HOLD, REJ = iv.PASS, iv.COND, iv.HOLD, iv.REJ
+BUNDLE, LIST_COLS = iv.BUNDLE, iv.LIST_COLS
+
+
+def _state(S: dict, wid: str) -> dict:
+    return S.setdefault(f"itst-{wid}", {"open": None, "sel": {}, "ok": []})
+
+
+def render_items(st, S, wid, lines, evals, names, finds, want2, want3, allow_cond, allow_reject, no_hold, flags_fn, won_fn,
+                 decision=None, ctx=None):
+    stt = _state(S, wid)
+    SHOW = {**iv.SHOW, PASS: decision if decision in ('승인', '조건부 승인') else '전체 결정대로'}
+    ctx = ctx or {}
+    if decision == '상신' and not ctx.get('confirm'):
+        with st.expander('건별 보류할 건이 있으면 (선택 · 건별 처리는 영업임원이 정함)'):
+            return _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow_reject, no_hold,
+                           flags_fn, won_fn, stt, SHOW, ctx)
+    return _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow_reject, no_hold,
+                   flags_fn, won_fn, stt, SHOW, ctx)
+
+
+def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow_reject, no_hold, flags_fn, won_fn,
+            stt, SHOW, ctx):
+    evals = {k: dict(v) if v is not None else {} for k, v in evals.items()}
+    rows = [l for l in lines if l["result"] != "제외"]
+    by_rid = {l["rebate_id"]: l for l in rows}
+    dept_of = ctx.get("dept") or {}
+    item_of = ctx.get("items") or {}
+
+    def options(rid):
+        return [PASS] + ([COND] if allow_cond and rid in want2 else []) + ([HOLD] if rid not in no_hold else []) \
+            + ([REJ] if allow_reject else [])
+
+    def ai_of(rid):
+        return HOLD if rid in want3 else COND if (allow_cond and rid in want2) else PASS
+
+    def sel_of(rid):
+        v = stt["sel"].get(rid) or ai_of(rid)
+        return v if v in options(rid) else PASS
+
+    def label(l):
+        return (f'<b>{_e(names.get(l["agency_id"], l["agency_id"]))}</b> <span class="w-small">{l["agency_id"].replace("-", "‑")} · '
+                f'{int(l["period_ym"][5:])}월</span>')
+
+    flagged = [l for l in rows if l["rebate_id"] in want2 or l["rebate_id"] in want3 or l["agency_id"] in finds
+               or sel_of(l["rebate_id"]) != PASS]
+    bundle = [l for l in rows if l not in flagged] if len(rows) > 5 and not stt.get("unbundled") else []
+    flagged = [l for l in rows if l not in bundle]
+    must = {l["rebate_id"] for l in flagged if l["rebate_id"] in want2 or l["rebate_id"] in want3
+            or l["agency_id"] in finds or (ctx.get("kinds") or {}).get(l["agency_id"]) or sel_of(l["rebate_id"]) != PASS}
+    whys = stt.setdefault("why", {})
+
+    def pending(but=None):
+        out = [l["rebate_id"] for l in flagged if l["rebate_id"] in must and l["rebate_id"] not in stt["ok"] and l["rebate_id"] != but]
+        return out + ([BUNDLE] if bundle and not stt.get("bundle_ok") and but != BUNDLE else [])
+
+    if stt["open"] in by_rid:  # ---------------- 상세 (한 건) 2단
+        rid = stt["open"]
+        l = by_rid[rid]
+        ev = evals.get(rid, {})
+        f = finds.get(l["agency_id"])
+        order = [x["rebate_id"] for x in flagged]
+        i = order.index(rid) if rid in order else -1
+        nxt = next((x for x in order[i + 1:] if x not in stt["ok"]), None) if i >= 0 else None
+        nm = names.get(l["agency_id"], l["agency_id"])
+        kinds = (ctx.get("kinds") or {}).get(l["agency_id"]) or ([f.get("kind")] if f else [])
+        from .work import _two_col
+        (t_chk, t_rf), R = _two_col(st, f"it-{wid}-{rid}", ["AI 브리핑", "장려금 증감"])
+        t_chk.markdown(f'<div class="w-card" style="margin-top:4px"><div class="w-card-hd"><b>{_e(nm)} AI 브리핑</b>'
+                       f'<span class="w-small">시스템 판정 · AI 확인 · 부서 신호 (사실만)</span></div>'
+                       + (f'<div style="margin:4px 0 2px">{risk_chips(kinds, True)}</div>' if kinds else "")
+                       + iv._check_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), flags_fn, won_fn)
+                       + '</div>')
+        from w07 import rollforward
+        t_rf.markdown(rollforward.mini_html([l["agency_id"]], ("장려금",), f'{nm} 장려금 증감 (1~6월, 천원)'))
+        with R:
+            tiles = [("장려금", f'{int(l["amount"] or 0):,}', f'{int(l["period_ym"][5:])}월 · 원')]
+            if ev.get("group_id"):
+                tiles.append(("그룹 합산", f'{int(ev.get("group_sum") or 0):,}', "원"))
+            tiles.append(("필요 승인권자", ev.get("required_approver") or "-", "규칙 판정"))
+            st.markdown(iv.decide_head(tiles, title=f"결정 · {i + 1}/{len(order)}" if i >= 0 else "결정")
+                        + f'<div style="margin:-2px 0 6px"><b>{_e(nm)}</b> <span class="w-small">'
+                          f'{l["agency_id"].replace("-", "‑")} · {int(l["period_ym"][5:])}월</span></div>')
+            opts = options(rid)
+            cur = sel_of(rid)
+            pick = st.selectbox("이 건 처리 (AI 추천 미리 선택)", opts, index=opts.index(cur), key=f"itsel-{wid}-{rid}",
+                                fmt=lambda x: SHOW[x])
+            hint = {PASS: ("그룹 전체 결정을 따릅니다 (관련자 그룹은 합산 기준이라 한 번에 결정)" if ctx.get("group")
+                           else "전체 결정을 따릅니다"),
+                    COND: f"승인하되 '{want2.get(rid, '')}' 확인 뒤 지급",
+                    HOLD: "이 건만 소명 요청이 생기고 지급이 멈춥니다", REJ: "이 건은 지급하지 않습니다 (사유 필요)"}[pick]
+            st.markdown(f'<div class="w-small">{_e(hint)}</div>')
+            need_why = pick != ai_of(rid) or pick in (HOLD, REJ)
+            why = ""
+            if need_why:
+                why = st.text_input("이 건 사유 (필수 — 이력에 남음)", value=whys.get(rid, ""), key=f"itwhy-{wid}-{rid}",
+                                    placeholder="예: 회수 계획 이미 받음 / 반려 사유 확인 필요")
+
+            def _save():
+                stt["sel"][rid] = pick
+                if need_why:
+                    whys[rid] = why.strip()
+                else:
+                    whys.pop(rid, None)
+                if rid not in stt["ok"]:
+                    stt["ok"].append(rid)
+
+            blocked = need_why and not why.strip()
+            if blocked:
+                st.caption("사유를 적어야 확인됩니다.")
+            if st.button("이 처리로 확인 → 요약", key=f"itok-{wid}-{rid}", pri=True, wide=True, disabled=blocked):
+                _save()
+                stt["open"] = None
+                raise Rerun
+            if nxt and st.button(f"확인하고 다음 건 ({names.get(by_rid[nxt]['agency_id'], nxt)}) →", key=f"itnext-{wid}-{rid}",
+                                 wide=True, disabled=blocked):
+                _save()
+                stt["open"] = nxt
+                raise Rerun
+            same = pick == ai_of(rid)
+            st.markdown(f'<div class="w-small" style="margin-bottom:12px"><span class="w-chip w-{"grn" if same else "yel"}">AI 추천과 {"같음" if same else "다름"}</span>'
+                        f' AI 추천 {_e(SHOW[ai_of(rid)])} · 이력에 남음</div>')
+    elif stt["open"] == BUNDLE and bundle:  # ---------------- 묶음 확인
+        if st.button("← 건별 목록으로", key=f"itback-{wid}"):
+            stt["open"] = None
+            raise Rerun
+        tot = sum(int(l["amount"] or 0) for l in bundle)
+        n_dept = sum(1 for l in bundle if dept_of.get(l["agency_id"]))
+        body = "".join(
+            f'<tr><td>{label(l)}</td><td style="text-align:right;white-space:nowrap">{won_fn(l["amount"])}</td>'
+            f'<td>{flags_fn(evals.get(l["rebate_id"], {}).get("flags") or "") or "<span class=w-small>표시 없음</span>"}</td>'
+            f'<td><span class="w-small">없음</span></td>'
+            f'<td>{"<br>".join(f"<span class=w-small><b>{_e(d)}</b> {_e(t)}</span>" for d, t in dept_of.get(l["agency_id"], [])) or "<span class=w-small>없음</span>"}</td></tr>'
+            for l in bundle)
+        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>묶음 {len(bundle)}건 확인</b>'
+                    f'<span class="w-small">{won_fn(tot)} · AI 확인할 점 없음 · 부서 신호 있는 곳 {n_dept}곳</span></div>'
+                    f'<table class="v-tbl"><tr><th>대리점</th><th style="text-align:right">금액</th><th>시스템 판정</th>'
+                    f'<th>AI 확인할 점</th><th>부서 신호</th></tr>{body}</table></div>')
+        if st.button(f"묶음 {len(bundle)}건 {SHOW[PASS]}으로 확인 → 목록", key=f"itbok-{wid}", pri=True, wide=True):
+            for l in bundle:
+                stt["sel"][l["rebate_id"]] = PASS
+                if l["rebate_id"] not in stt["ok"]:
+                    stt["ok"].append(l["rebate_id"])
+            stt["bundle_ok"] = True
+            stt["open"] = None
+            raise Rerun
+        if st.button("묶음 풀고 건별로 처리", key=f"itbsplit-{wid}", ter=True):
+            stt["unbundled"] = True
+            stt["open"] = None
+            raise Rerun
+    else:  # ---------------- 요약 목록
+        stt["open"] = None
+        n = {k: sum(1 for r in rows if sel_of(r["rebate_id"]) == k) for k in (PASS, COND, HOLD, REJ)}
+        n_ok = sum(1 for l in flagged if l["rebate_id"] in stt["ok"]) + (len(bundle) if stt.get("bundle_ok") else 0)
+        st.markdown(f'<div class="v-sec"><b>건별 처리</b><span>{len(rows)}건 · 확인 {n_ok}/{len(flagged) + len(bundle)} · '
+                    + " · ".join(f"AI 추천 {SHOW[k]} {v}" for k, v in n.items() if v)
+                    + '</span></div>'
+                    + ('<div class="w-small" style="margin:-4px 0 8px">건마다 <b>확인</b>을 눌러 확인할 것을 보고 처리를 정합니다. '
+                       + (f'AI가 짚지 않은 {len(bundle)}건은 묶음으로 한 번에 확인합니다(묶음을 풀 수도 있음).' if bundle else '')
+                       + '</div>'))
+
+        def line(l):
+            rid = l["rebate_id"]
+            sel = sel_of(rid)
+            f = finds.get(l["agency_id"])
+            done = rid in stt["ok"]
+            need = rid in must
+            with st.container(border=True):
+                cc = st.columns(LIST_COLS, vc=True)
+                cc[0].markdown(label(l) + f'<div style="white-space:nowrap">{won_fn(l["amount"])}</div>')
+                kinds = (ctx.get("kinds") or {}).get(l["agency_id"]) or ([f.get("kind")] if f else [])
+                fl = flags_fn(evals.get(rid, {}).get("flags") or "")
+                cc[1].markdown(((f'<span class="w-chip w-grn">✓ {SHOW[sel]}</span> ' if done else
+                                 ('<span class="w-chip w-red">확인 필요</span> ' if need else "")
+                                 + f'<span class="w-chip {iv.COLOR[sel]}">AI: {SHOW[sel]}</span> ')
+                                + (risk_chips(kinds) + " " if kinds else "")
+                                + ('<span class="w-chip w-gry">부서 신호</span>' if dept_of.get(l["agency_id"]) else "")
+                                + f'<div class="w-small">{_e(fl) if fl and fl != "정상" else "판정 표시 없음"}</div>'))
+                if cc[2].button(("다시 확인" if done else "확인") if need else ("다시 보기" if done else "보기"),
+                                key=f"itopen-{wid}-{rid}", pri=need and not done, wide=True):
+                    stt["open"] = rid
+                    raise Rerun
+
+        for l in flagged:
+            line(l)
+        if bundle:
+            tot = sum(int(l["amount"] or 0) for l in bundle)
+            with st.container(border=True):
+                cc = st.columns(LIST_COLS, vc=True)
+                cc[0].markdown(f'<b>나머지 {len(bundle)}곳</b><div style="white-space:nowrap">{won_fn(tot)}</div>')
+                cc[1].markdown(f'<span class="w-chip w-grn">{"✓ " if stt.get("bundle_ok") else "AI: "}{SHOW[PASS]}(묶음)</span>'
+                               '<div class="w-small">AI 확인할 점 없음 · 묶음으로 한 번에 확인 (풀어서 건별 처리 가능)</div>')
+                if cc[2].button("다시 확인" if stt.get("bundle_ok") else "확인", key=f"itbundle-{wid}",
+                                pri=not stt.get("bundle_ok"), wide=True):
+                    stt["open"] = BUNDLE
+                    raise Rerun
+            if st.button("묶음 풀고 건별로 처리", key=f"itbsplitl-{wid}", ter=True):
+                stt["unbundled"] = True
+                raise Rerun
+        elif stt.get("unbundled") and len(rows) > 5:
+            if st.button("다시 묶기 (AI가 짚지 않은 건)", key=f"itrebundle-{wid}"):
+                stt["unbundled"] = False
+                raise Rerun
+        left_ = pending()
+        st.markdown('<div class="w-small" style="margin-top:4px">'
+                    + (f'<b style="color:#b42318">확인 필요 {len(left_)}' + ("건(묶음 포함)" if BUNDLE in left_ else "건")
+                       + ' 남음</b> · 빨간 [확인] 건을 모두 확인해야 제출됩니다' if left_ else '확인 필요한 건을 모두 확인했습니다')
+                    + ' · 회색 [보기] 건은 그룹(전체) 결정이 그대로 적용됩니다(선택)</div>')
+    stt["all_ok"] = (all(l["rebate_id"] in stt["ok"] for l in flagged if l["rebate_id"] in must)
+                     and (not bundle or bool(stt.get("bundle_ok"))))
+    stt["left_n"] = len(pending())
+    hold = [r["rebate_id"] for r in rows if sel_of(r["rebate_id"]) == HOLD]
+    reject = [r["rebate_id"] for r in rows if sel_of(r["rebate_id"]) == REJ]
+    cond = {r["rebate_id"]: want2[r["rebate_id"]] for r in rows if sel_of(r["rebate_id"]) == COND}
+    return hold, reject, cond

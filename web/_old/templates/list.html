@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block body %}
+<div class="crumb">{{ title }}</div>
+<div class="ptitle"><h1>{{ title }}</h1><span class="note">열린 일 {{ items|selectattr('open')|list|length }}건 · 전체 {{ items|length }}건</span></div>
+<section class="card">
+  <table class="t">
+    <tr><th>업무</th><th>담당</th><th class="r">건수 · 금액</th><th>AI</th><th>기한 · 상태</th></tr>
+    {% for x in items %}
+    <tr class="click" data-href="{{ url_for('work', wid=x.wid) }}" style="{{ '' if x.open else 'opacity:.6' }}">
+      <td>{% if x.mine and x.open %}<span class="chip solid">내 할 일</span>{% endif %}<b>{{ x.name }}</b>
+        <div class="note">{{ x.todo if x.open else (x.decision or x.status) }}</div></td>
+      <td>{{ x.assignee }}{% if x.stage == '상신' %}<div class="note">→ {{ x.approver }}</div>{% endif %}</td>
+      <td class="r">{{ x.n }}건<div class="note">{{ x.total|won }}</div></td>
+      <td>{% if x.ai_n %}<span class="chip teal">확인할 점 {{ x.ai_n }}</span>{% endif %}{% if x.final %}<div class="note">AI 추천 {{ x.final }}</div>{% endif %}</td>
+      <td>{% if x.open %}<b style="color:{{ 'var(--red)' if x.left is not none and x.left <= 2 else 'inherit' }}">{{ x.due|md }}</b>
+          {% else %}<span class="chip {{ 'green' if x.status == '완료' else 'gray' }}">{{ x.status }}</span>{% endif %}</td>
+    </tr>
+    {% else %}<tr><td colspan="5" class="mute">아직 이 메뉴에 온 일이 없습니다.</td></tr>{% endfor %}
+  </table>
+</section>
+{% endblock %}

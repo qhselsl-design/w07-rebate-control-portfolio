@@ -1,0 +1,145 @@
+{% import "_st.html" as st %}<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>W07 장려금 지급통제</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧾</text></svg>">
+<link rel="stylesheet" href="{{ url_for('static', filename='st.css') }}">
+{{ ui_css }}
+{% block head %}{% endblock %}
+</head>
+<body>
+{# ---------- 위쪽 띠 (app.py 'topbar': 메뉴 · 날짜 · 역할) #}
+{% set tw = colw(8.6, 1.0, 1.5) %}<div class="st-key-topbar">
+  <div class="tb-menu" data-testid="stColumn" style="{{ tw[0] }}"><div class="st-seg" role="radiogroup">
+    {% for t in tops %}<button type="button" data-href="{{ top_url[t] }}" role="radio" aria-checked="{{ 'true' if t == top else 'false' }}"><p>{{ t }}</p></button>{% endfor %}
+  </div></div>
+  <div class="tb-date" data-testid="stColumn" style="{{ tw[1] }}"><div class="w-topdate">{{ today_s }}</div></div>
+  <div class="tb-role" data-testid="stColumn" style="{{ tw[2] }}"><form method="post" action="/role" data-testid="stSelectbox">
+    <select class="st-select" name="role" onchange="this.form.submit()" aria-label="역할">
+      {% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == role }}>{{ r }}</option>{% endfor %}
+    </select></form></div>
+</div>
+
+{# ---------- 사이드바 (시연 도구만, 처음엔 닫힘) #}
+<button id="st-side-toggle" data-testid="stExpandSidebarButton" title="사이드바 열기">»</button>
+<section data-testid="stSidebar" data-collapsed="true">
+  <button class="sb-close" title="닫기">«</button>
+  <div class="sb-in">
+    <h3>🔔 알림{% if alarm.new %} <span class='w-chip w-red'>새 업무 {{ alarm.new|length }}</span>{% endif %}</h3>
+    <div>{% for r in roles if alarm.cnt[r] %}<div style='display:flex;justify-content:space-between;font-size:.88rem;padding:2px 0'><span>{{ '▶ ' if r == role }}{{ r }}</span><span>{% if alarm.newc[r] %}<b style=color:#DC2626>새 {{ alarm.newc[r] }}</b> · {% endif %}열린 {{ alarm.cnt[r] }}</span></div>{% endfor %}</div>
+    {% for x in alarm.new_rows %}
+    {% set cw = colw(4, 1.3) %}<div class="st-row vc"><div data-testid="stColumn" style="{{ cw[0] }}"><div class='w-small'><b>{{ x.who }}</b> · {{ x.title|nm }}</div></div>
+      <div data-testid="stColumn" style="{{ cw[1] }}">{{ st.button("열기", url="/open/" ~ x.wid ~ "?as=" ~ x.who) }}</div></div>
+    {% endfor %}
+    <hr class="st-hr">
+    <h3>📋 업무 관리</h3>
+    <div class="st-seg" role="radiogroup">{% for t in ["대기", "완료"] %}<form class="st-inline" method="post" action="/sb"><input type="hidden" name="tab" value="{{ t }}"><button role="radio" aria-checked="{{ 'true' if sb.tab == t else 'false' }}">{{ t }}</button></form>{% endfor %}</div>
+    {% if sb.tab == "완료" %}
+    <form method="post" action="/sb"><label class="st-label">부서</label>
+      <select class="st-select" name="dept" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == sb.dept }}>{{ r }}</option>{% endfor %}</select></form>
+    {% endif %}
+    {{ st.caption(sb.cap) }}
+    {% for x in sb.rows %}
+    {% set cw = colw(4, 1.3) %}<div class="st-row vc"><div data-testid="stColumn" style="{{ cw[0] }}"><div class='w-small'><b>{{ x.top }}</b> · {{ x.title|nm }} · {{ x.tail }}</div></div>
+      <div data-testid="stColumn" style="{{ cw[1] }}">{{ st.button("열기", url="/open/" ~ x.wid) }}</div></div>
+    {% endfor %}
+    {% if sb.more %}{{ st.caption("외 " ~ sb.more ~ "건 · 이력 메뉴에서 전체를 봅니다") }}{% endif %}
+    <hr class="st-hr">
+    <h3>📅 업무일</h3>
+    <h2>{{ today_full }}</h2>
+    {{ st.button("다음 영업일 ▶ " ~ next_bday.strftime("%m/%d"), action="/advance", fields={"to": next_bday.isoformat()}, wide=True, busy=True) }}
+    {% call st.expander("날짜 지정해 진행") %}
+      <form method="post" action="/advance" data-busy="1" style="display:flex;flex-direction:column;gap:16px">
+        <div><label class="st-label">새 업무일</label><input class="st-input" type="date" name="to" value="{{ def_to.isoformat() }}" min="{{ min_to.isoformat() }}"></div>
+        <button class="st-btn wide">이 날짜로 진행</button></form>
+    {% endcall %}
+    <hr class="st-hr">
+    <h3>🎬 시연</h3>
+    <form method="post" action="/scene"><label class="st-label">장면</label>
+      <select class="st-select" name="scene" onchange="this.form.submit()">{% for n in scenes %}<option value="{{ n }}" {{ 'selected' if n == scene }}>{{ scene_labels[n] }}</option>{% endfor %}</select></form>
+    {% set cw = colw(1, 1) %}<div class="st-row">
+      <div data-testid="stColumn" style="{{ cw[0] }}">{% if scene_nav %}{{ st.button("이 장면 화면", action="/scene", fields={"act": "go", "scene": scene}, wide=True, title="장면에 맞는 메뉴·역할·작업을 엽니다") }}{% endif %}</div>
+      <div data-testid="stColumn" style="{{ cw[1] }}">{% if scene_next %}{{ st.button("다음 장면 ▶", action="/scene", fields={"act": "next", "scene": scene}, wide=True) }}{% endif %}</div>
+    </div>
+    {{ st.caption("시연 입력 **" ~ n_input ~ "건** · 업무일 " ~ today.strftime("%m/%d") ~ ("" if n_input else " · 원본 적재 직후 상태")) }}
+    <form method="post" action="/reset" style="display:flex;flex-direction:column;gap:16px" id="reset-form">
+      <label class="st-check" title="시연 입력을 보관 폴더로 옮기고(지우지 않음) 원본 적재 직후로 돌아갑니다"><input type="checkbox" name="sure" value="1" {{ 'disabled' if not n_input }}> 처음 상태(7/1)로 되돌리기</label>
+      <button class="st-btn pri wide" disabled title="{{ '위 칸을 체크해야 눌립니다' if n_input else '이미 처음 상태입니다' }}">⟲ 처음으로 (초기화)</button>
+    </form>
+  </div>
+</section>
+
+<section data-testid="stMain" id="st-main">
+<div data-testid="stMainBlockContainer" style="max-width:1180px">
+<div data-testid="stVerticalBlock">
+  {% if subs %}{# 하위 화면 띠 #}
+  <div class="st-key-sub-x"><div class="st-seg" role="radiogroup">{% for label, u in subs %}<button type="button" data-href="{{ u }}" role="radio" aria-checked="{{ 'true' if label == sub else 'false' }}"><p>{{ label }}</p></button>{% endfor %}</div></div>
+  {% endif %}
+  {% if scene_text %}{{ st.alert("**" ~ scene ~ "**  \n" ~ scene_text, "info") }}{% endif %}
+  {% if flash %}
+    {% if flash.kind == "err" %}{{ st.alert(flash.text, "err") }}
+    {% else %}{{ st.alert(flash.text, "ok") }}
+      {% call st.expander("처리 내용 자세히 (이력 " ~ flash.lines ~ "줄)") %}
+        {% for x in flash.infos %}{{ st.alert(x, "info") }}{% endfor %}
+        {% for x in flash.warns %}{{ st.alert(x, "warn") }}{% endfor %}
+        {% set cw = colw(1, 1, 1) %}<div class="st-row">{% for head, items in flash.cols %}<div data-testid="stColumn" style="{{ cw[0] }}"><div class="st-md"><p><b>{{ head }}</b></p></div>{% for x in items %}{{ st.caption(x) }}{% endfor %}</div>{% endfor %}</div>
+      {% endcall %}
+    {% endif %}
+  {% endif %}
+  {% block pre %}{% endblock %}
+  {% block body %}{% endblock %}
+</div>
+</div>
+</section>
+<div id="st-busy"><div>처리 중입니다. AI 검토가 새로 필요하면 수십 초 걸릴 수 있으니 버튼을 다시 누르지 마세요.</div></div>
+<script>
+(function(){
+  var side = document.querySelector('section[data-testid="stSidebar"]');
+  function setSide(open){ side.dataset.collapsed = open ? 'false' : 'true'; try{ localStorage.setItem('w07-side', open ? '1' : '0'); }catch(e){} }
+  try{ if (localStorage.getItem('w07-side') === '1') { side.style.transition = 'none'; setSide(true); requestAnimationFrame(function(){ side.style.transition = ''; }); } }catch(e){}
+  document.getElementById('st-side-toggle').onclick = function(){ setSide(true); };
+  side.querySelector('.sb-close').onclick = function(){ setSide(false); };
+  // 스크롤 위치: 사이드바는 늘 유지, 본문은 같은 화면을 다시 그릴 때만 유지 (Streamlit은 같은 화면에서 단추를 눌러도 제자리, 화면이 바뀌면 맨 위)
+  var main = document.getElementById('st-main'), VIEW = {{ (view or '')|tojson }}, SAME = false;  // 화면 이름표: 같은 화면(위젯만 바뀜)일 때만 제자리
+  try{
+    var y = sessionStorage.getItem('w07-side-y'); if (y) side.scrollTop = +y;
+    var m = JSON.parse(sessionStorage.getItem('w07-main') || 'null');
+    SAME = !!(m && m.p === location.pathname + location.search && m.v === VIEW);
+    if (SAME) main.scrollTop = m.y;
+  }catch(e){}
+  window.addEventListener('beforeunload', function(){ try{
+    sessionStorage.setItem('w07-side-y', side.scrollTop);
+    sessionStorage.setItem('w07-main', JSON.stringify({p: location.pathname + location.search, v: VIEW, y: main.scrollTop}));
+  }catch(e){} });
+  // 다른 화면으로 가는 이동(메뉴·열기)은 맨 위부터
+  document.addEventListener('click', function(e){ var a = e.target.closest('a[href], [data-href]'); if (a) { try{ sessionStorage.removeItem('w07-main'); }catch(_){} } }, true);
+  document.querySelectorAll('[data-href]').forEach(function(b){ b.addEventListener('click', function(){ location.href = b.dataset.href; }); });
+  // 초기화: 체크해야 눌림
+  var rf = document.getElementById('reset-form'), cb = rf.querySelector('input[name=sure]'), rb = rf.querySelector('button');
+  cb.addEventListener('change', function(){ rb.disabled = !cb.checked; });
+  // 위젯: 값을 바꾸면 바로 보낸다 (Streamlit은 고르기·체크는 즉시, 글 칸은 Enter·칸을 벗어날 때)
+  document.querySelectorAll('form[data-auto]').forEach(function(f){
+    f.querySelectorAll('select, input[type=radio], input[type=checkbox], input[type=date]').forEach(function(x){ x.addEventListener('change', function(){ f.submit(); }); });
+    f.querySelectorAll('input.st-input:not([type=date]), textarea').forEach(function(x){
+      var v0 = x.value;
+      x.addEventListener('blur', function(){ if (x.value !== v0) f.submit(); });
+      if (x.tagName === 'INPUT') x.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); f.submit(); } });
+      else x.addEventListener('keydown', function(e){ if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); f.submit(); } });
+    });
+  });
+  // 탭: 고른 탭은 같은 key인 동안 기억 (Streamlit도 다시 그려도 탭 유지, key가 바뀌면 첫 탭)
+  document.querySelectorAll('.st-tabs').forEach(function(tb){
+    var key = 'w07-tab:' + tb.dataset.key, btns = tb.querySelectorAll(':scope > .st-tablist > button'), panes = tb.querySelectorAll(':scope > .st-tab');
+    function pick(i){ btns.forEach(function(b, k){ b.setAttribute('aria-selected', k == i ? 'true' : 'false'); }); panes.forEach(function(p, k){ p.hidden = k != i; }); try{ sessionStorage.setItem(key, i); }catch(e){} }
+    btns.forEach(function(b, k){ b.addEventListener('click', function(){ pick(k); }); });
+    try{ var i0 = SAME ? sessionStorage.getItem(key) : null; if (i0 && +i0 < btns.length) pick(+i0); else sessionStorage.removeItem(key); }catch(e){}
+  });
+  // 처리 중 표시 (AI 검토가 걸리는 제출)
+  document.querySelectorAll('form[data-busy]').forEach(function(f){ f.addEventListener('submit', function(){ document.getElementById('st-busy').classList.add('on'); }); });
+})();
+</script>
+{% block script %}{% endblock %}
+</body>
+</html>

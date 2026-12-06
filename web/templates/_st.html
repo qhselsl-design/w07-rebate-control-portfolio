@@ -1,0 +1,20 @@
+{# Streamlit 위젯 모양 부품 (12/06). 화면 템플릿은 이 매크로로 st.button · st.expander · st.success 같은 모양을 그린다. #}
+
+{# 단추: url이 있으면 이동, action이 있으면 POST (fields: 숨은 값) #}
+{% macro button(label, url=None, action=None, fields={}, pri=False, wide=False, disabled=False, title="", busy=False) -%}
+{%- set cls = "st-btn" ~ (" pri" if pri else "") ~ (" wide" if wide else "") -%}
+{%- if disabled -%}<button class="{{ cls }}" disabled title="{{ title }}">{{ label }}</button>
+{%- elif action -%}<form class="st-inline" method="post" action="{{ action }}"{% if busy %} data-busy="1"{% endif %}>{% for k, v in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<button class="{{ cls }}" title="{{ title }}">{{ label }}</button></form>
+{%- else -%}<a class="{{ cls }}" href="{{ url }}" title="{{ title }}">{{ label }}</a>{%- endif -%}
+{%- endmacro %}
+
+{# 접는 칸: caller() 안에 내용 #}
+{% macro expander(label, open=False, key="") -%}
+<div data-testid="stExpander"{% if key %} data-key="{{ key }}"{% endif %}><details{% if open %} open{% endif %}><summary><span class="ar"><svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></span><span>{{ label|mdi }}</span></summary>
+<div data-testid="stExpanderDetails">{{ caller() }}</div></details></div>
+{%- endmacro %}
+
+{# 알림 상자: kind = ok · info · warn · err, text는 마크다운 #}
+{% macro alert(text, kind="info") -%}<div class="st-alert {{ kind }}">{{ text|md }}</div>{%- endmacro %}
+
+{% macro caption(text) -%}<div data-testid="stCaptionContainer">{{ text|md }}</div>{%- endmacro %}

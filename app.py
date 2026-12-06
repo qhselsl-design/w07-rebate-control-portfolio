@@ -86,28 +86,24 @@ SCENES = [
     ("표지", "W07 판매장려금 지급통제 — 정상은 빠르게, 예외는 정확하게. 규칙은 코드가 판정하고, AI는 확인할 점과 추천을 내고, "
             "결정은 권한 있는 사람이 합니다", (1, "영업지원팀", None)),
     ("①-1 G-01 상신", "대표자·주소·계좌를 공유한 3개 대리점을 한 그룹(G-01)으로 묶으면 6월 합산 3,888,097원 > 200만원 → 영업임원 결재. "
-                     "영업지원팀은 규칙 추천과 AI가 찾은 확인할 점을 보고 상신만 합니다", (2, "영업지원팀", "AP-0004")),
+                     "영업지원팀은 규칙 추천과 AI가 찾은 확인할 점을 보고 상신만 합니다", (2, "영업지원팀", "AP-0003")),
     ("①-2 G-01 결정", "영업임원은 사실 확인을 체크한 뒤 승인·조건부 승인·보류·반려 중에서 결정합니다. 결정 근거는 모두 이력으로 남습니다",
-     (2, "영업임원", "AP-0004")),
+     (2, "영업임원", "AP-0003")),
     ("②-1 정보 정정", "G-01의 D-037이 정산계좌를 바꿈 → 일치 항목이 줄어도 변경 전 그룹을 유지하고(R9) 그룹 합본 소명 요청 1건",
      (10, config.TEAM_MASTER, None)),
     ("②-2 증빙 대조", "회신 증빙의 계좌를 코드가 정정 값과 대조 → 처음 다르면 '추가자료 요청', 다시 다르면 '불인정' 추천 (G44)",
      (2, "영업지원팀", "IQ-0001")),
     ("②-3 결재 복귀", "불인정은 반려가 아닙니다 → 원래 결재로 돌아가 '회사 직접 확인' 조건부 승인 또는 반려만 가능 (G40)",
-     (2, "영업임원", "AP-0004")),
+     (2, "영업임원", "AP-0003")),
     ("③-1 사후검토", "이미 지급된 1~5월 G-01 15건 22,238,349원 → AI 사후검토 보고서(승인 당시 관계는 '확인할 수 없음'). "
                     "1~5월 전결 부서가 올리므로 이해충돌 표시", (2, "영업지원팀", "PR-0001")),
     ("③-2 관계 확인 회신", "상신과 함께 대표자에게 1~5월 관계 확인 요청이 나갔습니다 → 회신 자료를 올리면 AI가 어느 질문의 답인지 "
                          "나누고, 담당자가 확인한 뒤 접수합니다", (3, "영업지원팀", "PR-0001")),
     ("③-3 사후 결정", "관계 확인 회신 뒤 영업임원이 사후 승인 · 회수 협의 · 추가 확인 요청 중에서 결정", (2, "영업임원", "PR-0001")),
-    ("마무리", "규칙 통과 12건은 한 번에, 부서 신호가 모인 2건과 예외는 정확하게 — 모든 판정·추천·결정은 이력으로 남습니다",
-     (5, "영업지원팀", None)),
-    ("(질문) 규칙 통과", "규칙에 하나도 안 걸리고 부서 신호도 모이지 않은 12건(9,903,124원)은 영업지원팀이 한 번에 승인 → 지급예정",
-     (2, "영업지원팀", "AP-0001")),
-    ("(질문) 부서 신호 겹침", "각 부서 규칙으로는 통과지만 서로 다른 부서 신호가 한 대리점에 모인 2건(D-033 반려+채권 근접, "
-                          "D-041 관계+채권 규모) → 건별 확인 뒤 결재 (12/02)", (2, "영업지원팀", "AP-0002")),
-    ("(질문) 확인할 점", "규칙에는 안 걸리지만 AI가 지난 회차·마스터 변경에서 찾은 확인할 점 (D-018)", (2, "영업지원팀", "AP-0003")),
-    ("(질문) 결재 보류", "영업임원 보류 → 대리점별 확인 요청 → 회신이 끝나면 같은 결재자에게 복귀 (G41)", (2, "영업임원", "AP-0004")),
+    ("마무리", "정상 19건은 한 번에, 예외는 정확하게 — 모든 판정·추천·결정은 이력으로 남습니다", (5, "영업지원팀", None)),
+    ("(질문) 정상 일괄", "표시가 하나도 없는 정상 19건(16,353,042원)은 영업지원팀이 한 번에 승인 → 지급예정", (2, "영업지원팀", "AP-0001")),
+    ("(질문) 확인할 점", "규칙에는 안 걸리지만 AI가 지난 회차·마스터 변경에서 찾은 확인할 점 (D-018)", (2, "영업지원팀", "AP-0002")),
+    ("(질문) 결재 보류", "영업임원 보류 → 대리점별 확인 요청 → 회신이 끝나면 같은 결재자에게 복귀 (G41)", (2, "영업임원", "AP-0003")),
     ("(질문) 지급 회차", "소명 기한 = 5영업일과 다음 지급 회차 마감 중 빠른 날 → 월말 요청은 기한이 당겨짐 (G43)", (2, "영업지원팀", "IQ-0001")),
 ]
 SCENE_TEXT = {n: t for n, t, _ in SCENES}
@@ -315,7 +311,7 @@ st.session_state.update(_g)  # go()로 요청한 이동 반영
 if _g:  # 11/29: 하위 화면 고르기 칸이 예전 선택(예: 적재·판정)을 기억해 이동을 되돌리지 않게 비운다
     for _k in [k_ for k_ in st.session_state if str(k_).startswith("sub-")]:
         del st.session_state[_k]
-if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work=AP-0004&role=영업임원&scene=S1-3 예외 결재
+if not st.session_state.get("_qp_done"):  # 녹화용 바로가기: ?page=2&work=AP-0003&role=영업임원&scene=S1-3 예외 결재
     qp = st.query_params
     if qp.get("page", "").isdigit() and 1 <= int(qp["page"]) <= len(PAGES):
         st.session_state.page = PAGES[int(qp["page"]) - 1]
@@ -960,7 +956,7 @@ elif page == PAGES[1]:
                 evid_slot.markdown(ui.sec("시스템 규칙 판정", "규칙이 바닥선 · AI 추천은 그 위에서"), unsafe_allow_html=True)
                 ai_box = evid_slot
             else:
-                merged = evid_slot.expander("근거 모아 보기 — 시스템 판정 위험 · AI 확인 결과 (펼쳐서 보기)")
+                merged = evid_slot.expander("근거 모아 보기 — 시스템 판정 위험 · AI 확인 결과 · 부서 신호 종합 (펼쳐서 보기)")
                 ai_box = merged  # 11/29: 세 가지를 한 칸에 합쳐 접어 둔다 (건별 확인 화면에 건마다 다시 모아 보임)
             ai_box.markdown(
                 f'<div class="w-ai" style="border-left:4px solid #8a8a85"><details class="rb"><summary>'
@@ -1016,9 +1012,9 @@ elif page == PAGES[1]:
                 if links:
                     evid_slot.markdown("<div class='w-small'><b>관련 결재</b><ul>" + "".join(f"<li>{x}</li>" for v_ in links.values() for x in v_)
                                        + "</ul></div>", unsafe_allow_html=True)
-                # 12/02 결재 단위 '부서 신호 n건' 칸은 없앰 (건별 확인 화면·부서 신호 겹침 결재와 같은 사실의 반복).
-                # 다른 부서 결재에서 넘어온 확인할 일(인계)은 render_signals가 접힌 한 줄로 그린다 (없으면 아무것도 안 보임).
-                merged = t_ai.container()
+                _sg = s.one("SELECT result_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
+                _nsig = len([u_ for u_ in json.loads(_sg["result_json"]) if u_["level"] != "낮음"]) if _sg else 0
+                merged = t_ai.expander(f"부서 신호 {_nsig}건 — 다른 부서만 아는 사실")
             else:
                 ai_box.markdown(ui.points_html(pt_row, ag_names, final, links), unsafe_allow_html=True)
         elif j and j.get("report"):  # C4 사후검토 — 11/30 결재와 같은 틀: AI 확인할 점 → AI 추천 → (접은) 보고서 전체
@@ -1192,7 +1188,7 @@ elif page == PAGES[1]:
                 f_idx = (0 if len(choices) == 1 else
                          next((k for k, c in enumerate(choices) if _ai and ui.key(c) == ui.key(_ai)), None))
             normal_batch = (kind == WorkKind.승인 and stage != "상신"  # 11/29 B안: 정상 일괄·영업지원팀 예외는 건별 확인 뒤 결재
-                            and any(x_ in w["title"] for x_ in ("정상 일괄", "규칙 통과", "부서 신호 겹침", "영업지원팀 예외")))
+                            and any(x_ in w["title"] for x_ in ("정상 일괄", "영업지원팀 예외")))
             auto_submit = False  # 12/01 건별 확인을 다 해도 '결재 완료'를 직접 눌러야 결재
             if normal_batch:
                 decision = choices[f_idx] if f_idx is not None else ("승인" if "승인" in choices else None)
@@ -1256,29 +1252,11 @@ elif page == PAGES[1]:
                                                "evidence": "지급일 기준 90일 초과 예상 (규칙은 오늘 기준이라 아직 걸리지 않음)",
                                                "check": "채권관리팀 회수 계획 확인 필요"}
                 dept_of = {}  # 11/29 대리점별 부서 신호(눈에 띄는 사실) — 건 확인 화면에서 함께 보인다
-                sg_ = s.one("SELECT facts_json, result_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
-                # 12/02 부서 신호 겹침 → 결재 확인 필요. 겹침 판정은 코드(AI 종합은 매번 달라질 수 있어 확인 여부를 맡기지 않음):
-                #  눈에 띄는 신호가 서로 다른 부서 2곳 이상, 또는 눈에 띄는 신호 1곳 + 다른 부서 약한 신호(기준 근처),
-                #  또는 약한 신호만 2곳 이상인데 AI 종합이 '주의' 이상. AI 종합 수준·이유는 함께 보인다(서로 다르면 다른 대로).
-                # 결재 AI가 짚지 않았어도 묶음에서 빼고 확인하게 한다 (각 부서는 통과지만 모이면 볼 건). 결정은 사람(M1), 정황 ≠ 부정(M6).
-                combo_ = {}
-                if sg_:
-                    from w07 import signals as _sig
-                    _fu = {u_["unit"]: u_ for u_ in json.loads(sg_["facts_json"]).get("단위", [])}
-                    for r_ in json.loads(sg_["result_json"] or "[]"):
-                        u_ = _fu.get(r_["unit"])
-                        if not u_:
-                            continue
-                        _any, _str = _sig.signal_depts(u_), _sig.signal_depts(u_, weak=False)
-                        if len(_any) >= 2 and (_str or r_["level"] != "낮음"):
-                            for a_ in u_["members"]:
-                                combo_[a_] = {"depts": _any, "strong": _str, "level": r_["level"],
-                                              "why": ui.named(r_["why"], ag_names)}
+                sg_ = s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
                 for u_ in (json.loads(sg_["facts_json"]).get("단위", []) if sg_ else []):
                     for dn_, ls_ in u_["cards"].items():
                         for l_ in ls_:
-                            # 12/02 겹친 단위는 약한 신호 줄도 보인다 (무엇이 모였는지 확인할 수 있게)
-                            if l_["notable"] or (l_.get("weak") and any(a_ in combo_ for a_ in u_["members"])):
+                            if l_["notable"]:
                                 m_ = re.match(r"^(D-\d{3})", l_["text"])
                                 for a_ in ([m_.group(1)] if m_ else u_["members"]):
                                     dept_of.setdefault(a_, []).append((dn_, ui.named(l_["text"], ag_names)))
@@ -1290,7 +1268,7 @@ elif page == PAGES[1]:
                         kinds_.setdefault(i_["agency"], []).append(i_["kind"])
                 grp_sub = bool(stage == "상신" and one_grp)  # 12/01 관련자 그룹 상신: 건별 확인 뒤 상신
                 ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_,
-                        "group": group_mode, "combo": combo_}
+                        "group": group_mode}
                 if group_mode:  # 관련자 그룹은 합산 기준이라 건별 보류·조건·반려 없음
                     no_hold = set(claim_ids)
                 with (items_slot if items_slot is not None else st.container()):
