@@ -21,7 +21,7 @@ from w07 import config, session, ui
 from w07.enums import ClaimStatus, EventType, WorkKind, WorkStatus
 from w07.workflow import add_bdays
 
-from . import inq as inqv, shell, state, stx
+from . import inq as inqv, pages as pagesv, shell, state, stx
 from . import work as workv
 
 app = Flask(__name__)
@@ -445,8 +445,9 @@ def work(wid):
     return _work_page(top, wid)
 
 
-def _inq_page(kind: str, top: str):
-    """소명 요청 목록 · 소명 회신 · 소명 완료 · 정보변경 (web/inq.py)."""
+def _inq_page(kind: str, top: str, mod=None):
+    """소명 요청 목록 · 소명 회신 · 소명 완료 · 정보변경 (web/inq.py) · 지급 · 이력 (web/pages.py)."""
+    mod = mod or inqv
     S = uis()
     click = ""
     if request.method == "POST":
@@ -455,7 +456,7 @@ def _inq_page(kind: str, top: str):
             return redirect(request.path)
     else:
         _apply_nav(S)
-    out = _stx_run(lambda S_: inqv.render(kind, S_, role(), request.path, click), request.path)
+    out = _stx_run(lambda S_: mod.render(kind, S_, role(), request.path, click), request.path)
     if not isinstance(out, str):
         return out
     if request.method == "POST":
@@ -468,12 +469,10 @@ for _p, _kind, _top in [("/inquiries", "list", "소명"), ("/inquiries/reply", "
                         ("/fix", "fix", "정보변경")]:
     app.add_url_rule(_p, "inq_" + _kind, gate(lambda _kind=_kind, _top=_top: _inq_page(_kind, _top)), methods=["GET", "POST"])
 
-for _p, _top in [("/pay", "지급"), ("/history", "이력"), ("/history/claims", "이력"), ("/history/rollforward", "이력"),
-                 ("/history/raw", "이력")]:
-    def _todo(_top=_top, _p=_p):
-        sub = next((x for x, u in shell.SUBS.get(_top, []) if u == _p), None)
-        return page("todo.html", _top, sub)
-    app.add_url_rule(_p, "todo_" + _p.strip("/").replace("/", "_"), gate(_todo))
+for _p, _kind, _top in [("/pay", "pay", "지급"), ("/history", "history", "이력"), ("/history/claims", "claims", "이력"),
+                        ("/history/rollforward", "rollforward", "이력"), ("/history/raw", "raw", "이력")]:
+    app.add_url_rule(_p, "pg_" + _kind, gate(lambda _kind=_kind, _top=_top: _inq_page(_kind, _top, pagesv)),
+                     methods=["GET", "POST"])
 
 
 @app.errorhandler(404)

@@ -181,9 +181,11 @@ class Block:
     def _label(label: str, hidden: bool = False) -> str:
         return "" if hidden else f'<label class="st-label">{shell.mdi(label)}</label>'
 
-    def selectbox(self, label: str, opts: list, index: int | None = 0, key: str = "", fmt=str, hide_label: bool = False):
+    def selectbox(self, label: str, opts: list, index: int | None = 0, key: str = "", fmt=str, hide_label: bool = False,
+                  format_func=None, placeholder: str = "Choose an option", **_):
+        fmt = format_func or fmt
         cur = self._choice(key, opts, index)
-        o = "".join(f'<option value="{i}"{" selected" if x == cur else ""}>{_e(fmt(x))}</option>' for i, x in enumerate(opts))
+        o = ("" if cur is not None else f'<option value="" selected>{_e(placeholder)}</option>') + "".join(f'<option value="{i}"{" selected" if x == cur else ""}>{_e(fmt(x))}</option>' for i, x in enumerate(opts))
         self._form(key, self._label(label, hide_label) + f'<select class="st-select" name="i">{o}</select>')
         self.p.w[f"_opts:{key}"] = list(opts)
         self.p.seen.add(f"_opts:{key}")
@@ -229,15 +231,15 @@ class Block:
                         f'placeholder="{_e(placeholder)}">{_e(cur)}</textarea>')
         return cur
 
-    def multiselect(self, label: str, opts: list, default: list | None = None, key: str = "") -> list:
+    def multiselect(self, label: str, opts: list, default: list | None = None, key: str = "", format_func=str, **_) -> list:
         cur = [x for x in (self._val(key, list(default or [])) or []) if x in opts]
         self.p.w[f"_opts:{key}"] = list(opts)
         self.p.seen.add(f"_opts:{key}")
-        chips = "".join(f'<span class="st-tag">{_e(x)}<button name="rm" value="{opts.index(x)}" title="빼기">×</button></span>'
+        chips = "".join(f'<span class="st-tag">{_e(format_func(x))}<button name="rm" value="{opts.index(x)}" title="빼기">×</button></span>'
                         for x in cur)
         left = [x for x in opts if x not in cur]
         add = (f'<select name="add" class="st-mpick"><option value="">{"선택" if cur else "Choose options"}</option>'
-               + "".join(f'<option value="{opts.index(x)}">{_e(x)}</option>' for x in left) + "</select>") if left else ""
+               + "".join(f'<option value="{opts.index(x)}">{_e(format_func(x))}</option>' for x in left) + "</select>") if left else ""
         self._form(key, self._label(label) + f'<div class="st-multi">{chips}{add}</div>', "ms")
         return cur
 
@@ -395,7 +397,7 @@ def set_widget(S: dict, form, files=None) -> None:
                 cur.append(x)
         w[k] = cur
     elif "i" in form and opts is not None:
-        w[k] = opts[int(form["i"])]
+        w[k] = opts[int(form["i"])] if form["i"] != "" else None
     elif "v" in form:
         vals = form.getlist("v")
         w[k] = (vals[-1] == "1") if vals and vals[0] == "0" else vals[-1]
