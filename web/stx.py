@@ -182,17 +182,23 @@ class Block:
         return "" if hidden else f'<label class="st-label">{shell.mdi(label)}</label>'
 
     def selectbox(self, label: str, opts: list, index: int | None = 0, key: str = "", fmt=str, hide_label: bool = False):
-        cur = self._val(key, opts[index] if index is not None and opts else None)
-        if cur not in opts:
-            cur = self.p.w[key] = opts[index] if index is not None and opts else None
+        cur = self._choice(key, opts, index)
         o = "".join(f'<option value="{i}"{" selected" if x == cur else ""}>{_e(fmt(x))}</option>' for i, x in enumerate(opts))
         self._form(key, self._label(label, hide_label) + f'<select class="st-select" name="i">{o}</select>')
         self.p.w[f"_opts:{key}"] = list(opts)
         self.p.seen.add(f"_opts:{key}")
         return cur
 
+    def _choice(self, key: str, opts: list, index: int | None):
+        """보기 목록이 바뀌면 Streamlit은 새 위젯으로 보고 기본값부터 (예: 부서가 바뀌어 결정 보기가 달라짐)."""
+        dflt = opts[index] if index is not None and opts else None
+        cur = self._val(key, dflt, sys._getframe(1).f_code.co_name)
+        if cur not in opts or self.p.w.get(f"_opts:{key}", list(opts)) != list(opts):
+            cur = self.p.w[key] = dflt
+        return cur
+
     def radio(self, label: str, opts: list, index: int | None = 0, key: str = "", horizontal: bool = True):
-        cur = self._val(key, opts[index] if index is not None and opts else None)
+        cur = self._choice(key, opts, index)
         o = "".join(f'<label class="st-ropt"><input type="radio" name="i" value="{i}"{" checked" if x == cur else ""}>'
                     f'<span class="dot"></span><span>{_e(str(x))}</span></label>' for i, x in enumerate(opts))
         self._form(key, self._label(label) + f'<div class="st-radio{" h" if horizontal else ""}">{o}</div>')
