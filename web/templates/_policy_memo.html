@@ -1,0 +1,9 @@
+{% import "_st.html" as st %}{# AI 정책 메모 칸 (policy.html과 fetch 응답이 함께 씀) #}
+{% if memo %}
+<div class="pv-memo" style="margin-top:10px">
+  <div class="pv-note" style="margin-top:0">{{ memo.source }} · {{ memo.at }} · 기준: {{ memo.basis }}{% if memo.qs != qs %} · <b>지금 What-If 값과 다릅니다(다시 쓰기 권장)</b>{% endif %}{% if memo.note %} · {{ memo.note }}{% endif %}</div>
+  {% for title, lines in memo.sections %}<h5>{{ title }}</h5><ul>{% for x in lines %}<li>{{ x }}</li>{% endfor %}</ul>{% endfor %}
+</div>
+{% if memo.check.ok %}{{ st.alert("숫자 대조: 메모의 숫자 " ~ memo.check.checked ~ "개가 모두 계산 결과와 맞습니다.", "ok") }}
+{% else %}{{ st.alert("**숫자 대조 경고:** 계산 결과에 없는 숫자 " ~ memo.check.unknown|length ~ "개 — " ~ memo.check.unknown|join(", ") ~ ". 이 숫자는 믿지 말고 '선택지 비교'·'What-If' 탭의 값을 보세요.", "warn") }}{% endif %}
+{% endif %}

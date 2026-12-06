@@ -23,12 +23,14 @@ from w07.workflow import add_bdays
 
 from . import inq as inqv, pages as pagesv, shell, state, stx
 from . import work as workv
+from .policy_view import bp as policy_bp
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("W07_WEB_SECRET") or "w07-demo"  # 역할·장면 기억용 (서버를 다시 켜도 유지)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.globals.update(colw=shell.colw)
 app.jinja_env.filters.update(nm=lambda t: Markup(shell.nm(t)), md=shell.md, mdi=shell.mdi, esc=shell.esc, man=ui.man)
+app.register_blueprint(policy_bp)  # 경영진 화면 /policy (web/policy_view.py)
 
 
 # ------------------------------------------------------------------ 공통
@@ -530,12 +532,6 @@ def ai_combine():
     from . import cycle
     rows = cycle.departments()
     return page("ai.html", None, stage="3 AI 신호 결합", rows=rows, work=_work_of({r["id"] for r in rows}))
-
-
-@app.get("/policy")
-@gate
-def policy():
-    return page("policy.html", None, stage="5 정책 선택")
 
 
 @app.errorhandler(404)
