@@ -37,6 +37,11 @@ def gate(fn):
     def inner(*a, **k):
         fsession.setdefault("role", shell.ROLES[0])
         fsession.setdefault("scene", "—")
+        if request.method == "GET":  # app.py 주소 ?role=…&scene=… (녹화 도구가 화면을 바로 연다)
+            if request.args.get("role") in shell.ROLES:
+                fsession["role"] = request.args["role"]
+            if request.args.get("scene") in [x[0] for x in shell.SCENES]:
+                fsession["scene"] = request.args["scene"]
         return fn(*a, **k)
     return inner
 

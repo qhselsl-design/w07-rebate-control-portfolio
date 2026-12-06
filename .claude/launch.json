@@ -4,37 +4,42 @@
     {
       "name": "w07-app",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-X", "utf8", "-m", "streamlit", "run", "app.py", "--server.address", "127.0.0.1", "--server.port", "8501", "--server.headless", "true", "--server.runOnSave", "true"],
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "streamlit",
+        "run",
+        "app.py",
+        "--server.address",
+        "127.0.0.1",
+        "--server.port",
+        "8501",
+        "--server.headless",
+        "true",
+        "--server.runOnSave",
+        "true"
+      ],
       "port": 8501
-    },
-    {
-      "name": "w07-1201",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["-X", "utf8", "-m", "streamlit", "run", "C:/Users/qhsel/AppData/Local/Temp/claude/98cde6d04b18a925/e0a244df-7f92-4c84-b9e5-64921fdf7894/scratchpad/w07_1201/app.py", "--server.address", "127.0.0.1", "--server.port", "8511", "--server.headless", "true"],
-      "port": 8511
-    },
-    {
-      "name": "w07-g01-st",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["-X", "utf8", "-m", "streamlit", "run", "C:/Users/qhsel/AppData/Local/Temp/claude/7c874923155cc55e/ee58e243-e307-4402-9941-f245b0573468/scratchpad/st01/app.py", "--server.address", "127.0.0.1", "--server.port", "8521", "--server.headless", "true"],
-      "port": 8521
-    },
-    {
-      "name": "w07-g01-video",
-      "runtimeExecutable": "cmd",
-      "runtimeArgs": ["/c", "cd /d C:\\Users\\qhsel\\AppData\\Local\\Temp\\claude\\7c874923155cc55e\\ee58e243-e307-4402-9941-f245b0573468\\scratchpad\\w07g01 && set W07_PORT=8517&& set W07_DEMO_PASSWORD=&& python -X utf8 -m web.server"],
-      "port": 8517
     },
     {
       "name": "w07-st-base",
       "runtimeExecutable": "cmd",
-      "runtimeArgs": ["/c", "cd /d C:\\Users\\qhsel\\Documents\\w07-rebate-control-1202_streamlit && python -X utf8 -m streamlit run app.py --server.address 127.0.0.1 --server.port 8531 --server.headless true"],
+      "runtimeArgs": [
+        "/c",
+        "cd /d C:\\Users\\qhsel\\Documents\\w07-rebate-control-1202_streamlit && python -X utf8 -m streamlit run app.py --server.address 127.0.0.1 --server.port 8531 --server.headless true"
+      ],
       "port": 8531
     },
     {
       "name": "w07-web",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-X", "utf8", "-m", "web.server"],
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "web.server"
+      ],
       "port": 8507
     }
   ]

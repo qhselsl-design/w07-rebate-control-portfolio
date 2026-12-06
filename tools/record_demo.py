@@ -1,15 +1,17 @@
 """시연 화면 녹화 (11/19 초안 영상).
 
-켜져 있는 화면(http://127.0.0.1:8501)을 실제로 클릭·입력하며 녹화하고 mp4로 저장한다.
+켜져 있는 Flask 화면(http://127.0.0.1:8507, 12/06 전환)을 실제로 클릭·입력하며 녹화하고 mp4로 저장한다.
 - 브라우저: 이미 설치된 Microsoft Edge (Playwright channel="msedge"), 1440×900
 - 자막: 참고 영상처럼 화면 아래에 한 줄 자막을 띄운다 (화면 위 장면 표시와 함께)
 - 시작 전·끝난 뒤 세션을 초기화한다 (세션 기록은 지우지 않고 data/session/_archive로 옮김)
 
-준비: python -m pip install playwright imageio-ffmpeg / 화면 실행: python -m streamlit run app.py --server.address 127.0.0.1
+준비: python -m pip install playwright imageio-ffmpeg / 화면 실행: python -X utf8 -m web.server
+주의: 아래 장면 순서는 11/19 초안 그대로라 지금 장면 이름(①-1 …)·화면과 다를 수 있다. 녹화 전에 장면을 맞출 것.
 실행: python tools/record_demo.py <출력.mp4>
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -22,8 +24,9 @@ import imageio_ffmpeg  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from w07 import session  # noqa: E402
+from web.shell import PAGE_URL  # noqa: E402
 
-BASE = "http://127.0.0.1:8501/"
+BASE = os.environ.get("W07_URL", "http://127.0.0.1:8507")
 W, H = 1440, 900
 CAPTION_JS = """(text) => {
   let d = document.getElementById('demo-caption');
@@ -44,21 +47,14 @@ class Demo:
         self.p = page
 
     def go(self, page: int, scene: str, role: str = "영업지원팀", work: str | None = None, wait: float = 2.5):
-        q = {"page": page, "role": role, "scene": scene}
-        if work:
-            q["work"] = work
-        self.p.goto(BASE + "?" + urlencode(q))
-        self.p.get_by_text("W07 판매장려금 지급통제").first.wait_for(timeout=30000)
+        path = f"/work/{work}" if work else PAGE_URL.get(page, "/")  # app.py ?page=…&work=… → Flask 주소
+        self.p.goto(BASE + path + "?" + urlencode({"role": role, "scene": scene}))
         self.idle()
         self.p.wait_for_timeout(int(wait * 1000))
 
     def idle(self):
-        """Streamlit이 다 그릴 때까지 기다린다 (실행 중 표시·로딩 뼈대가 사라질 때까지)."""
-        self.p.wait_for_timeout(600)
-        self.p.wait_for_function(
-            "() => !document.querySelector('[data-testid=\"stSkeleton\"]')"
-            " && ![...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Stop')",
-            timeout=30000)
+        """화면이 다 뜰 때까지 기다린다 (Flask는 서버가 다 그려서 보내므로 페이지 로드만 기다리면 됨)."""
+        self.p.wait_for_load_state("load", timeout=30000)
         self.p.wait_for_timeout(500)
 
     def cap(self, text: str, hold: float = 3.0):
@@ -74,11 +70,13 @@ class Demo:
         self.scroll(-6000, 0.8)
 
     def form_pick(self, label: str):
-        self.p.locator('[data-testid="stForm"]').get_by_text(label, exact=True).first.click()
+        self.p.locator("label.st-ropt").get_by_text(label, exact=True).first.click()
+        self.idle()  # 고르면 화면이 다시 그려짐
         self.p.wait_for_timeout(400)
 
     def fill(self, label: str, text: str):
-        box = self.p.get_by_label(label, exact=True)
+        box = (self.p.locator("form").filter(has=self.p.locator("label.st-label", has_text=label))
+               .locator("input[type=text], textarea").first)  # Flask 위젯: 이름표와 칸이 한 폼 안에
         box.click()
         box.fill(text)
         self.p.wait_for_timeout(300)

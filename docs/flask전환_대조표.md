@@ -152,8 +152,15 @@
 
 ## 9. 화면 밖 (시험·도구)
 
-| # | 항목 | 지금 | 할 일 |
+| # | 항목 | 지금 | 비고 |
 |---|---|---|---|
+| 9-1 | `tests/test_screen_frame.py` | ✅ 그대로 | 화면 없이 부품만 시험(Streamlit 안 씀) |
+| 9-2 | `tools/check_pages.py` | ✅ Flask `test_client`로 | 화면 14개 + 업무 6개. 처음 상태에서 모두 ok (CD-0001은 아직 없는 업무라 건너뜀) |
+| 9-3 | `tools/record_demo.py` | △ 주소·기다리기·고르기·글 칸만 Flask로 | 장면 순서는 11/19 초안 그대로(이미 Streamlit 화면과도 달랐음) — 녹화 전에 장면을 맞출 것. 주소의 `?role=&scene=`은 Flask도 받음 |
+| 9-4 | `.claude/launch.json` | ✅ | 임시 폴더 항목 3개 지움 → `w07-app` · `w07-st-base` · `w07-web` |
+| 9-5 | `requirements.txt` | 그대로 | streamlit 줄 빼기는 Streamlit 화면을 없앨 때 결정 |
+
+---|---|---|---|
 | 9-1 | `tests/test_screen_frame.py` (Streamlit AppTest) | Streamlit 전용 | Flask 시험 도구(`app.test_client()`)로 화면별 200 응답·핵심 글자 확인 |
 | 9-2 | `tools/check_pages.py` (모든 화면 렌더링 검사) | Streamlit 전용 | Flask 주소 목록으로 다시 |
 | 9-3 | `tools/record_demo.py` (시연 녹화) | Streamlit 주소 | Flask 주소로 |
