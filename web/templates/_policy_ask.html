@@ -18,4 +18,5 @@
   {% if not a.check.ok %}{{ st.alert("**숫자 대조 경고:** 도구 결과에 없는 숫자 — " ~ a.check.unknown|join(", ") ~ ". 이 숫자는 믿지 마세요.", "warn") }}{% endif %}
   {% endif %}
 </div>
+{% if loop.last %}<div class="pv-chat-next">{% for q in followups(a) %}<button type="button" data-q="{{ q }}">{{ q }}</button>{% endfor %}</div>{% endif %}
 {% endfor %}

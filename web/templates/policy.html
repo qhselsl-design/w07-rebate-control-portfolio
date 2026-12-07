@@ -56,8 +56,9 @@
 .pv-msg-a ul{margin:0;padding-left:18px}.pv-msg-a li{margin:3px 0;line-height:1.55}
 .pv-msg-wait{color:#64748b;font-style:italic}
 .pv-chat-empty{margin:auto;text-align:center;color:#64748b}
-.pv-chat-empty button{margin:4px;border:1px solid #c7d2fe;background:#fff;color:#1d4ed8;border-radius:16px;padding:6px 12px;font:inherit;font-size:.88rem;cursor:pointer}
-.pv-chat-empty button:hover{background:#eef2ff}
+.pv-chat-next{align-self:flex-start;display:flex;flex-wrap:wrap;gap:6px;margin-top:-4px}
+.pv-chat-empty button,.pv-chat-next button{margin:4px;border:1px solid #c7d2fe;background:#fff;color:#1d4ed8;border-radius:16px;padding:6px 12px;font:inherit;font-size:.88rem;cursor:pointer}
+.pv-chat-empty button:hover,.pv-chat-next button:hover{background:#eef2ff}
 .pv-memo{border:1px solid #c7d2fe;background:#f8faff;border-radius:10px;padding:14px 18px}
 .pv-memo h5{margin:10px 0 4px;font-size:.92rem;color:#3730a3}
 .pv-memo ul{margin:0;padding-left:18px}
@@ -314,7 +315,7 @@
     if (fm.dataset.chat === 'ask' && !q) return;
     var btn = fm.querySelector('button'); if (btn) btn.disabled = true;
     if (q) {
-      var em = chatLog.querySelector('.pv-chat-empty'); if (em) em.remove();
+      chatLog.querySelectorAll('.pv-chat-empty,.pv-chat-next').forEach(function(x){ x.remove(); });
       var me = document.createElement('div'); me.className = 'pv-msg-q'; me.textContent = q; chatLog.appendChild(me);
       var wait = document.createElement('div'); wait.className = 'pv-msg-a pv-msg-wait'; wait.textContent = '계산 중…'; chatLog.appendChild(wait);
       fm.querySelector('[name=q]').value = ''; chatBottom();

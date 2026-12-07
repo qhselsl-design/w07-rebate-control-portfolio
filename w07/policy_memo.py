@@ -83,7 +83,9 @@ def pct(x: float, nd: int = 1, sign: bool = False) -> str:
 
 
 def man(won: float) -> str:
-    """원 → 'n,nnn만원' (1억 이상은 'n.nn억')."""
+    """원 → 'n,nnn만원' (1억 이상은 'n.nn억', 0은 '0원')."""
+    if won == 0:
+        return "0원"
     if abs(round(won / 1e4)) >= 10_000:  # 반올림해서 1억이 되는 금액(99,999,979원)도 억으로
         return f"{won / 1e8:.2f}".rstrip("0").rstrip(".") + "억원"
     return f"{round(won / 1e4):,}만원"

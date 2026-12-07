@@ -158,7 +158,7 @@ def view():
         diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
         goal_choices=GOAL_CHOICES, k=k, qs=_qs(k),
         default_k=is_default(k), gpm_choices=GPM_CHOICES, hold_choices=HOLD_CHOICES, knob_def=KNOBS,
-        eff=month_effect(pol), memo=memo, asks=_ASK.get(fsession.get("sid"), []), draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
+        eff=month_effect(pol), memo=memo, asks=_ASK.get(fsession.get("sid"), []), followups=policy_ask.followups, draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
         options=opts, pct=pct, man=man,
         charts=dict(growth=diag["charts"]["growth"], tiers=diag["charts"]["rate_tiers"], range=diag["charts"]["rate_range"],
                     tornado=[dict(label=x["label"], lo=x["delta_lo"], hi=x["delta_hi"]) for x in sens["rows"]]),
@@ -234,8 +234,11 @@ def _fraud_signals(month: str) -> dict:
         return {"오류": f"month는 {cycle.TEST_MONTHS[0]}~{cycle.TEST_MONTHS[-1]}만 있습니다: {month}"}
     m = cycle.month(month)
     return {"test": m["test"], "train": m["train"], "gasang": m["gasang"], "대리점수": m["total"],
-            "신호2개이상": m["two"], "rows": [{k: r[k] for k in ("id", "name", "n", "idm", "r1", "rate", "r2", "band", "dep")}
-                                           for r in m["rows"]]}
+            "장려율_기준선": f"{m['line']:.2f}%", "신호2개이상": m["two"], "신호1개이상": len(m["rows"]),
+            "rows": [{"id": r["id"], "name": r["name"], "n": r["n"], "식별정보 일치": r["idm"], "장려율 이탈": r["r1"],
+                      "누적 평균 장려율": None if r["rate"] is None else f"{r['rate']:.2f}%",
+                      "한도 근접 2회 이상": r["r2"], "한도 근접 횟수": r["band"], "대납 입금": r["dep"]}
+                     for r in m["rows"]]}
 
 
 @bp.post("/policy/ask")
@@ -252,5 +255,5 @@ def ask():
         hist.insert(0, res)
         del hist[ASK_KEEP:]
     if _wants_json():
-        return jsonify(ok=True, html=render_template("_policy_ask.html", asks=hist, man=man, pct=pct))
+        return jsonify(ok=True, html=render_template("_policy_ask.html", asks=hist, man=man, pct=pct, followups=policy_ask.followups))
     return redirect("/policy#ask")
