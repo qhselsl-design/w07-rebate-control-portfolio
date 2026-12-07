@@ -1082,7 +1082,7 @@ def _settle_card(t: dict, names: dict, narrow: bool = False) -> str:
     gap = T["amount"] - T["policy_amount"]
     lo, hi = T["order_range"]
     tiles = ui.tiles([
-        ("① 청구 장려율", pct(T["rate"]), f"중앙값 {pct(t['median'])} · 정책 C안 {pct(t['policy_rate'], 2)} · 정책보다 {gap:+,}원",
+        ("① 장려율", pct(T["rate"]), f"중앙값 {pct(t['median'])} · 정책 C안 {pct(t['policy_rate'], 2)} · 정책보다 {gap:+,}원",
          "bad" if rate_warn else ""),
         ("② 장려금 후 이익", ui.man(T["contrib"]), f"이익률 {pct(T['contrib'] / T['sales'] if T['sales'] else None)}"
          + (f" · 3% 미만 {margin_warn}곳" if margin_warn else ""), "bad" if margin_warn else "ok"),
@@ -1179,7 +1179,7 @@ def _normal_list(st, S: dict, s, w, lines: list) -> None:
                   '위험 신호는 정황이지 부정 판단이 아닙니다.</div>')
     if t_:
         T = t_["totals"]
-        st.markdown(ui.tiles([("청구 장려율", f'{T["rate"] * 100:.1f}%' if T["rate"] else "-", f'중앙값 {t_["median"] * 100:.1f}% · 정책 C안 {t_["policy_rate"] * 100:.2f}%'),
+        st.markdown(ui.tiles([("장려율", f'{T["rate"] * 100:.1f}%' if T["rate"] else "-", f'중앙값 {t_["median"] * 100:.1f}% · 정책 C안 {t_["policy_rate"] * 100:.2f}%'),
                               ("장려금 후 이익", ui.man(T["contrib"]), f'이익률 {T["contrib"] / T["sales"] * 100:.1f}%' if T["sales"] else "-"),
                               ("30일 초과 보류 예정", ui.man(T["hold"]) if T["hold"] else "없음", f'{T["hold_n"]}곳 · 이체 때 자동'),
                               ("주문 ÷ 실적", "이상 없음" if T["order_ok"] else "확인", "기준선 0.23~0.28", "" if T["order_ok"] else "bad")]))

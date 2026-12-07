@@ -1,7 +1,7 @@
 """영업지원팀 정산 지표 (docs/영업지원팀_정산지표.md §5 '결재 화면에 먼저 넣을 5개', 12/07).
 
 결재자의 질문 다섯 개를 대리점별 숫자로 바꾼다.
-  1 금액이 적정한가     → 청구 장려율, 이번 달 중앙값과의 차이, 정책(C안) 기본 금액과의 차이
+  1 금액이 적정한가     → 장려율(결재 금액 ÷ 판매실적), 이번 달 중앙값과의 차이, 정책(C안) 기본 금액과의 차이
   2 회사에 이익인가     → 장려금 후 공헌이익(원)·이익률 = 실적 × (1 − 원가율) − 장려금
   3 정책 몫 안인가      → 장려금 ÷ 매출총이익 (정책 몫 55.7%)
   4 회수에 문제없나     → 30일 초과 연체 보류 예정액 (화면이 processor.hold_plan으로 넣음, 여기서는 받기만)
@@ -116,7 +116,7 @@ def ai_lines(agency: str, period: str, amount: int) -> list[tuple[str, bool]]:
         return []
     if not r["sales"]:
         return []
-    out = [(f"{agency} 정책(C안) 기본 금액 {r['policy_amount']:,}원 · 청구와 차이 {r['policy_gap']:+,}원", False),
+    out = [(f"{agency} 정책(C안) 기본 금액 {r['policy_amount']:,}원 · 결재 금액과 차이 {r['policy_gap']:+,}원", False),
            (f"{agency} 장려금 후 공헌이익 {r['contrib']:,}원 (이익률 {_pct(r['margin'])}, 장려금÷매출총이익 {_pct(r['share'])})",
             r["margin"] is not None and r["margin"] < MARGIN_MIN)]
     if r["order_ratio"] is not None:
