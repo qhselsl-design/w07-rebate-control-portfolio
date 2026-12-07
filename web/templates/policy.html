@@ -191,7 +191,8 @@
     <form method="get" action="/policy#sens" class="pv-form" style="grid-template-columns:1fr">
       {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
       <div><label for="g-m">목표</label><select class="st-select" id="g-m" name="goal_metric">{% for v, t in goal_choices %}<option value="{{ v }}" {{ 'selected' if v == goal_metric }}>{{ t }}</option>{% endfor %}</select></div>
-      <div><label for="g-v">값</label><input class="st-input" id="g-v" name="goal_value" value="{{ goal_value }}" placeholder="예: 10000 (= 연 1억원)" inputmode="decimal"></div>
+      <div><label for="g-v">값</label><input class="st-input" id="g-v" name="goal_value" value="{{ goal_value }}" placeholder="{{ goal_hints[goal_metric] }}" inputmode="decimal">
+        <div class="pv-note" id="g-range">{{ goal_ranges[goal_metric] }}</div></div>
       <div><button class="st-btn pri">필요한 몫 계산</button></div>
     </form>
     {% if goal %}
@@ -286,6 +287,12 @@
   }
 
   // 탭: 한 번에 한 구역. 보던 탭은 주소 #해시로 기억 (What-If·메모·확정 뒤 다시 그려도 그 탭)
+  (function () {  // 12/07 목표를 바꾸면 예시와 가능한 범위도 바꿈 (값 칸은 비움 — 단위가 달라서)
+    var HINT = {{ goal_hints|tojson }}, RANGE = {{ goal_ranges|tojson }};
+    var m = document.getElementById('g-m'), v = document.getElementById('g-v'), r = document.getElementById('g-range');
+    if (!m || !v || !r) return;
+    m.addEventListener('change', function () { v.placeholder = HINT[m.value] || ''; r.textContent = RANGE[m.value] || ''; v.value = ''; });
+  })();
   var ALIAS = {confirm: 'memo', goal: 'sens'};
   var bar_ = document.getElementById('pv-tabs');
   var btns = bar_ ? [].slice.call(bar_.querySelectorAll('[data-tab]')) : [];

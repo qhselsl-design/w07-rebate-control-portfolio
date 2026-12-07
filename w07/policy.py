@@ -557,6 +557,17 @@ GOAL_RANGES = {"share": (0.0, 1.0), "bonus_rate": (0.0, 0.5), "cap_share": (0.3,
                "response": (0.0, 0.5)}
 
 
+def goal_range(var: str = "share", metric: str = "annual_saving", base: Optional[Policy] = None,
+               data: Optional[dict] = None) -> tuple[float, float]:
+    """목표 역산에서 맞출 수 있는 목표 값의 범위 (var를 허용 범위 양 끝으로 놓았을 때 metric의 최소·최대).
+    예: 회사 몫은 장려금 상한(매출총이익의 cap_share) 때문에 약 35%~100%. 화면이 입력 칸 아래에 보여 준다."""
+    d = _d(data)
+    pol = base or Policy()
+    r_lo, r_hi = GOAL_RANGES[var]
+    ends = [_what_if_raw(d, replace(pol, **{var: v}))[metric] for v in (r_lo, r_hi)]
+    return min(ends), max(ends)
+
+
 def goal_seek(target: float, var: str = "share", metric: str = "annual_saving", base: Optional[Policy] = None,
               lo: Optional[float] = None, hi: Optional[float] = None, data: Optional[dict] = None) -> dict:
     """목표(metric = target)를 맞추는 Policy 값(var)을 찾는다. 범위 안에 답이 없으면 found=False."""

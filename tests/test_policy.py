@@ -146,6 +146,13 @@ class TestWhatIfSensitivityGoal(unittest.TestCase):
         self.assertFalse(g["found"])
         self.assertIn("불가능", g["message"])
 
+    def test_goal_range(self):  # 회사 몫은 장려금 상한(매출총이익의 65%) 때문에 35%가 바닥
+        lo, hi = P.goal_range("share", "company_share")
+        self.assertAlmostEqual(lo, 1 - P.CAP_SHARE, places=2)
+        self.assertAlmostEqual(hi, 1.0, places=6)
+        lo, hi = P.goal_range("share", "annual_saving")
+        self.assertTrue(lo < 0 < 100_000_000 < hi)
+
 
 @unittest.skipUnless(HAVE, "원본 데이터룸(04_원본데이터)이 없음")
 class TestDiagnosis(unittest.TestCase):

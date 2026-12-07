@@ -27,6 +27,29 @@ GPM_CHOICES = [(0.1926, "19.26% (현재 추정)"), (0.178, "17.8% (하한 시나
 HOLD_CHOICES = [(0, "연체가 있으면 모두"), (30, "약정일 지나 30일 초과 (기본)"), (90, "90일 초과")]
 HOLD_DEFAULT = policy.Policy().hold_days  # 30 (12/06 변경)
 GOAL_CHOICES = [("annual_saving", "연 절감 목표 (만원)"), ("company_share", "회사 몫 최소 (%)")]
+GOAL_HINTS = {"annual_saving": "예: 10000 (= 연 1억원)", "company_share": "예: 45 (= 45%)"}
+
+
+def _goal_target(metric: str, raw: str):
+    """12/07 입력 읽기: 쉼표·공백·'%'·'만원'·'원'을 지우고 숫자로. 회사 몫은 45 · 45% · 0.45를 모두 45%로 읽는다
+    (1 이하는 비율로 봄 — 회사 몫은 35% 아래가 불가능해 0.45%와 헷갈릴 일이 없음). 숫자가 아니면 None."""
+    s = raw.replace(",", "").replace(" ", "").replace("만원", "").replace("원", "").replace("%", "").strip()
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    if metric == "annual_saving":
+        return v * 10_000
+    return v if v <= 1 else v / 100
+
+
+def _goal_range_text(metric: str, pol) -> str:
+    """목표마다 맞출 수 있는 범위 문장 (장려금 몫 0~100%를 다 움직였을 때, 나머지는 지금 What-If 값)."""
+    lo, hi = policy.goal_range("share", metric, pol)
+    if metric == "annual_saving":
+        return f"가능한 범위 {lo / 10_000:,.0f}만원 ~ {hi / 10_000:,.0f}만원 (장려금 몫 100% ~ 0%)"
+    return (f"가능한 범위 {lo * 100:.0f}% ~ {hi * 100:.0f}% "
+            f"(장려금 상한이 매출총이익의 {pol.cap_share * 100:.0f}%라 회사 몫은 {lo * 100:.0f}% 아래로 못 내려감)")
 # What-If 조절 칸 (이름, 기본값 %, 최소, 최대, 단계)
 KNOBS = {"share": (55.7, 50.0, 65.0, 0.1), "bonus": (10.0, 5.0, 20.0, 0.5), "cap": (65.0, 55.7, 65.0, 0.1),
          "resp": (0.0, 0.0, 5.0, 0.5)}
@@ -141,14 +164,16 @@ def view():
     goal = None
     gm = request.args.get("goal_metric")
     gv = request.args.get("goal_value", "").replace(",", "").strip()
+    goal_ranges = {m_: _goal_range_text(m_, pol) for m_, _ in GOAL_CHOICES}  # 12/07 입력 칸 아래 '가능한 범위'
     if gm in dict(GOAL_CHOICES) and gv:
-        try:
-            v = float(gv)
-            target = v * 10_000 if gm == "annual_saving" else v / 100
+        target = _goal_target(gm, gv)
+        if target is None:
+            goal = dict(found=False, message=f"숫자를 넣어 주세요 · {goal_ranges[gm]}", input=gv)
+        else:
             goal = policy.goal_seek(target, var="share", metric=gm, base=pol)
-            goal["input"] = v
-        except ValueError:
-            goal = dict(found=False, message="숫자를 넣어 주세요", input=gv)
+            goal["input"] = gv
+            if not goal["found"]:
+                goal["message"] = f"이 목표는 맞출 수 없습니다 · {goal_ranges[gm]}"
     memo = _MEMO.get(fsession.get("sid"))
     draft = fsession.get("policy_draft")
     msg = fsession.pop("policy_msg", None)
@@ -156,7 +181,7 @@ def view():
     return render_template(
         "policy.html", top=TOP, subs=None, sub=None, stage=STAGE, stages=shell.STAGES, view="policy:" + _qs(k), missing=False,
         diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
-        goal_choices=GOAL_CHOICES, k=k, qs=_qs(k),
+        goal_choices=GOAL_CHOICES, goal_ranges=goal_ranges, goal_hints=GOAL_HINTS, k=k, qs=_qs(k),
         default_k=is_default(k), gpm_choices=GPM_CHOICES, hold_choices=HOLD_CHOICES, knob_def=KNOBS,
         eff=month_effect(pol), memo=memo, asks=_ASK.get(fsession.get("sid"), []), followups=policy_ask.followups, draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
         options=opts, pct=pct, man=man,

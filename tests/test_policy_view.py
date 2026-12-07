@@ -93,6 +93,15 @@ class TestPage(unittest.TestCase):
         self.assertIn("필요한 장려금 몫", html)
         self.assertIn("확정 (경영진만)", html)  # 다른 역할은 단추가 잠김
 
+    def test_goal_company_share_inputs(self):  # 12/07 45 · 45% · 0.45 모두 45%, 안 되는 값은 가능한 범위를 알려 줌
+        c = self._client("경영진")
+        for v in ("45", "45%", "0.45"):
+            html = c.get("/policy", query_string={"goal_metric": "company_share", "goal_value": v}).get_data(as_text=True)
+            self.assertIn("필요한 장려금 몫 54.84%", html, v)
+        html = c.get("/policy", query_string={"goal_metric": "company_share", "goal_value": "30"}).get_data(as_text=True)
+        self.assertIn("가능한 범위 35% ~ 100%", html)
+        self.assertIn("이 목표는 맞출 수 없습니다", html)
+
     def test_confirm_only_exec(self):
         n0 = sum(1 for _ in open(config.SESSION_FILE, encoding="utf-8")) if config.SESSION_FILE.exists() else 0
         c = self._client("영업지원팀")
