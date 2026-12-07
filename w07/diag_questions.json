@@ -1,0 +1,36 @@
+{
+  "_설명": "경영진 질문표 설정 (docs/경영진질문표_초안_20261207.md v1.1). 질문을 추가·삭제·우선순위 변경할 때 이 파일만 고친다. calc는 w07/diag_engine.py CALCS에 등록된 계산 이름. 새 계산이 필요하면 엔진에 함수를 추가하고 승인 후 여기에 연결한다(③ 규칙 키우기).",
+  "judge": {
+    "_설명": "판정 기준 [예시값 — 경영진(M1) 승인 전]. 설정표 §7",
+    "rare": 0.05,
+    "amount_ratio": 0.01,
+    "outlier_z": 3.5,
+    "draws": 2000,
+    "seed": 7,
+    "small_group": 10
+  },
+  "questions": [
+    {"id": "Q1-1", "area": "이익", "q": "대리점 채널은 장려금 후에도 이익이 남는가? (채널 전체 금액 · 대리점별)", "calc": "channel_profit", "priority": "상", "decision": "기본율 방식·수준(P1·P2), 1곳 상한(P5), 채널 유지 판단"},
+    {"id": "Q1-2", "area": "이익", "q": "원가 흐름이 바뀌고 있는가? 원인은 무엇인가?", "calc": "cost_trend", "priority": "상", "decision": "이익 연동 기본율 유지 또는 전환(P1)"},
+    {"id": "Q1-3", "area": "이익", "q": "원가 상승을 누가 떠안는가?", "calc": "cost_passthrough", "priority": "중", "decision": "이익 연동 근거 강화"},
+    {"id": "Q2-1", "area": "성장", "q": "대리점 실적이 계절·시장만큼 크는가?", "calc": "growth", "priority": "상", "decision": "성장 가산 여부·기준(P3·P4)"},
+    {"id": "Q2-2", "area": "성장", "q": "장려금을 더 주면 실적이 느는가?", "calc": "rate_response", "priority": "중", "decision": "성장 가산 크기, 가산 총액 상한(P6)"},
+    {"id": "Q2-3", "area": "성장", "q": "격차 중 장려금으로 못 푸는 부분은?", "calc": "mix_gap", "priority": "중", "decision": "장려금 밖 과제로 분리 (제품 구성)"},
+    {"id": "Q3-1", "area": "공정", "q": "장려율이 대리점 사이에 일관적인가?", "calc": "rate_spread", "priority": "중", "decision": "정해진 식 도입(P1)"},
+    {"id": "Q3-2", "area": "공정", "q": "관련자 묶음의 장려율·이익률이 다른 곳과 다른가?", "calc": "related_group", "priority": "중", "decision": "판정 단위 = 관련자 그룹(P7)"},
+    {"id": "Q3-3", "area": "공정", "q": "장려금이 소수에 몰리는가?", "calc": "rebate_concentration", "priority": "중", "decision": "1곳 상한(P5)"},
+    {"id": "Q4-1", "area": "회수·자금", "q": "연체 대리점에 장려금이 나가는가?", "calc": "hold_overdue", "priority": "상", "decision": "연체 보류(P8)"},
+    {"id": "Q4-2", "area": "회수·자금", "q": "대리점 연체가 회사 평균보다 나쁜가?", "calc": "overdue_vs_direct", "priority": "중", "decision": "보류 기준 일수"},
+    {"id": "Q4-3", "area": "회수·자금", "q": "연체가 소수에 몰려 있는가?", "calc": "overdue_concentration", "priority": "중", "decision": "개별 관리 대상 지정"},
+    {"id": "Q4-4", "area": "회수·자금", "q": "장려금 지급이 자금 흐름에 부담인가?", "calc": "cash_burden", "priority": "중", "decision": "지급 시기 조정"},
+    {"id": "Q5-1", "area": "통제", "q": "승인된 건만 지급됐는가?", "calc": "approval_pay", "priority": "중", "decision": "지급 차단 규칙"},
+    {"id": "Q5-2", "area": "통제", "q": "승인 권한이 분리돼 있는가?", "calc": "approver_split", "priority": "상", "decision": "승인 분리 (추가 장치)"},
+    {"id": "Q5-3", "area": "통제", "q": "대상이 아닌 곳에 지급됐는가?", "calc": "eligible_pay", "priority": "중", "decision": "지급 차단 규칙"},
+    {"id": "Q5-4", "area": "통제", "q": "결재액이 정책 시뮬레이션(C안) 계산액과 얼마나 다른가?", "calc": "policy_gap", "priority": "중", "decision": "차이 사유 기록 의무"},
+    {"id": "Q6-1", "area": "데이터 신뢰", "q": "장려금 실적이 주문 기록과 맞는가?", "calc": "order_ratio_loo", "priority": "중", "decision": "실적 확인 요청"},
+    {"id": "Q6-2", "area": "데이터 신뢰", "q": "실적이 들쭉날쭉한 곳이 있는가?", "calc": "volatility", "priority": "중", "decision": "확인 대상 지정 (M6)"},
+    {"id": "Q7-1", "area": "부서 간 연결", "q": "장려금 실적에 대응하는 출고가 있는가?", "calc": "shipment_link", "priority": "상", "decision": "현업 질문 → 연결 키 마련"},
+    {"id": "Q7-2", "area": "부서 간 연결", "q": "입금 계좌가 마스터와 같은가?", "calc": "deposit_account", "priority": "중", "decision": "확인 요청 (M6)"},
+    {"id": "Q7-3", "area": "부서 간 연결", "q": "장려금이 손익 어디에 잡히는가?", "calc": "rebate_vs_opex", "priority": "중", "decision": "이익률 진단 방식"}
+  ]
+}
