@@ -35,8 +35,8 @@ def _metric_html(aid: str, ctx: dict) -> str:
         body += ('<div class="w-tiles" style="grid-template-columns:repeat(3,1fr)">'
                  + cell("① 장려율", pct(r["rate"]), f'중앙값 대비 {r["rate_gap"] * 100:+.1f}%p · 정책보다 {r["policy_gap"]:+,}원'
                         if r["rate_gap"] is not None and r["policy_gap"] is not None else "-", "장려율" in warn)
-                 + cell("② 장려금 후 이익", f'{r["contrib"]:,}원' if r["contrib"] is not None else "-", f'이익률 {pct(r["margin"])}', "이익" in warn)
-                 + cell("③ ÷ 매출총이익", pct(r["share"]), "정책 몫 55.7%", False)
+                 + cell("② 장려금 후 이익", f'{r["contrib"]:,}원' if r["contrib"] is not None else "-", f'이익률 {pct(r["margin"])} · 추정', "이익" in warn)
+                 + cell("③ ÷ 매출총이익", pct(r["share"]), "정책 몫 55.7% · 추정", False)
                  + cell("④ 30일 초과 보류", f'{r["hold"]:,}원' if r["hold"] else "없음", "이체 때 자동", False)
                  + cell("⑤ 주문 ÷ 실적", "-" if r["order_ratio"] is None else f'{r["order_ratio"]:.2f}', "기준선 0.23~0.28", "실적 신뢰" in warn)
                  + '</div>')
@@ -45,7 +45,7 @@ def _metric_html(aid: str, ctx: dict) -> str:
                  + " ".join(f'<span class="w-chip w-yel">{_e(x)}</span>' for x in sig)
                  + f' <span class="w-small">· 신호 {len(sig)}개 (2개 이상이면 의심 후보) · 정황이지 부정 판단 아님</span></div>')
     return (f'<div class="w-card" style="margin-top:8px"><div class="w-card-hd"><b>정산 지표 · 부정 진단 신호</b>'
-            f'<span class="w-small">경고 기준은 예시값 · 확인할 거리</span></div>{body}</div>')
+            f'<span class="w-small">경고 기준은 예시값 · 확인할 거리 · 이익·원가율은 주문 표본 기준 추정</span></div>{body}</div>')
 
 
 def _state(S: dict, wid: str) -> dict:

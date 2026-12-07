@@ -91,8 +91,8 @@
 <div class="pv-grid pv-g5">
   {% for c in diag.cards %}
   <div class="pv-card{{ ' pv-red' if c.key == 'g01' }}"><h4>{{ c.title }}</h4><div class="pv-big">{{ c.headline }}</div>
-    {% if c.key == "burden" %}<div class="pv-note">반기 장려금 {{ man(diag.burden.rebate) }} ÷ 매출총이익 {{ man(diag.burden.gross_profit) }}. {{ diag.burden.note }}</div>
-    {% elif c.key == "growth" %}<div class="pv-note">G-01 제외 {{ pct(diag.growth.channel_ex_g01, 1, True) }}/년 · 회사 같은 제품 {{ pct(diag.growth.company_same_products, 1, True) }}/년</div>
+    {% if c.key == "burden" %}<div class="pv-note">반기 장려금 {{ man(diag.burden.rebate) }} ÷ 매출총이익 {{ man(diag.burden.gross_profit) }}. {{ diag.burden.note }}<br>{{ diag.burden.estimate_note }}</div>
+    {% elif c.key == "growth" %}<div class="pv-note">G-01 제외 {{ pct(diag.growth.channel_ex_g01, 1, True) }}/년 · 회사 같은 제품 {{ pct(diag.growth.company_same_products, 1, True) }}/년<br>시장: 대리점 제품 구성 {{ pct(diag.growth.market, 1, True) }} vs 회사 전체 구성 {{ pct(diag.growth.market_company_mix, 1, True) }} → 차이 {{ pct(diag.growth.mix_effect, 1, True) }}p는 취급 제품 구성 탓(장려금으로 해결 못 함) · {{ diag.growth.estimate_note }}</div>
     {% elif c.key == "relation" %}{% set cs = diag.relation.more_sold_less_paid %}<div class="pv-note">{% if cs %}{{ cs.agency }}: {{ cs.month_b[5:]|int }}월에 더 팔고 장려금 {{ pct(-cs.rebate_change) }} 덜 받음. {% endif %}월 장려율 폭 중앙값 {{ pct(diag.relation.monthly_spread_median) }}p</div>
     {% elif c.key == "g01" %}<div class="pv-note">정황이며 부정 확정이 아닙니다 — <b>소명 필요</b>. 반기 장려율 {{ pct(diag.g01.rate) }}, 평균보다 {{ man(diag.g01.excess_vs_avg) }} 더 받음, 최대 연체 {{ diag.g01.max_overdue_days }}일</div>
     {% elif c.key == "overdue" %}<div class="pv-note">장기 연체(90일 초과) 잔액 {{ man(diag.overdue.total) }} · 연체는 장려율이 아니라 보류(30일 초과)로 따로 통제</div>{% endif %}
@@ -102,7 +102,7 @@
 
 <div class="pv-grid pv-g3" style="margin-top:14px">
   <div class="pv-card"><div class="pv-msg">대리점 채널만 시장보다 뒤처집니다</div><div class="pv-chart"><canvas id="ch-growth"></canvas></div>
-    <div class="pv-note">연 성장률. 회색 = 시장·회사, 파랑 = 대리점</div></div>
+    <div class="pv-note">연 성장률. 회색 = 시장·회사, 파랑 = 대리점 · 대리점 제품 구성은 주문 표본 기준 추정</div></div>
   <div class="pv-card"><div class="pv-msg">장려율을 더 줘도 실적이 늘지 않습니다</div><div class="pv-chart"><canvas id="ch-tiers"></canvas></div>
     <div class="pv-note">장려율 구간별 평균 월 실적 추세(%/월). G-01 제외 37곳을 4구간으로 나눔, 빨강 = G-01</div></div>
   <div class="pv-card"><div class="pv-msg">G-01 장려율은 다른 대리점과 겹치지 않습니다</div><div class="pv-chart"><canvas id="ch-range"></canvas></div>

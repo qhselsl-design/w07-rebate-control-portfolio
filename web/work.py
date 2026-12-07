@@ -1085,8 +1085,8 @@ def _settle_card(t: dict, names: dict, narrow: bool = False) -> str:
         ("① 장려율", pct(T["rate"]), f"중앙값 {pct(t['median'])} · 정책 C안 {pct(t['policy_rate'], 2)} · 정책보다 {gap:+,}원",
          "bad" if rate_warn else ""),
         ("② 장려금 후 이익", ui.man(T["contrib"]), f"이익률 {pct(T['contrib'] / T['sales'] if T['sales'] else None)}"
-         + (f" · 3% 미만 {margin_warn}곳" if margin_warn else ""), "bad" if margin_warn else "ok"),
-        ("③ 장려금 ÷ 매출총이익", pct(T["share"]), f"정책 몫 {pct(t['share_cap'])} 넘는 곳 {T['over_share']}곳 (현행 재량 지급)",
+         + (f" · 3% 미만 {margin_warn}곳" if margin_warn else "") + " · 추정", "bad" if margin_warn else "ok"),
+        ("③ 장려금 ÷ 매출총이익", pct(T["share"]), f"정책 몫 {pct(t['share_cap'])} 넘는 곳 {T['over_share']}곳 (현행 재량 지급) · 추정",
          "warn" if T["over_share"] else "ok"),
         ("④ 30일 초과 연체 보류", ui.man(T["hold"]) if T["hold"] else "없음",
          f"{T['hold_n']}곳 · 이체 때 자동 · 완납 시 다음 정산" if T["hold"] else "보류 대상 없음", ""),
@@ -1121,7 +1121,7 @@ def _settle_card(t: dict, names: dict, narrow: bool = False) -> str:
     if rest:
         body += (f'<details style="margin-top:8px;color:#667085"><summary>나머지 {len(rest)}곳 지표 (기준 안) ▸</summary>'
                  f'<div style="overflow-x:auto"><table class="v-tbl">{head}{"".join(row(r, False) for r in rest)}</table></div></details>')
-    return ui.card("정산 지표", "영업지원팀 · 금액 적정 · 이익 · 정책 몫 · 회수 · 실적 신뢰 · 원가율은 주문 제품 구성으로 추정", body)
+    return ui.card("정산 지표", "영업지원팀 · 금액 적정 · 이익 · 정책 몫 · 회수 · 실적 신뢰 · 원가율·이익은 주문 표본 기준 추정(대리점 실적에 제품 구분 없음)", body)
 
 
 def _df(st, rows: list[dict], height: int | None = None) -> None:
@@ -1180,7 +1180,7 @@ def _normal_list(st, S: dict, s, w, lines: list) -> None:
     if t_:
         T = t_["totals"]
         st.markdown(ui.tiles([("장려율", f'{T["rate"] * 100:.1f}%' if T["rate"] else "-", f'중앙값 {t_["median"] * 100:.1f}% · 정책 C안 {t_["policy_rate"] * 100:.2f}%'),
-                              ("장려금 후 이익", ui.man(T["contrib"]), f'이익률 {T["contrib"] / T["sales"] * 100:.1f}%' if T["sales"] else "-"),
+                              ("장려금 후 이익", ui.man(T["contrib"]), f'이익률 {T["contrib"] / T["sales"] * 100:.1f}% · 추정' if T["sales"] else "-"),
                               ("30일 초과 보류 예정", ui.man(T["hold"]) if T["hold"] else "없음", f'{T["hold_n"]}곳 · 이체 때 자동'),
                               ("주문 ÷ 실적", "이상 없음" if T["order_ok"] else "확인", "기준선 0.23~0.28", "" if T["order_ok"] else "bad")]))
     done = 0

@@ -191,7 +191,12 @@ class TestDiagnosis(unittest.TestCase):
 
     def test_charts(self):
         c = self.d["charts"]
-        self.assertEqual(len(c["growth"]), 4)
+        self.assertEqual(len(c["growth"]), 5)  # 12/07: 회사 전체 구성 시장 막대 추가
+        g = self.d["growth"]
+        self.assertAlmostEqual(g["market_company_mix"], 0.0606, places=4)  # 제품 매출 비중 × 시장 성장
+        self.assertAlmostEqual(g["mix_effect"], -0.0271, places=4)  # 대리점 취급 제품 구성 탓
+        self.assertIn("주문 표본 기준 추정", g["estimate_note"])
+        self.assertIn("주문 표본 기준 추정", self.d["burden"]["estimate_note"])
         tiers = [round(t["trend_per_month"] * 100, 2) for t in c["rate_tiers"]]
         self.assertEqual(tiers[:4], [-0.13, 0.19, 0.38, -1.53])
         self.assertEqual(round(tiers[4], 1), -3.2)

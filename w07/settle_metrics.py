@@ -26,6 +26,7 @@ MARGIN_MIN = 0.03        # [예시값] 장려금 후 이익률 3% 미만이면 �
 ORDER_BAND = (0.20, 0.31)  # [예시값] 주문 ÷ 실적 기준선 0.23~0.28에서 크게 벗어나면 경고 (지금 40곳 모두 안)
 ORDER_FROM, ORDER_TO = "2024-07-01", "2026-06-30"  # 주문 2년 = 반기 4개
 SHARE = policy.SHARE     # 정책 몫 55.7%
+EST = policy.EST_NOTE    # 원가율·이익은 주문 표본 기준 추정 (화면 표시용)
 
 
 def available() -> bool:
@@ -117,7 +118,7 @@ def ai_lines(agency: str, period: str, amount: int) -> list[tuple[str, bool]]:
     if not r["sales"]:
         return []
     out = [(f"{agency} 정책(C안) 기본 금액 {r['policy_amount']:,}원 · 결재 금액과 차이 {r['policy_gap']:+,}원", False),
-           (f"{agency} 장려금 후 공헌이익 {r['contrib']:,}원 (이익률 {_pct(r['margin'])}, 장려금÷매출총이익 {_pct(r['share'])})",
+           (f"{agency} 장려금 후 공헌이익 {r['contrib']:,}원 (이익률 {_pct(r['margin'])}, 장려금÷매출총이익 {_pct(r['share'])}, 원가율은 추정값)",
             r["margin"] is not None and r["margin"] < MARGIN_MIN)]
     if r["order_ratio"] is not None:
         out.append((f"{agency} 2년 주문(반기 평균)÷1~6월 실적 {r['order_ratio']:.2f} (기준선 0.23~0.28)",

@@ -42,6 +42,8 @@ MARKET_Q = 1.0383       # 분기 시장 성장 0.83% + 여유 3%p
 BONUS_RATE = 0.10       # 성장 가산율
 CAP_SHARE = 0.65        # 판정단위 기본 + 가산 ≤ 매출총이익(채널 이익률 기준)의 65%
 BONUS_POOL_CAP = 0.03   # 가산 총액 ≤ 그 분기 기본 장려금 총액의 3%
+# 12/07: 대리점 실적은 장려금 파일의 총액뿐(제품 구분 없음, 출고 기록 없음) → 제품 구성·원가율·매출총이익은 주문 표본(601건)으로 추정
+EST_NOTE = "주문 표본 기준 추정"
 
 G01 = "G-01"
 
@@ -187,13 +189,14 @@ def load_data(root: Optional[str] = None) -> dict:
         (r["agency_id"], int(r["amount_krw"]), int(r["outstanding_krw"]), int(r["aging_days"])) for r in _rows(rt, "ar"))
 
     market = {r["product_id"]: float(r["market_growth_pct"]) / 100 for r in _rows(rt, "product")}
+    prod_share = {r["product_id"]: float(r["revenue_share_pct"]) / 100 for r in _rows(rt, "product")}  # 회사 전체 매출 비중
 
     S = {a: sum(sales[a].values()) for a in agencies}
     R = {a: sum(rebate[a].values()) for a in agencies}
     GP = {a: S[a] * (1 - agency_cogs[a]) for a in agencies}
     return dict(agencies=agencies, sales=sales, rebate=rebate, agency_cogs=agency_cogs, all_mix=dict(all_mix),
                 rev_h=rev_h, cogs_h=cogs_h, unit_of=unit_of, group_members=group_members,
-                ar_amt=ar_amt, ar_out=ar_out, ar_long=ar_long, ar_maxage=ar_maxage, ar_due=ar_due, market=market,
+                ar_amt=ar_amt, ar_out=ar_out, ar_long=ar_long, ar_maxage=ar_maxage, ar_due=ar_due, market=market, prod_share=prod_share,
                 S=S, R=R, GP=GP, tot_s=sum(S.values()), tot_r=sum(R.values()), tot_gp=sum(GP.values()))
 
 
@@ -618,17 +621,21 @@ def diagnosis(data: Optional[dict] = None) -> dict:
                   gpm_now=g_now, gpm_outlook=g27, slope_per_half=out["slope_per_half"], r2=out["r2"],
                   current_rate=r0, rebate=_won(d["tot_r"]), gross_profit=_won(d["tot_gp"]),
                   fixed_company_margin_outlook=g27 - r0, linked_company_margin_outlook=g27 * (1 - SHARE),
-                  halves=halves, note=out["note"])
+                  halves=halves, note=out["note"],
+                  estimate_note=f"매출총이익 = 실적 × (1 − 대리점 주문 제품 구성 가중 원가율) · {EST_NOTE}")
 
     # 2) 성장: 시장 vs 회사 같은 제품 vs 채널
     mix, tot_mix = d["all_mix"], sum(d["all_mix"].values())
     market = sum(v / tot_mix * d["market"][p] for p, v in mix.items())
+    market_co = sum(w * d["market"][p] for p, w in d["prod_share"].items())  # 회사 전체 제품 구성이면
     same = sum(d["rev_h"]["2026H1"][p] for p in mix) / sum(d["rev_h"]["2025H1"][p] for p in mix) - 1
     same_w = sum(v / tot_mix * (d["rev_h"]["2026H1"][p] / d["rev_h"]["2025H1"][p] - 1) for p, v in mix.items())
     ch, ch_x, ch_g = _trend(d, A) * 12, _trend(d, oth) * 12, _trend(d, g01) * 12
     growth = dict(market=market, company_same_products=same, company_same_products_weighted=same_w,
                   channel=ch, channel_ex_g01=ch_x, g01=ch_g, gap=ch - market,
-                  note="시장 = 제품군 시장 성장률(m_product_cv) × 대리점 주문 구성, 채널 = 1~6월 추세 연 환산")
+                  market_company_mix=market_co, mix_effect=market - market_co,
+                  note="시장 = 제품군 시장 성장률(m_product_cv) × 대리점 주문 구성, 채널 = 1~6월 추세 연 환산",
+                  estimate_note=f"대리점 제품 구성은 {EST_NOTE} (대리점 실적에는 제품 구분이 없음)")
 
     # 3) 장려율과 실적 (tools/rebate_policy_sim.rate_sales_check와 같은 정의)
     rate = {a: [d["rebate"][a][ym] / d["sales"][a][ym] for ym in P] for a in A}
@@ -681,7 +688,8 @@ def diagnosis(data: Optional[dict] = None) -> dict:
                    top=[dict(unit=u, amount=_won(v), share=v / tot_long) for v, u in top[:10]])
 
     # 그래프 ① 연 성장률 4막대
-    chart_growth = [dict(label="제품군 시장", value=market, color="gray"),
+    chart_growth = [dict(label="시장 (회사 전체 구성)", value=market_co, color="gray"),
+                    dict(label="시장 (대리점 제품 구성)", value=market, color="gray"),
                     dict(label="회사 같은 제품", value=same, color="gray"),
                     dict(label="대리점 (G-01 제외)", value=ch_x, color="blue"),
                     dict(label="대리점 전체", value=ch, color="blue")]
