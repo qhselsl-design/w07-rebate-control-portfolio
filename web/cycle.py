@@ -90,3 +90,65 @@ def month_rs(test: str, rs: dict) -> dict:
     rows.sort(key=lambda r: (not r["hit"], -r["n"], r["id"]))
     return {"total": len(master), "test": test, "train": f"{int(res['train'][0][5:])}~{int(res['train'][-1][5:])}월",
             "rules": rules, "rows": rows, "gasang": test > REAL_LAST, "min": rs["combine"]["min_signals"]}
+
+
+# ------------------------------------------------------------------ 12/07 확정 지급 기준 (docs/동적구조_설계.md §3)
+def confirmed_policy() -> dict:
+    """5 정책 선택에서 가장 최근에 확정한 지급 기준. 없으면 현행(재량) = 첫 바퀴."""
+    from w07 import policy_spec as PS
+
+    from . import state
+    pc = state.store().processor.policy
+    if not pc:
+        return {"confirmed": False, "label": "현행(재량)", "say": PS.describe(PS.SPEC_A),
+                "note": "5 정책 선택에서 확정한 기준이 없어 현행 기준으로 봅니다"}
+    return {"confirmed": True, "version": pc["version"], "label": pc["spec"]["label"], "say": PS.describe(pc["spec"]),
+            "by": pc["by"], "on": pc["on"], "event_id": pc["event_id"], "spec": pc["spec"]}
+
+
+def hole_view() -> dict:
+    """2 규칙 검증 (동적 구조 5단계): 확정 정책의 구멍 · 현행 대비 빠지는 신호와 새 구멍 · 구멍마다 흔적 규칙 후보와 채점 · 채택.
+    계산은 확정 직후 뒤에서 시작하고(약 30초) 저장한다. 아직이면 ready=False."""
+    from w07 import hole_rules as HR
+    from w07 import policy_spec as PS
+
+    from . import state
+    pc = confirmed_policy()
+    spec = pc.get("spec") or PS.SPEC_A
+    pol = pc.get("version", "현행")
+    cur = HR.ensure(spec)
+    base = cur if not pc["confirmed"] else HR.ensure(PS.SPEC_A)
+    hr = state.store().processor.hole_rules
+    adopted = hr["rules"] if hr and hr["policy"] == pol else {}
+    out = {"ready": cur is not None and base is not None, "policy": pol, "pc": pc, "adopted": adopted,
+           "version": (hr or {}).get("version") if adopted else None}
+    if out["ready"]:
+        out["cur"] = cur
+        out["cmp"] = HR.compare(base, cur) if pc["confirmed"] else None
+    return out
+
+
+def hole_item(key: str, i: int) -> dict | None:
+    """채택 단추가 보낸 (구멍, 후보 순번)을 저장된 계산 결과에서 찾아 채택 항목으로."""
+    v = hole_view()
+    if not v["ready"]:
+        return None
+    cands = v["cur"]["cands"].get(key) or []
+    if not 0 <= i < len(cands):
+        return None
+    c = cands[i]
+    name = next(r["name"] for r in v["cur"]["rows"] if r["key"] == key)
+    return {"hole": key, "hole_name": name, "rule": c["rule"], "lines": c["lines"], "bounds": v["cur"]["bounds"],
+            "say": c["say"], "score": {k: c[k] for k in ("caught", "n", "share", "left", "wrong", "g01", "hits")},
+            "spec_key": v["cur"]["key"]}
+
+
+def hole_hits() -> dict:
+    """1 부정 진단용: 채택한 흔적 규칙을 1~6월 실제 데이터(6월 말)에 돌린 결과. 대리점 → 켜진 구멍 이름."""
+    from w07 import hole_rules as HR
+    v = hole_view()
+    if not v["adopted"]:
+        return {"rows": {}, "rules": [], "version": None, "policy": v["policy"], "label": v["pc"]["label"]}
+    items = list(v["adopted"].values())
+    return {"rows": HR.run_adopted(items), "rules": items, "version": v["version"], "policy": v["policy"],
+            "label": v["pc"]["label"]}

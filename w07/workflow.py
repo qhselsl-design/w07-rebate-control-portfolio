@@ -233,6 +233,8 @@ class Processor:
         self.cleared: set[str] = set()  # 관계 해소가 확인된 정정 사건 (그룹에서 빠짐)
         self.acknowledged: set[str] = set()  # 변경 사유만 확인된 정정 사건 (보류 해제, 합산 유지)
         self.rule_set: Optional[dict] = None  # 12/07 채택된 부정 정황 규칙 묶음 (없으면 RS-001 고정 규칙)
+        self.policy: Optional[dict] = None  # 12/07 경영진이 확정한 지급 기준 조합식 (없으면 현행 재량 = 첫 바퀴)
+        self.hole_rules: Optional[dict] = None  # 12/07 확정 정책의 구멍마다 채택한 흔적 규칙 {version, policy, rules: {구멍: 항목}}
         self.result: Optional[engine.EvaluationResult] = None
         self.pending_opinion: Optional[str] = None  # C19 검사 결과를 기록 단계로 넘김
         self.pending_c19: Optional[dict] = None
@@ -279,6 +281,8 @@ class Processor:
                 EventType.은행회신: self._bank,
                 EventType.날짜진행: self._advance,
                 EventType.기준채택: self._adopt_rules,
+                EventType.정책확정: self._confirm_policy,
+                EventType.흔적규칙채택: self._adopt_hole_rule,
             }[et]
             handler(ev)
             self._resume_held()
@@ -569,6 +573,52 @@ class Processor:
         self.s.audit(Actor.사람, p.get("by", ""), "기준 채택", "규칙 묶음", rs["version"], before, rs["version"], "M1",
                      " · ".join(x for x in (ev.reason, p.get("summary", ""), p.get("basis", "")) if x))
         self._apply_rules(prev, rs)
+
+    def _confirm_policy(self, ev: Event) -> None:
+        """12/07 5 정책 선택: 경영진이 지급 기준을 확정한다 (AI는 비교·추천, 결정은 경영진 M1).
+        기준은 조합식(w07/policy_spec.py)으로 남겨 2 규칙 검증이 읽는다 (docs/동적구조_설계.md §3 ④).
+        지금 회차의 지급 판정(engine.evaluate)과 송금 계산은 바꾸지 않는다 — '다음 정산부터 적용 예정'."""
+        from . import policy_spec
+        p = ev.payload
+        try:
+            spec = policy_spec.check(json.loads(p["spec"]))
+        except (KeyError, ValueError, TypeError) as e:  # SpecError는 ValueError
+            raise WorkflowError(f"{ev.event_id}: 정책 조합식이 올바르지 않습니다 — {e}") from None
+        before = (self.policy or {}).get("version")
+        n = int(before.split("-")[1]) + 1 if before else 1
+        self.policy = {"version": f"PC-{n:03d}", "spec": spec, "key": p.get("key", ""), "by": p.get("by", ""),
+                       "on": self.today.isoformat(), "event_id": ev.event_id, "follows_ai": p.get("follows_ai", "")}
+        self.s.audit(Actor.사람, p.get("by", ""), "정책 확정", "지급 기준", self.policy["version"], before or "현행(재량)",
+                     f"{self.policy['version']} {spec['label']}", "M1",
+                     " · ".join(x for x in (ev.reason, policy_spec.describe(spec)) if x))
+
+    def _adopt_hole_rule(self, ev: Event) -> None:
+        """12/07 2 규칙 검증 (동적 구조 5단계): 확정 정책의 구멍 하나에 흔적 규칙 후보 하나를 채택한다.
+        후보·채점은 코드(w07/hole_rules.py), 결정은 마스터관리담당(M1~M4). 같은 구멍에 다시 채택하면 바꾼다.
+        정책이 바뀌면(정책 버전이 다르면) 앞 정책에서 채택한 흔적 규칙은 버리고 새로 시작한다.
+        지급 판정은 바꾸지 않는다 — 1 부정 진단에 '다음 정산부터 볼 신호'로 보인다."""
+        from . import hole_rules
+        p = ev.payload
+        try:
+            item = json.loads(p["item"])
+            hole_rules.check(item["rule"])
+            key, pol = item["hole"], p["policy"]
+        except (KeyError, ValueError, TypeError) as e:  # RuleError는 ValueError
+            raise WorkflowError(f"{ev.event_id}: 흔적 규칙이 올바르지 않습니다 — {e}") from None
+        now = (self.policy or {}).get("version", "현행")
+        if pol != now:
+            raise WorkflowError(f"{ev.event_id}: 지금 적용 지급 기준({now})이 아닌 기준({pol})의 규칙입니다")
+        cur = self.hole_rules if self.hole_rules and self.hole_rules["policy"] == pol else {"policy": pol, "rules": {}}
+        before = (self.hole_rules or {}).get("version")
+        n = int(before.split("-")[1]) + 1 if before else 1
+        prev = cur["rules"].get(key)
+        cur = {"policy": pol, "rules": dict(cur["rules"], **{key: dict(item, by=p.get("by", ""), on=self.today.isoformat(),
+                                                                        event_id=ev.event_id)}),
+               "version": f"HR-{n:03d}"}
+        self.hole_rules = cur
+        self.s.audit(Actor.사람, p.get("by", ""), "흔적 규칙 채택", "구멍", f"{pol} {key}",
+                     (prev or {}).get("say"), item.get("say", ""), "M1",
+                     " · ".join(x for x in (ev.reason, cur["version"], p.get("summary", "")) if x))
 
     def _apply_rules(self, prev: dict, rs: dict) -> None:
         """채택 직후 이번 회차(장려금이 있는 마지막 달)에 새 묶음을 다시 돌려, 새로 의심 후보가 된 대리점마다

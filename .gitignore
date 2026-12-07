@@ -18,3 +18,6 @@ data/ai_cache/
 
 # 소명 증빙 첨부 파일 보관함 (시연 중 올린 파일)
 data/attachments/
+
+# 2 규칙 검증 구멍·흔적 규칙 계산 저장 (확정 정책 조합식마다, 다시 계산 가능)
+data/hole_cache/

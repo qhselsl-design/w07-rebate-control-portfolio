@@ -501,7 +501,7 @@ def diag():
     from . import cycle
     rs = cycle.adopted()
     m = cycle.month_rs(cycle.REAL_LAST, rs)
-    return page("diag.html", None, stage="1 부정 진단", m=m, rs=rs, overdue=cycle.overdue(),
+    return page("diag.html", None, stage="1 부정 진단", m=m, rs=rs, overdue=cycle.overdue(), hh=cycle.hole_hits(),
                 work=_work_of({r["id"] for r in m["rows"] if r["hit"]}))
 
 
@@ -527,7 +527,32 @@ def rules():
     r1 = next((r for r in rs["rules"] if r["id"] == "R1"), {})
     now_line = r1.get("threshold", {}).get("fixed")
     return page("rules.html", None, stage="2 규칙 검증", rs=rs, t=t, months=cycle.TEST_MONTHS, line=line, now_line=now_line,
-                m=cycle.month_rs(t, cand), score=rules_spec.score(cand), can_adopt=role() == config.TEAM_MASTER)
+                m=cycle.month_rs(t, cand), score=rules_spec.score(cand), can_adopt=role() == config.TEAM_MASTER,
+                pc=cycle.confirmed_policy(), hv=cycle.hole_view())
+
+
+@app.post("/rules/hole_adopt")
+@gate
+def rules_hole_adopt():
+    """동적 구조 5단계: 확정 정책의 구멍 하나에 흔적 규칙 후보 하나를 채택 (마스터관리담당)."""
+    from . import cycle
+    if role() != config.TEAM_MASTER:
+        fsession["flash"] = shell.flash_err("흔적 규칙 채택은 마스터관리담당만 할 수 있습니다", "흔적 규칙 채택")
+        return redirect("/rules#holes")
+    try:
+        item = cycle.hole_item(request.form.get("hole", ""), int(request.form.get("i", "-1")))
+    except ValueError:
+        item = None
+    if item is None:
+        fsession["flash"] = shell.flash_err("채택할 후보를 찾지 못했습니다 (계산이 끝난 뒤 다시 눌러 주세요)", "흔적 규칙 채택")
+        return redirect("/rules#holes")
+    sc = item["score"]
+    submit(EventType.흔적규칙채택, {"item": json.dumps(item, ensure_ascii=False), "policy": cycle.hole_view()["policy"],
+                                 "summary": f"{item['hole_name']} — 넣은 조작 {sc['caught']}/{sc['n']} 잡음, "
+                                            f"실제 대리점 잘못 잡음 {len(sc['wrong'])}곳",
+                                 "by": role()},
+           "-", f"2 규칙 검증 흔적 규칙 채택 ({item['hole']})", head_word="채택됨")
+    return redirect("/rules#holes")
 
 
 @app.post("/rules/adopt")

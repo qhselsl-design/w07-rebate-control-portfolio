@@ -4,4 +4,12 @@
 {{ st.caption("1~6월 실제 데이터 · 6월 말 기준 · 대리점 " ~ m.total ~ "곳 중 신호가 있는 " ~ m.rows|length ~ "곳 · 규칙 묶음 **" ~ rs.version ~ "**" ~ (" (" ~ rs.adopted.by ~ " " ~ rs.adopted.on ~ " 채택)" if rs.adopted else " (1~6월에 정한 고정 규칙)")) }}
 {{ rule_table(m, overdue, work) }}
 {{ st.caption("연체는 신호 수에 세지 않습니다 (부정 신호가 아니라 지급 기준의 빈틈)") }}
+{% if hh.rules %}
+<div class="cy-big" style="margin-top:14px">다음 정산부터 볼 신호 — {{ hh.label }} 기준의 흔적 규칙 {{ hh.version }}</div>
+{{ st.caption("2 규칙 검증에서 채택한 규칙 " ~ hh.rules|length ~ "개를 1~6월 실제 데이터(6월 말)에 미리 돌린 결과 · 지급 판정·신호 수에는 아직 넣지 않습니다 · 정황이지 부정 판단이 아님(M6)") }}
+<div class="cy-wrap"><table class="cy-t"><tr><th>대리점</th><th>켜진 규칙 (구멍)</th></tr>
+{% for a, names in hh.rows|dictsort %}<tr><td>{{ a }}</td><td>{{ names|join(', ') }}</td></tr>{% else %}<tr><td colspan="2">걸린 대리점 없음</td></tr>{% endfor %}
+</table></div>
+{% for r in hh.rules %}{{ st.caption("· " ~ r.hole_name ~ ": " ~ r.say ~ " (" ~ r.by ~ " " ~ r.on ~ " 채택)") }}{% endfor %}
+{% endif %}
 {% endblock %}

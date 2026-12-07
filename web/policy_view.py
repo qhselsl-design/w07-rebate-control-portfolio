@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 from urllib.parse import urlencode
@@ -126,6 +127,21 @@ def month_effect(pol: policy.Policy) -> dict:
                 held_units=[u for u in hr["units"] if u["held"]][:8])
 
 
+def _side_effects(cmp: dict) -> dict:
+    """선택지마다 '그대로 시행하면' 부작용: 돈이 되는 조작과 규칙을 붙여도 남는 몫 (12/07 동적 구조, w07/hole_rules.py).
+    처음 열 때 선택지마다 뒤에서 계산(약 30초씩)하고 저장한다. 아직이면 None."""
+    from w07 import hole_rules, policy_spec
+    out = {c["key"]: hole_rules.option_side_effects(policy_spec.from_policy(c["policy"], label=c["label"]))
+           for c in cmp["cards"]}
+    now = next((out[c["key"]] for c in cmp["cards"] if c.get("current")), None)
+    for c in cmp["cards"]:
+        se = out[c["key"]]
+        if se is not None and now is not None and not c.get("current"):
+            mine = {h["key"] for h in se["holes"]}
+            se["closed"] = [f"{h['key']} {h['name']}" for h in now["holes"] if h["key"] not in mine]  # 현행에서 닫히는 구멍
+    return out
+
+
 # ------------------------------------------------------------------ 화면
 @bp.get("/policy")
 def view():
@@ -153,13 +169,14 @@ def view():
     draft = fsession.get("policy_draft")
     msg = fsession.pop("policy_msg", None)
     opts = [(c["key"], c["label"]) for c in cmp["cards"]] + [("W", f"What-If 값: {pol.label}")]
+    side = _side_effects(cmp)
     return render_template(
         "policy.html", top=TOP, subs=None, sub=None, stage=STAGE, stages=shell.STAGES, view="policy:" + _qs(k), missing=False,
         diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
         goal_choices=GOAL_CHOICES, k=k, qs=_qs(k),
         default_k=is_default(k), gpm_choices=GPM_CHOICES, hold_choices=HOLD_CHOICES, knob_def=KNOBS,
         eff=month_effect(pol), memo=memo, asks=_ASK.get(fsession.get("sid"), []), followups=policy_ask.followups, draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
-        options=opts, pct=pct, man=man,
+        options=opts, pct=pct, man=man, side=side,
         charts=dict(growth=diag["charts"]["growth"], tiers=diag["charts"]["rate_tiers"], range=diag["charts"]["rate_range"],
                     tornado=[dict(label=x["label"], lo=x["delta_lo"], hi=x["delta_hi"]) for x in sens["rows"]]),
     )
@@ -221,9 +238,26 @@ def confirm():
         return _confirm_reply(k, "err", "선택안을 골라 주세요.")
     if not reason:
         return _confirm_reply(k, "err", "선택 이유를 적어 주세요. 이유는 결정 근거로 남습니다.")
+    # 12/07 정책확정 사건: 기준을 조합식으로 남겨 2 규칙 검증이 읽는다 (docs/동적구조_설계.md §3 ④)
+    from w07 import policy_spec, session
+    from w07.enums import EventType
+
+    from . import state
+    spec = policy_spec.from_policy(chosen["policy"], label=chosen["label"])
+    follows = opt == cmp["recommended"]
+    try:
+        _, ev = state.submit(EventType.정책확정,
+                             {"spec": json.dumps(spec, ensure_ascii=False), "key": opt, "by": r,
+                              "follows_ai": "예" if follows else f"아니요 (AI 추천 {cmp['recommended']})"},
+                             "-", reason, r)
+    except session.SubmitError as e:
+        return _confirm_reply(k, "err", f"정책확정 기록이 거부됐습니다 — {e}")
+    from w07 import hole_rules
+    hole_rules.ensure(spec)  # 2 규칙 검증이 볼 구멍·흔적 규칙 후보를 뒤에서 미리 계산 (약 30초, 저장해 다시 쓰지 않음)
     fsession["policy_draft"] = dict(chosen, reason=reason, by=r, at=datetime.now().strftime("%Y-%m-%d %H:%M"),
-                                    recommended=cmp["recommended"], follows_ai=opt == cmp["recommended"])
-    return _confirm_reply(k, "ok", "확정 초안을 저장했습니다 — 다음 정산부터 적용 예정 (아직 사건 기록 전)")
+                                    recommended=cmp["recommended"], follows_ai=follows, event_id=ev.event_id)
+    return _confirm_reply(k, "ok", f"확정했습니다 — 사건 {ev.event_id} 정책확정으로 기록, 다음 정산부터 적용 예정. "
+                                   "2 규칙 검증이 이 기준의 구멍과 흔적 규칙 후보를 계산합니다.")
 
 
 # ------------------------------------------------------------------ AI에게 묻기 (12/07)

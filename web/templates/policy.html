@@ -21,6 +21,8 @@
 .pv-g4{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
 .pv-card{border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;background:#fff}
 .pv-card h4{margin:0 0 6px;font-size:.92rem;color:#334155}
+.pv-side{margin-top:10px;padding-top:8px;border-top:1px dashed #cbd5e1}.pv-side-h{font-size:.82rem;color:#64748b;margin-bottom:4px}
+.pv-holes{margin:0 0 6px;padding:0;list-style:none;font-size:.84rem}.pv-holes li{padding:2px 0;color:#9a3412}.pv-holes li span{color:#64748b;font-size:.78rem}
 .pv-big{font-size:1.02rem;font-weight:700;color:#0f172a;line-height:1.4}
 .pv-note{font-size:.8rem;color:#64748b;margin-top:6px}
 .pv-red{border-left:4px solid #DC2626}
@@ -136,12 +138,26 @@
       <tr><td>(비교) 연체 시 모두 · 90일 초과</td><td>{{ h0.count }}곳 {{ man(h0.hold) }} · {{ h90.count }}곳 {{ man(h90.hold) }}</td></tr>
       <tr><td>2분기 성장 가산</td><td>{{ "—" if c.current else man(c.growth_bonus) }}{% if c.growth_bonus_units %} ({{ c.growth_bonus_units|join(", ") }}){% endif %}</td></tr>
     </table>
+    {% set se = side[c.key] %}
+    <div class="pv-side"><div class="pv-side-h">그대로 시행하면 — 돈이 되는 조작</div>
+    {% if se is none %}<div class="pv-note">계산 중입니다 (선택지마다 약 30초). 잠시 뒤 새로고침하면 보입니다.</div>
+    {% else %}
+      <ul class="pv-holes">{% for h in se.holes %}<li><b>{{ h.key }}</b> {{ h.name.split(" (")[0] }} <span>{{ h.kinds|join("·") }}</span></li>{% else %}<li>돈이 되는 조작 없음</li>{% endfor %}</ul>
+      <table class="pv-kv">
+      <tr class="hl"><td>규칙을 붙여도 남는 몫</td><td>{{ pct(se.left_share, 0) }}{% if se.miss %} · 못 잡음 {{ se.miss|length }}가지{% endif %}</td></tr>
+      <tr><td>(시험 합계) 조작 이득 → 남는 이득</td><td>{{ man(se.total) }} → {{ man(se.left) }}</td></tr>
+      <tr><td>봉인 가상 데이터 시험</td><td>{{ "아래" if se.sealed else "안 함" }}</td></tr>
+      </table>
+      {% if se.sealed %}<div class="pv-note"><b>봉인 시험:</b> 남이 만든 조작 {{ se.sealed.caught }}/{{ se.sealed.cases }}건 잡음 · 정상 대리점 잘못 잡음 {{ se.sealed.wrong }}/{{ se.sealed.normal }} · 정당하지만 이상해 보이는 곳 {{ se.sealed.traps }}/{{ se.sealed.trap_n }}건 걸림</div>{% endif %}
+      {% if se.closed %}<div class="pv-note">현행의 구멍 중 이 안에서 닫힘: {{ se.closed|join(", ") }}</div>{% endif %}
+    {% endif %}</div>
     {% if c.hold_by_days[c.hold_days].capped_units %}<div class="pv-note">연체액 한도에 걸린 곳: {{ c.hold_by_days[c.hold_days].capped_units|join(", ") }}</div>{% endif %}
     {% if c.note %}<div class="pv-note">{{ c.note }}</div>{% endif %}
     {% if not c.current and c.policy.base_rate is none %}<a class="pv-try" href="/policy?share={{ '%g'|format((c.policy.share * 100)|round(4)) }}&bonus={{ '%g'|format(k.bonus) }}&cap={{ '%g'|format(k.cap) }}&hold={{ k.hold }}&gpm={{ '%g'|format(k.gpm) }}&resp={{ '%g'|format(k.resp) }}#whatif">이 안으로 조절해 보기 →</a>{% endif %}
   </div>
   {% endfor %}
 </div>
+<div class="pv-note">'그대로 시행하면'은 1~6월 실제 데이터에 대리점이 할 수 있는 조작 7가지를 넣고 이 안의 계산식으로 다시 계산한 결과입니다(조작 목록은 사람이 정함, 비용 미반영). 남는 몫 = 2 규칙 검증이 고르는 1순위 규칙으로도 못 잡은 이득 ÷ 조작으로 생긴 이득(조작마다 90번 넣은 시험의 합계라 회사 손실 예상액이 아니라 크기 비교용). 우리가 넣은 조작 기준이라 실제보다 적게 나올 수 있어, 별도 생성자가 만든 봉인 가상 데이터로 다시 시험한 결과를 같이 적습니다(C안만 시험). 정황이지 부정 판단이 아닙니다.</div>
 <div class="pv-note">보류는 삭감이 아니라 지급 시점 이동(완납 시 다음 정산 지급)이라 절감에 넣지 않습니다. 공통 조건(관련자 그룹 합산, 성장 가산, 상한, 연체 보류)은 B~D에 똑같이 붙습니다.
   B안 손익분기는 현행과 총액이 같아 의미가 없어 빼 두었습니다.</div>
 

@@ -1,5 +1,5 @@
 {# 위쪽 확정 초안 띠 #}
 {% if draft %}
-<div class="pv-draft" id="draft-top"><b>확정 초안 — 다음 정산부터 적용 예정</b> · {{ draft.label }} · {{ draft.by }} {{ draft.at }}
-  <div class="pv-note">아직 사건 기록 전입니다(세션에만 저장). 팀원과 정책확정 사건을 맞춘 뒤 이력으로 남깁니다.</div></div>
+<div class="pv-draft" id="draft-top"><b>확정 — 다음 정산부터 적용 예정</b> · {{ draft.label }} · {{ draft.by }} {{ draft.at }}
+  <div class="pv-note">{% if draft.event_id %}사건 {{ draft.event_id }} 정책확정 · 2 규칙 검증이 이 기준을 읽습니다.{% else %}세션에만 저장한 초안입니다.{% endif %}</div></div>
 {% endif %}

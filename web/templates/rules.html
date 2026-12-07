@@ -1,5 +1,9 @@
-{% extends "base.html" %}{% from "_cy.html" import rule_table %}
+{% extends "base.html" %}{% from "_cy.html" import rule_table %}{% from "_holes.html" import holes %}
 {% block body %}
+<div class="cy-big">적용 지급 기준: <b>{{ pc.label }}</b>{% if pc.confirmed %} · {{ pc.version }} · {{ pc.by }} {{ pc.on }} 확정{% endif %}</div>
+{{ st.caption(pc.say ~ (" — " ~ pc.note if not pc.confirmed else " (5 정책 선택에서 확정, 사건 " ~ pc.event_id ~ ")")) }}
+{{ holes(hv, can_adopt) }}
+<div class="cy-big">지금 부정 정황 신호 (장려율 기준선)</div>
 <form method="get" action="/rules" data-auto style="max-width:260px"><label class="st-label">검증 달 (앞 달 전부로 기준을 정하고 이 달에 적용)</label>
   <select class="st-select" name="m">{% for x in months %}<option value="{{ x }}" {{ 'selected' if x == t }}>{{ x[5:]|int }}월{{ ' · 가정' if x > '2026-06' }}</option>{% endfor %}</select></form>
 <div class="cy-big">학습 {{ m.train }} → 검증 {{ t[5:]|int }}월 · 장려율 기준선 <b>{{ '%.2f'|format(line) if line is not none else '—' }}%</b>

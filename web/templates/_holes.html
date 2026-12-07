@@ -1,0 +1,35 @@
+{% import "_st.html" as st %}{# 12/07 동적 구조 5단계: 확정 정책의 구멍 · 현행 대비 빠지는 신호와 새 구멍 · 구멍마다 흔적 규칙 후보와 채점 · 채택 (w07/hole_rules.py) #}
+{% macro holes(hv, can_adopt) -%}
+<div id="holes"></div>
+{% if not hv.ready %}
+{{ st.alert("**이 기준의 구멍을 찾는 중입니다** (약 30초). 1~6월 실제 데이터에 조작 7가지를 넣어 이 기준으로 지급액을 다시 계산합니다. 잠시 뒤 화면이 새로 그려집니다.", "info") }}
+<script>setTimeout(function(){ location.reload(); }, 8000);</script>
+{% else %}
+{% set cur = hv.cur %}
+<div class="cy-big">이 기준에서 돈이 되거나 통제를 피하는 조작 (구멍)</div>
+{{ st.caption("1~6월 실제 데이터(G‑01 제외 " ~ cur.pool ~ "곳)에 조작마다 " ~ cur.rows[0].tries ~ "번 넣고 이 기준 조합식으로 다시 계산 · 시도의 10% 이상에서 효과가 나면 구멍 · 조작 비용은 빼지 않음 · 정황이지 부정 판단이 아님(M6)") }}
+<div class="cy-wrap"><table class="cy-t"><tr><th>조작</th><th>돈</th><th>결재 회피</th><th>보류 회피</th><th>넘긴 100만원당 이득</th><th>판정</th></tr>
+{% for r in cur.rows %}<tr class="{{ 'hit' if r.hole }}"><td>{{ r.key }} {{ r.name }}</td><td>{{ r.money }}/{{ r.tries }}</td><td>{{ r.exec }}</td><td>{{ r.hold }}</td>
+<td>{{ (r.per_million|round|int|man) if r.per_million else '—' }}</td><td>{% if r.excluded %}참고(비용 미반영){% elif r.hole %}구멍: {{ r.kinds|join('·') }}{% else %}<span class="off">아님</span>{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% if hv.cmp %}{% set c = hv.cmp %}
+{{ st.alert("**현행 대비** · 닫힌 구멍: " ~ c.closed_say ~ "  \n새로 열린 구멍: " ~ c.opened_say ~ "  \n그대로: " ~ c.kept_say ~ (("  \n커진 구멍(100만원당 이득 2배 이상): " ~ c.grown_say) if c.grown else ""), "info") }}
+{% for x in c.dropped %}{{ st.caption("**빠지는 신호** — 현행에서 '" ~ x.name ~ "' 구멍을 맡던 규칙" ~ ((": " ~ x.rule.say) if x.rule else "") ~ " → 이 기준에서는 맡을 구멍이 없습니다") }}{% endfor %}
+{% endif %}
+<div class="cy-big" style="margin-top:14px">구멍마다 흔적 규칙 후보와 채점{% if hv.version %} · 채택 {{ hv.version }}{% endif %}</div>
+{{ st.caption("규칙도 정책과 같은 재료·연산 조합식 · 잡음 = 효과가 난 조작 중 가담 대리점이 새로 걸린 비율 · 잘못 잡음 = 손대지 않은 실제 대리점 중 걸린 곳 (2곳 이하만 후보) · " ~ cur.note) }}
+{% for k in cur.holes %}{% set row = cur.rows|selectattr('key', 'equalto', k)|first %}{% set ad = hv.adopted.get(k) %}
+<div style="margin-top:8px"><b>{{ k }} {{ row.name }}</b> <small>효과 난 시도 {{ row.effective }}회 · 이득 합 {{ row.gain_total|round|int|man }}</small>{% if ad %} <span class="w-chip">채택: {{ ad.say }} ({{ ad.by }} {{ ad.on }})</span>{% endif %}</div>
+{% if cur.cands[k] %}
+<div class="cy-wrap"><table class="cy-t"><tr><th>규칙 (사람 말)</th><th>넣은 조작 잡음</th><th>실제 대리점 잘못 잡음</th><th>G‑01</th><th>남은 이득</th><th></th></tr>
+{% for c in cur.cands[k] %}<tr><td style="white-space:normal;text-align:left">{{ c.say }}</td><td>{{ c.caught }}/{{ c.n }} ({{ (c.share * 100)|round|int }}%)</td>
+<td>{{ c.wrong|length }}곳{% if c.wrong %} <small>{{ c.wrong|join(', ') }}</small>{% endif %}</td><td>{{ c.g01|length }}/3</td><td>{{ c.left|round|int|man }}</td>
+<td>{% if ad and ad.rule == c.rule %}채택됨{% else %}{{ st.button("채택", action="/rules/hole_adopt", fields={"hole": k, "i": loop.index0}, disabled=not can_adopt, title="" if can_adopt else "마스터관리담당만 채택합니다") }}{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% else %}
+{{ st.caption("이 재료(매출·청구·채권)로는 잘못 잡음 2곳 이하로 잡는 조합이 없습니다" ~ (" — 관련자 숨기기는 지금 식별정보 일치·대납 신호가 맡습니다" if k == 'M5' else "") ~ ". 흔적을 볼 기록이 들어오면 같은 방식으로 다시 찾습니다.") }}
+{% endif %}{% endfor %}
+{{ st.caption("채택하면 감사 이력에 남고 1 부정 진단에 '다음 정산부터 볼 신호'로 보입니다. 이번 회차 지급 판정은 바꾸지 않습니다. 기준이 다시 확정되면 구멍과 후보를 새로 계산합니다.") }}
+{% endif %}
+<hr class="st-hr">
+{%- endmacro %}
