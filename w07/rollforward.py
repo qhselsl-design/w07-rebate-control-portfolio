@@ -31,7 +31,8 @@ def set_live(s) -> None:
     pays, rejects, deps = [], [], []
     for r in s.q("SELECT p.amount sent, p.biz_date, c.agency_id, c.amount FROM payment p JOIN claim c ON c.rebate_id=p.rebate_id "
                  "WHERE p.result='성공'"):
-        pays.append((r["agency_id"], r["biz_date"][:7], int(r["sent"]), int(r["amount"]) - int(r["sent"])))
+        # 12/07 B+: 장려금 − 송금 차이는 상계가 아니라 보류(미지급으로 남음)라 상계 칸은 0. 해제분은 송금에 들어 있음
+        pays.append((r["agency_id"], r["biz_date"][:7], int(r["sent"]), 0))
     # 지금 상태가 반려인 장려금만, 반려로 바뀐 마지막 날짜로 (건별 결과 표시·뒤집힌 반려는 세지 않음)
     for r in s.q("SELECT c.rebate_id, MAX(a.biz_date) biz_date, c.agency_id, c.amount FROM claim c JOIN audit_log a "
                  "ON a.target_id=c.rebate_id AND a.target_type='장려금' AND a.action='상태 변경' AND a.after='반려' "

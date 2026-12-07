@@ -17,7 +17,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import ai, arcard, attachments, config, engine, signals
+from . import ai, arcard, attachments, config, engine, policy, signals
 from .enums import (
     DECISIONS_BY_KIND,
     OPEN_WORK,
@@ -46,6 +46,13 @@ STATUS_BY_KIND = [  # 표시 우선순위: 소명 > 채권 > 조건 > 승인 (�
     (WorkKind.조건이행, ClaimStatus.조건이행대기),
     (WorkKind.승인, ClaimStatus.승인대기),
 ]
+HOLD_CHECK = "보류확인"  # 12/07 B+: 채권 검토(CO) 업무 중 '연체 보류 확인' 유형 (결정 없음, 지급을 막지 않음)
+
+
+def is_hold_check(work) -> bool:
+    return json.loads(work["detail"] or "{}").get("유형") == HOLD_CHECK
+
+
 AGENCY_FIELDS = {  # 사건 내용 열 → Agency 속성
     "agency_name": "name", "representative_name": "representative", "business_reg_no": "business_reg_no",
     "address": "address", "bank_account_no": "bank_account", "rebate_eligible": "rebate_eligible",
@@ -71,6 +78,8 @@ def allowed_decisions(work) -> tuple:
         return SUBMIT_DECISIONS  # C12: 영업지원팀은 검토 후 상신(또는 반려)만, 승인은 영업임원
     if kind == WorkKind.승인 and detail.get("단계") == "보류":
         return ()
+    if kind == WorkKind.채권협의 and detail.get("유형") == HOLD_CHECK:
+        return (Decision.확인, Decision.추가확인요청)  # 12/07 B+: '보류 확인' / '기록 정정 요청' (예외 지급 없음)
     if kind == WorkKind.채권협의 and detail.get("단계") == "확인 대기":
         return (Decision.확인완료,)  # G49 ⑤: 확인 대기 중에는 해제 조건 충족 기록만 (기한이 되면 자동으로 재검토)  # C18: 보류 중에는 소명 회신을 기다린다 (끝나면 같은 결재자에게 돌아옴)
     if kind == WorkKind.사후검토 and detail.get("type") == "권한미달":
@@ -330,6 +339,8 @@ class Processor:
             self.s.set_claim_status(rid, ClaimStatus.관련자검토중, Actor.시스템, "시스템", "R1~R4",
                                     "관련자 그룹·합산·승인권자 판정")
         self._route_flags(intake, initial=True)
+        if not config.AR_OFFSET_FLOW:
+            self._open_hold_check(intake)
         self._open_post_reviews()
 
     def _master_change(self, ev: Event) -> None:
@@ -497,12 +508,20 @@ class Processor:
                 raise WorkflowError(f"{rid}: 지급 직전 재검사 실패 — 현재 판정에 대한 승인이 없습니다")
             acct = engine.master_as_of(list(self.ds.agencies) + self.corrections, self.today)[c["agency_id"]].bank_account
             pid = self.s.next_id("PM", "payment", "payment_id")
-            off = self._offset_of(rid)  # 11/27: 채권 협의에서 정한 상계액을 빼고 보낸다 (빈틈 ①)
-            self.s.x("INSERT INTO payment VALUES (?,?,?,?,?,?,?)",
-                     (pid, rid, c["amount"] - off, acct, result, ev.event_id, self.today.isoformat()))
+            # 12/07 B+: 상계 대신 30일 초과 연체 보류 (연체액 한도) + 완납 시 지난 보류분 해제 (w07.policy 계산)
+            held, released, why = self.hold_of(rid)
+            sent = c["amount"] - held + released
+            self.s.x("INSERT INTO payment (payment_id, rebate_id, amount, account, result, event_id, biz_date, held, released,"
+                     " hold_reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (pid, rid, sent, acct, result, ev.event_id, self.today.isoformat(), held, released, why))
             new = ClaimStatus.지급완료 if result == "성공" else ClaimStatus.지급실패
             self.s.set_claim_status(rid, new, Actor.사람, "회계팀", "P5 ③", f"{pid} 은행회신 {result} · 계좌 {acct}"
-                                    + (f" · 장려금 {c['amount']:,}원 중 상계 {off:,}원, 송금 {c['amount'] - off:,}원" if off else ""))
+                                    + (f" · 장려금 {c['amount']:,}원" + (f" − 보류 {held:,}원" if held else "")
+                                       + (f" + 보류 해제 {released:,}원" if released else "") + f" = 송금 {sent:,}원 ({why})"
+                                       if held or released else ""))
+            if (held or released) and result == "성공":
+                self.s.audit(Actor.시스템, "시스템", "연체 보류" if held else "보류 해제", "장려금", rid, None,
+                             f"보류 {held:,} · 해제 {released:,}", "B+·30일 보류", why)
             if result == "실패":
                 self._open_inquiry(c["agency_id"], "계좌확인", [rid], f"지급 실패({pid}) — 정산계좌 확인 요청")
 
@@ -569,6 +588,9 @@ class Processor:
             if not note:
                 raise WorkflowError(f"{wid}: 확인 완료에는 무엇을 확인했는지(note)가 필요합니다 (G49 ⑤)")
             self._ar_ready(wid, by, f"확인 완료: {note}")
+            return
+        if kind == WorkKind.채권협의 and is_hold_check(w):
+            self._hold_check(wid, decision, by, note)
             return
         lines = self.s.active_lines(wid)
         results: dict[str, ItemResult] = {}
@@ -1203,6 +1225,85 @@ class Processor:
                                 f"사유(note)가 필요합니다")
         return plan, results
 
+    # ------------------------------------------------------------ 12/07 B+ 연체 보류 (상계 대신, 평가자 지적 A3)
+    def hold_plan(self, period: str) -> dict:
+        """귀속월 장려금(앱이 실제로 지급할 청구 금액)에 30일 초과 연체 보류를 적용한 표. 계산은 w07.policy (정책 화면과 같은 규칙).
+
+        판정단위 = 지금 판정의 관련자 그룹(없으면 대리점). 채권 = 6/30 스냅샷 + 7/1 이후 입금을 만기 오래된 채권부터 갚은 것으로
+        추정(arcard.estimate, 원본 불변) → 완납한 곳은 연체가 0이 되어 보류가 풀린다."""
+        amounts, unit_of = defaultdict(int), {}
+        for c in self.s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE period_ym=? AND status!=?",
+                          (period, str(ClaimStatus.반려))):
+            amounts[c["agency_id"]] += c["amount"]
+            e = self.s.claim_eval(c["rebate_id"])
+            if e is not None and e["group_id"]:
+                for m in e["group_members"].split(", "):
+                    unit_of[m] = e["group_id"]
+        est, _ = arcard.estimate(self.ds.receivables, self.deposits)
+        return policy.hold_for(dict(amounts), unit_of, est, period, config.HOLD_DAYS)
+
+    def hold_balance(self, aid: str) -> int:
+        """대리점의 아직 풀리지 않은 보류 잔액 = 송금된 이체의 보류 합 − 해제 합 (보류 원장)."""
+        r = self.s.one("SELECT COALESCE(SUM(p.held - p.released), 0) n FROM payment p JOIN claim c ON c.rebate_id=p.rebate_id "
+                       "WHERE c.agency_id=? AND p.result='성공'", (aid,))
+        return int(r["n"])
+
+    def hold_of(self, rid: str, plan: Optional[dict] = None) -> tuple[int, int, str]:
+        """이 장려금을 보낼 때 (보류액, 해제액, 사유). 송금 = 장려금 − 보류 + 해제.
+        보류: 판정단위가 30일 초과 연체면 대리점 몫(청구 금액 비례)을 연체액 한도로. 해제: 판정단위에 30일 초과 연체가 없으면(완납)
+        지난 보류 잔액 전부를 이번 정산에 더한다. 판단은 입금 기록(사건)으로만 하고 새 사건 종류는 없다."""
+        c = self.s.claim(rid)
+        aid = c["agency_id"]
+        plan = plan or self.hold_plan(c["period_ym"])
+        unit = next(u for u in plan["units"] if aid in u["members"])
+        ag = plan["agencies"][aid]
+        held = int(round(ag["hold"] * c["amount"] / ag["amount"])) if ag["amount"] else 0
+        if held:
+            return held, 0, f"{unit['unit']} {unit['reason']} · 완납 시 다음 정산 지급"
+        released = 0 if unit["held"] else self.hold_balance(aid)
+        return 0, released, (f"{unit['unit']} {config.HOLD_DAYS}일 초과 연체 없음(완납 확인, 입금 기록) → 지난 보류 해제"
+                             if released else "")
+
+    def _open_hold_check(self, rebate_ids: list[str]) -> None:
+        """채권관리팀 '보류 확인' 업무 (귀속월마다 1건, 보류 대상이 있을 때만). 결정은 없고 확인·기록 정정 요청만 하며
+        지급을 막지 않는다 (보류는 이체 때 자동 계산). 기록이 틀리면 '기록 정정 요청' → 채권·입금 기록 맞추기(회계팀 확인)."""
+        by_period = defaultdict(list)
+        for rid in rebate_ids:
+            by_period[self.s.claim(rid)["period_ym"]].append(rid)
+        for period, rids in sorted(by_period.items()):
+            plan = self.hold_plan(period)
+            units = [u for u in plan["units"] if u["held"]]
+            aids = {m for u in units for m in u["members"]}
+            lines = [(r, self.s.claim(r)["judged_run_id"]) for r in sorted(rids) if self.s.claim(r)["agency_id"] in aids]
+            if not lines:
+                continue
+            self.s.create_work(WorkKind.채권협의, f"{period} 연체 보류 확인 ({len(units)}단위)", config.TEAM_AR, lines,
+                               due_date=add_bdays(self.today, config.AR_DAYS),
+                               detail={"유형": HOLD_CHECK, "귀속월": period, "보류 기준일": config.HOLD_DAYS,
+                                       "reason": f"약정일 지나 {config.HOLD_DAYS}일 초과 연체 {len(units)}단위 · 보류 "
+                                                 f"{plan['hold_total']:,}원 (이체 때 자동 차감, 완납 시 다음 정산 지급)"},
+                               rule="B+·30일 보류")
+
+    def _hold_check(self, wid: str, decision: Decision, by: str, note: Optional[str]) -> None:
+        """보류 확인 업무의 두 단추. 확인 = 지금 보류 표를 확인했다는 기록(업무 끝). 기록 정정 요청 = 채권·입금 기록이 틀려
+        보류가 맞지 않는 곳을 채권·입금 기록 맞추기(회계팀 확인)로 넘김 — 업무는 열어 두고, 바로잡힌 입금이 들어오면 보류가 다시
+        계산된다. 어느 쪽도 지급액을 직접 바꾸지 않는다(예외 지급 없음)."""
+        d = self.s.detail(wid)
+        plan = self.hold_plan(d["귀속월"])
+        held = [{"단위": u["unit"], "보류": u["hold"], "최대 연체일": u["max_overdue_days"]} for u in plan["units"] if u["held"]]
+        if decision == Decision.추가확인요청:
+            if not note:
+                raise WorkflowError(f"{wid}: 기록 정정 요청에는 어느 기록이 틀렸는지(note)가 필요합니다")
+            asks = d.get("정정 요청", []) + [{"날짜": self.today.isoformat(), "요청자": by, "내용": note}]
+            self.s.update_work_detail(wid, **{"정정 요청": asks, "단계": "기록 정정 요청"})
+            self.s.audit(Actor.사람, by, "기록 정정 요청 (채권·입금 기록 맞추기 → 회계팀 확인)", "작업", wid, None,
+                         "회계팀 확인", "B+·X5", note[:200])
+            return
+        self.s.update_work_detail(wid, **{"확인한 보류": held, "확인한 보류 합계": plan["hold_total"]})
+        self.s.record_decision(wid, decision.value, by, None, note or "보류 대상 확인", {})
+        self.s.audit(Actor.사람, by, "연체 보류 확인", "작업", wid, None, f"{len(held)}단위 {plan['hold_total']:,}원",
+                     "B+·30일 보류", note or "보류 대상 확인")
+
     def _offset_of(self, rid: str) -> int:
         """이 장려금에서 뺄 상계액: 결정된 채권 협의 중 가장 마지막 것의 '건별 상계' (통과 건만)."""
         row = self.s.one("SELECT w.detail FROM work_claim l JOIN work_item w ON w.work_id=l.work_id "
@@ -1271,7 +1372,7 @@ class Processor:
                                correction_events=self._agency_events(aid))
         for aid, rids in sorted(deposit.items()):
             self._open_inquiry(aid, "입금계좌", rids, "다른 대리점 계좌로 입금한 정황 — 사유 소명 요청 (R3)")
-        if ar:
+        if ar and config.AR_OFFSET_FLOW:  # 12/07 B+: 90일 초과 → 상계 검토(CO)는 끔. 연체는 이체 때 30일 보류로
             self._open_ar(ar)
 
     def _apply_changes(self, changes: list[dict]) -> None:
@@ -1955,7 +2056,7 @@ class Processor:
             if w["decision"] is not None:
                 continue
             plan_mode = w["kind"] == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK  # 회수 계획 카드 (11/27)
-            if w["kind"] != WorkKind.채권협의 and not plan_mode:
+            if (w["kind"] != WorkKind.채권협의 and not plan_mode) or is_hold_check(w):
                 continue
             raw = self._plan_cards(w["work_id"]) if plan_mode else self._ar_cards(w["work_id"])
             dl = self._plan_deadlines()  # 11/30 회수 계획 초안 기한 (회차 마감 6개, [가정] G54)
@@ -2610,10 +2711,15 @@ class Processor:
             kinds = set()
             for w in works:
                 k = WorkKind(w["kind"])
+                if k == WorkKind.채권협의 and is_hold_check(w):
+                    continue  # 12/07 B+: 보류 확인은 지급을 막지 않는다 (보류는 이체 때 자동)
                 if k == WorkKind.소명요청 and self.s.detail(w["work_id"]).get("조건"):
                     k = WorkKind.조건이행  # 11/30 조건 '소명 회신 제출'의 소명 → 조건이행대기
                 if k == WorkKind.에스컬레이션 and w["parent_work_id"]:
-                    k = WorkKind(self.s.work(w["parent_work_id"])["kind"])
+                    parent = self.s.work(w["parent_work_id"])
+                    if parent["kind"] == WorkKind.채권협의 and is_hold_check(parent):
+                        continue  # 보류 확인 기한경과도 지급을 막지 않는다
+                    k = WorkKind(parent["kind"])
                 kinds.add(k)
             names = ", ".join(w["work_id"] for w in works)
             if st in PAID:

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from . import engine
-from .loader import find_original_dir, load_original
+from .loader import BUNDLED_DIR, find_original_dir, load_original
 
 # ---------------------------------------------------------------- 기준 숫자 (docs/장려금지급기준_안.md)
 PERIODS = tuple(f"2026-{m:02d}" for m in range(1, 7))
@@ -96,9 +96,11 @@ def original_root() -> Path:
     """정책 계산에 필요한 원본 폴더 (손익계산서·주문·제품 마스터가 있어야 함)."""
     root = find_original_dir()
     missing = [r for r in _REL.values() if not (root / r).is_file()]
-    raw = Path(__file__).resolve().parents[1] / "rawdata" / "04_원본데이터"  # 저장소 안 원본 전체 사본
-    if missing and all((raw / r).is_file() for r in _REL.values()):
-        return raw
+    app = Path(__file__).resolve().parents[1]
+    # 12/07: 저장소 사본 data/original에 정책 계산용 3개(손익계산서·주문·제품 마스터)도 복사해 둠 → 다른 컴퓨터에서도 '원본 없음'이 안 됨
+    for alt in (BUNDLED_DIR, app / "rawdata" / "04_원본데이터"):
+        if missing and all((alt / r).is_file() for r in _REL.values()):
+            return alt
     if missing:
         raise FileNotFoundError(f"정책 계산에 필요한 원본 파일이 없습니다 ({root}): {', '.join(missing)}")
     return root
@@ -110,6 +112,25 @@ def available() -> bool:
         return True
     except FileNotFoundError:
         return False
+
+
+def _ar_stats(rows: Iterable[tuple[str, int, int, int]]) -> tuple[dict, dict, dict, dict, dict]:
+    """채권 행 (대리점, 청구액, 미회수 잔액, 약정일 경과일)에서 대리점별 청구·미회수·90일 초과·최대 연체일·연체 잔액을 낸다.
+    정책 계산(원본 CSV)과 통제 절차(앱 채권 + 입금 반영)가 같은 정의를 쓴다."""
+    ar_amt, ar_out, ar_long = defaultdict(int), defaultdict(int), defaultdict(int)
+    ar_maxage, ar_due = defaultdict(int), defaultdict(int)
+    for a, amt, out, age in rows:
+        if a == "NONE":
+            continue
+        ar_amt[a] += amt
+        ar_out[a] += out
+        if age > OVERDUE and out > 0:
+            ar_long[a] += out
+        if out > 0:
+            ar_maxage[a] = max(ar_maxage[a], age)
+            if age > 0:
+                ar_due[a] += out
+    return ar_amt, ar_out, ar_long, ar_maxage, ar_due
 
 
 @lru_cache(maxsize=4)
@@ -162,21 +183,8 @@ def load_data(root: Optional[str] = None) -> dict:
             unit_of[(a, ym)] = g_of.get(a, a)
 
     # 채권 스냅샷 (2026-06-30)
-    ar_amt, ar_out, ar_long = defaultdict(int), defaultdict(int), defaultdict(int)
-    ar_maxage, ar_due = defaultdict(int), defaultdict(int)
-    for r in _rows(rt, "ar"):
-        a = r["agency_id"]
-        if a == "NONE":
-            continue
-        out, age = int(r["outstanding_krw"]), int(r["aging_days"])
-        ar_amt[a] += int(r["amount_krw"])
-        ar_out[a] += out
-        if age > OVERDUE and out > 0:
-            ar_long[a] += out
-        if out > 0:
-            ar_maxage[a] = max(ar_maxage[a], age)
-            if age > 0:
-                ar_due[a] += out
+    ar_amt, ar_out, ar_long, ar_maxage, ar_due = _ar_stats(
+        (r["agency_id"], int(r["amount_krw"]), int(r["outstanding_krw"]), int(r["aging_days"])) for r in _rows(rt, "ar"))
 
     market = {r["product_id"]: float(r["market_growth_pct"]) / 100 for r in _rows(rt, "product")}
 
@@ -305,24 +313,44 @@ def hold_rule(month: str = LAST, policy: Optional[Policy] = None, data: Optional
     else:
         r = min(pol.rate(), pol.cap_share * pol.ch_gpm)
         amt = {a: r * d["sales"][a][month] for a in d["agencies"]}
-    hold, info = _hold(d, amt, pol.hold_days, month=month)
+    return dict(_hold_table(d, amt, pol.hold_days, month), evidence=evidence(pol, d))
+
+
+def _hold_table(d: dict, amt: dict, hold_days: int, month: str) -> dict:
+    """_hold 결과를 화면·이체가 쓰는 표로 (판정단위별 최대 연체일·연체액·보류액·사유)."""
+    hold, info = _hold(d, amt, hold_days, month=month)
     units = []
     for u, x in sorted(info.items(), key=lambda kv: (-kv[1]["hold"], kv[0])):
-        on = x["maxage"] > pol.hold_days
+        on = x["maxage"] > hold_days
         reason = ("보류 없음 (약정일 전)" if x["maxage"] <= 0 else
-                  f"보류 없음 (최대 연체 {x['maxage']}일 ≤ 기준 {pol.hold_days}일)" if not on else
-                  f"최대 연체 {x['maxage']}일 > 기준 {pol.hold_days}일 → 연체 잔액 한도 보류"
+                  f"보류 없음 (최대 연체 {x['maxage']}일 ≤ 기준 {hold_days}일)" if not on else
+                  f"최대 연체 {x['maxage']}일 > 기준 {hold_days}일 → 연체 잔액 한도 보류"
                   + (" (한도 걸림)" if x["bound"] else ""))
         units.append(dict(unit=u, members=list(x["members"]), max_overdue_days=x["maxage"], overdue=_won(x["due"]),
                           amount=_won(x["june"]), hold=_won(x["hold"]), pay_now=_won(x["june"] - x["hold"]),
                           capped_by_overdue=x["bound"], held=x["hold"] > 0.5, reason=reason))
     before, held = sum(amt.values()), sum(hold.values())
-    return dict(month=month, asof=AR_ASOF, hold_days=pol.hold_days,
+    return dict(month=month, asof=AR_ASOF, hold_days=hold_days,
                 amount_before=_won(before), hold_total=_won(held), amount_after=_won(before - held),
                 held_agencies=sum(1 for v in hold.values() if v > 0.5), held_units=sum(1 for x in units if x["held"]),
                 units=units, agencies={a: dict(amount=_won(amt[a]), hold=_won(hold[a])) for a in d["agencies"]},
-                note="보류는 지급 시점 이동(완납 시 다음 정산 지급), 상계 없음. 절감이 아님.",
-                evidence=evidence(pol, d))
+                note="보류는 지급 시점 이동(완납 시 다음 정산 지급), 상계 없음. 절감이 아님.")
+
+
+def hold_for(amounts: dict[str, int], unit_of: dict[str, str], receivables: Iterable, month: str,
+             hold_days: int = Policy.hold_days) -> dict:
+    """통제 절차(앱)용 30일 보류: 앱이 실제로 지급할 금액(대리점별 청구 장려금)에 hold_rule과 같은 규칙(_hold)을 적용한다.
+
+    amounts: 대리점별 그 달 지급할 장려금, unit_of: 대리점 → 판정단위(관련자 그룹 ID 또는 대리점),
+    receivables: 채권 목록(agency_id·amount·outstanding·aging_days). 7/1 이후 입금을 반영한 추정 잔액을 넘기면
+    완납한 곳은 연체가 0이 되어 보류가 풀린다. 원본 6/30 스냅샷의 약정일 경과일(aging_days)을 그대로 쓴다.
+    """
+    ar_amt, ar_out, ar_long, ar_maxage, ar_due = _ar_stats(
+        (r.agency_id, r.amount, r.outstanding, r.aging_days) for r in receivables)
+    agencies = sorted(set(amounts) | set(unit_of))
+    d = dict(agencies=agencies, unit_of={(a, month): unit_of.get(a, a) for a in agencies},
+             ar_maxage=ar_maxage, ar_due=ar_due)
+    return _hold_table(d, {a: float(amounts.get(a, 0)) for a in agencies}, hold_days, month)
 
 
 # ---------------------------------------------------------------- What-if

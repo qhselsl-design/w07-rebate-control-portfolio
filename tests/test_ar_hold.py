@@ -11,6 +11,19 @@ from w07 import config, workflow
 from w07.enums import ClaimStatus
 from w07.workflow import WorkflowError
 
+
+# 12/07 B+: 상계 흐름은 앱에서 꺼짐(config.AR_OFFSET_FLOW=False). 이 모듈은 옛 상계·채권 검토 로직 시험이라
+# 이 모듈을 돌릴 때만 켠다 — 2단계(A)에서 상계 코드와 함께 정리한다.
+def setUpModule():
+    from w07 import config as _cfg
+    _cfg.AR_OFFSET_FLOW = True
+
+
+def tearDownModule():
+    from w07 import config as _cfg
+    _cfg.AR_OFFSET_FLOW = False
+
+
 HOLD = co(6, "D-046=보류;*=전액 상계", note="D-046 입금 확인", holds="D-046=입금 확인 중:미입금 채권 입금 여부 확인")
 
 
@@ -75,7 +88,8 @@ class TestRecoveryPlan(unittest.TestCase):
         self.assertEqual(status(s, r), ClaimStatus.조건이행대기)
         s = build(*BEFORE, step, decide(7, cd["work_id"], "이행", "채권관리팀", note="회수 계획 8/31까지 300만원"),
                   ev(8, "은행회신", {"rebate_ids": r, "result": "성공"}))
-        self.assertEqual(s.one("SELECT amount FROM payment WHERE rebate_id=?", (r,))["amount"], 1_537_170)  # 상계 없음
+        p = s.one("SELECT amount, held FROM payment WHERE rebate_id=?", (r,))
+        self.assertEqual(p["amount"], 1_537_170 - p["held"])  # 12/07 B+: 상계 없음, 송금 = 장려금 − 30일 연체 보류
 
 
 if __name__ == "__main__":

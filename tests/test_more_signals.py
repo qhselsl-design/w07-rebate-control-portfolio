@@ -7,6 +7,18 @@ import unittest
 from tests.test_workflow import build
 
 
+# 12/07 B+: 상계 흐름은 앱에서 꺼짐(config.AR_OFFSET_FLOW=False). 이 모듈은 옛 상계·채권 검토 로직 시험이라
+# 이 모듈을 돌릴 때만 켠다 — 2단계(A)에서 상계 코드와 함께 정리한다.
+def setUpModule():
+    from w07 import config as _cfg
+    _cfg.AR_OFFSET_FLOW = True
+
+
+def tearDownModule():
+    from w07 import config as _cfg
+    _cfg.AR_OFFSET_FLOW = False
+
+
 class TestMoreSignals(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -86,7 +86,9 @@ CREATE TABLE ai_arcard (  -- 11/27 채권 카드 + AI 추천·브리핑 (채권 
 );
 CREATE TABLE payment (
     payment_id TEXT PRIMARY KEY, rebate_id TEXT NOT NULL, amount INTEGER NOT NULL, account TEXT,
-    result TEXT NOT NULL, event_id TEXT NOT NULL, biz_date TEXT NOT NULL
+    result TEXT NOT NULL, event_id TEXT NOT NULL, biz_date TEXT NOT NULL,
+    held INTEGER NOT NULL DEFAULT 0, released INTEGER NOT NULL DEFAULT 0, hold_reason TEXT NOT NULL DEFAULT ''
+    -- 12/07 B+: amount(송금) = 장려금 − held(이번 보류) + released(완납으로 풀린 지난 보류)
 );
 CREATE TABLE audit_log (
     log_id INTEGER PRIMARY KEY AUTOINCREMENT, biz_date TEXT NOT NULL, event_id TEXT NOT NULL,
@@ -112,7 +114,7 @@ CREATE TRIGGER event_no_delete BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, 
 REQUIRED_ON_CREATE = {
     WorkKind.승인: ("assignee", "due_date", "claims"),
     WorkKind.소명요청: ("assignee", "due_date", "detail.reason"),
-    WorkKind.채권협의: ("assignee", "due_date", "claims", "detail.offset"),
+    WorkKind.채권협의: ("assignee", "due_date", "claims"),  # 상계 검토면 detail.offset, 보류 확인이면 detail.유형 (workflow가 넣음)
     WorkKind.사후검토: ("assignee", "claims", "detail.reason"),
     WorkKind.조건이행: ("assignee", "due_date", "parent_work_id", "condition", "claims"),
     WorkKind.에스컬레이션: ("assignee", "due_date", "parent_work_id", "detail.reason"),
