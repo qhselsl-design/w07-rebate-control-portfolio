@@ -137,6 +137,8 @@ class Store:
         self.db.executescript(SCHEMA)
         self.biz_date: Optional[date] = None
         self.event_id: Optional[str] = None
+        self.skipped: dict[str, int] = {}
+        self.skipped_ids: set[str] = set()
 
     # ------------------------------------------------------------ 공통
     def q(self, sql: str, args: Iterable = ()) -> list[sqlite3.Row]:
@@ -176,7 +178,13 @@ class Store:
 
     def next_id(self, prefix: str, table: str, column: str, width: int = 4) -> str:
         n = self.one(f"SELECT COUNT(*) AS n FROM {table} WHERE {column} LIKE ?", (prefix + "-%",))["n"]
-        return f"{prefix}-{n + 1:0{width}d}"
+        return f"{prefix}-{n + self.skipped.get(prefix, 0) + 1:0{width}d}"
+
+    def skip_id(self, prefix: str) -> None:
+        """번호 하나를 비워 둔다 (12/07: 예외 결재 묶음이 없어져도 뒤 결재 번호를 예전과 같게). 사건 재생마다 같은 자리에서 다시 비운다."""
+        n = self.one("SELECT COUNT(*) AS n FROM work_item WHERE work_id LIKE ?", (prefix + "-%",))["n"]
+        self.skipped_ids.add(f"{prefix}-{n + self.skipped.get(prefix, 0) + 1:04d}")
+        self.skipped[prefix] = self.skipped.get(prefix, 0) + 1
 
     # ------------------------------------------------------------ 장려금 상태 (상태 변경 함수 1개)
     def set_claim_status(self, rebate_id: str, new: ClaimStatus, actor_type: Actor, actor: str,

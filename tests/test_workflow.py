@@ -72,10 +72,16 @@ class TestInitialRouting(unittest.TestCase):
     def test_normal_19_answer(self):
         """정답 고정: 정상 일괄 승인 작업에 정확히 이 19건(16,353,042원)이 들어간다 (J13 S3 버그 대책 ③)."""
         w = self.s.work("AP-0001")
-        self.assertEqual(w["title"], "2026-06 정상 일괄 승인 (19건)")
+        # 12/07 B+: 90일 초과 연체만 있던 18건도 정상 묶음으로 (예외 묶음 AP-0002는 빈 번호, G-01은 AP-0003 그대로)
+        self.assertEqual(w["title"], "2026-06 정상 일괄 승인 (37건)")
         self.assertEqual(w["assignee"], "영업지원팀")
-        self.assertEqual(lines(self.s, "AP-0001"), NORMAL_19)
+        got = lines(self.s, "AP-0001")
+        self.assertTrue(set(NORMAL_19) <= set(got))
+        extra = [r for r in got if r not in NORMAL_19]
+        self.assertEqual(len(extra), 18)
+        self.assertTrue(all(self.s.claim_eval(r)["flags"] == "채권협의필요" for r in extra))
         self.assertEqual(sum(self.s.claim(r)["amount"] for r in NORMAL_19), 16_353_042)
+        self.assertIsNone(self.s.one("SELECT 1 FROM work_item WHERE work_id='AP-0002'"))
 
     def test_g01_goes_to_exec_and_ar_batch_is_21(self):
         """C12: G-01 결재의 최종 승인권자는 영업임원이지만, 먼저 영업지원팀이 상신한다(원본 '영업지원팀 경유')."""
@@ -103,7 +109,7 @@ class TestInitialRouting(unittest.TestCase):
 
     def test_ai_is_recommendation_only(self):
         ai = {r["work_id"]: r["recommendation"] for r in self.s.q("SELECT * FROM ai_review")}
-        self.assertEqual(ai, {"AP-0001": "승인", "AP-0002": "승인", "AP-0003": "조건부승인", "PR-0001": "추가 확인 요청"})
+        self.assertEqual(ai, {"AP-0001": "승인", "AP-0003": "조건부승인", "PR-0001": "추가 확인 요청"})
         self.assertEqual(self.s.one("SELECT COUNT(*) n FROM work_item WHERE decided_by IS NOT NULL")["n"], 0)
 
 
@@ -212,7 +218,7 @@ class TestScenarioS2(unittest.TestCase):
         self.assertEqual((e["group_members"], e["group_sum"], e["required_approver"]),
                          ("D-011, D-024, D-037", 3_888_097, "영업임원"))
         self.assertEqual(status(s, "RB-00180"), ClaimStatus.승인대기)  # 12/07 B+: 채권 협의로 막지 않음
-        self.assertEqual(s.one("SELECT COUNT(*) n FROM work_item WHERE kind='승인'")["n"], 3)
+        self.assertEqual(s.one("SELECT COUNT(*) n FROM work_item WHERE kind='승인'")["n"], 2)  # 예외 묶음 없음 (AP-0002 빈 번호)
 
     def test_relation_release_needs_exec(self):
         """G8 C안 ③: 관계 단절 주장은 영업임원에게 상신. 영업지원팀은 해소를 확정할 수 없다(T22)."""
@@ -232,8 +238,10 @@ class TestScenarioS2(unittest.TestCase):
         self.assertEqual(s.work("AP-0003")["status"], WorkStatus.취소)
         self.assertEqual(s.claim_eval("RB-00180")["group_members"], "D-037")
         self.assertEqual(s.claim_eval("RB-00054")["group_sum"], 2_562_561)
-        self.assertIn("RB-00180", lines(s, "AP-0002"))  # 결정 전인 영업지원팀 예외 결재에 합류
-        g = s.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림' AND work_id > 'AP-0003'")
+        # 12/07: 예외 묶음 AP-0002가 없어져, 입금계좌 정황이 남은 RB-00180은 새 영업지원팀 예외 재승인으로 (연체만으론 예외 아님)
+        ex = s.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림' AND title LIKE '%영업지원팀 예외%'")
+        self.assertEqual(lines(s, ex["work_id"]), ["RB-00180"])
+        g = s.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림' AND work_id > 'AP-0003' AND title LIKE 'G-01%'")
         self.assertEqual((lines(s, g["work_id"]), g["assignee"], s.detail(g["work_id"])["결재자"]),
                          (["RB-00054", "RB-00120"], "영업지원팀", "영업임원"))  # 다시 상신부터
 

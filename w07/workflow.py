@@ -548,6 +548,11 @@ class Processor:
     # ------------------------------------------------------------ 작업결정 (P6)
     def _decide(self, ev: Event) -> None:
         p = ev.payload
+        if p.get("work_id", "") in self.s.skipped_ids:
+            # 12/07 비워 둔 결재 번호(예: 6월 예외 묶음 AP-0002)에 대한 예전 입력: 결재할 건이 없어 기록만 (시연 입력 호환)
+            self.s.audit(Actor.사람, p.get("decided_by", ""), "기록만(빈 결재 번호)", "작업", p["work_id"], None,
+                         p.get("decision"), "B+", "90일 예외 묶음 삭제로 비워 둔 번호 — 결재할 건 없음")
+            return
         w = self.s.work(p.get("work_id", ""))
         wid, kind = w["work_id"], WorkKind(w["kind"])
         if WorkStatus(w["status"]) not in OPEN_WORK:
@@ -1572,6 +1577,7 @@ class Processor:
         소명 중인 건은 소명이 끝난 뒤 올린다(P5 ②).
         """
         buckets = defaultdict(list)
+        legacy = set()  # 12/07 예전 규칙(90일 초과도 예외 묶음)이라면 만들었을 묶음 — 결재 번호를 예전과 같게 두려고만 씀
         for c in self.s.q("SELECT * FROM claim ORDER BY rebate_id"):
             st = ClaimStatus(c["status"])
             if st in CLOSED_CLAIM or st == ClaimStatus.접수:
@@ -1583,14 +1589,38 @@ class Processor:
                 continue
             e = self.s.claim_eval(c["rebate_id"])
             need = e["required_approver"]
-            normal = not e["flags"]
-            key = (c["period_ym"], 0 if need == config.TEAM_SALES_SUPPORT and normal else
-                   1 if need == config.TEAM_SALES_SUPPORT else 2, e["group_id"] or "", need)
+            # 12/07 B+: '90일 초과 연체'(R7 표시)만 있는 건은 예외 결재로 보내지 않는다. 연체는 지급 단계의 30일 보류로 처리하고
+            # 결재 목록에는 '보류 예정' 표시만 붙는다. 연체 표시는 AI 브리핑의 신호(다른 신호와 겹칠 때 근거)로 남긴다.
+            flags = set(e["flags"].split(", ")) - {""}
+            sup = need == config.TEAM_SALES_SUPPORT
+            normal = not (flags - {engine.FLAG_AR})
+            key = (c["period_ym"], 0 if sup and normal else 1 if sup else 2, e["group_id"] or "", need)
             buckets[key].append(c)
-        for (period, order, gid, need), claims in sorted(buckets.items()):
+            legacy.add((c["period_ym"], 0 if sup and not flags else 1 if sup else 2, e["group_id"] or "", need))
+
+        def open_of(key):
+            b_ = "|".join(map(str, key))
+            return next((w for w in self.s.open_works() if w["kind"] == WorkKind.승인 and w["decision"] is None
+                         and json.loads(w["detail"]).get("묶음") == b_), None)
+
+        # 번호 유지(12/07 사용자 결정): 예전 규칙이면 새로 만들었을 묶음이 이제 비었고, 같은 귀속월에 그 자리를 대신하는 새 묶음도
+        # 없으면 그 번호를 건너뛴다(예: 6월 예외 묶음 AP-0002 빈 번호, G-01은 AP-0003 그대로). 번호는 화면에서 쓰지 않는다.
+        made_new = {k for k in buckets if open_of(k) is None}
+        made_old = {k for k in legacy if open_of(k) is None}
+        extra = defaultdict(int)
+        for k in made_new - made_old:
+            extra[k[0]] += 1
+        for key in sorted(set(buckets) | made_old):
+            if key not in buckets:
+                if extra[key[0]]:
+                    extra[key[0]] -= 1
+                else:
+                    self.s.skip_id("AP")
+                continue
+            period, order, gid, need = key
+            claims = buckets[key]
             bucket = f"{period}|{order}|{gid}|{need}"
-            open_same = next((w for w in self.s.open_works() if w["kind"] == WorkKind.승인 and w["decision"] is None
-                              and json.loads(w["detail"]).get("묶음") == bucket), None)
+            open_same = open_of(key)
             if open_same:
                 # 보완(G8 C안): 아직 결정 전인 같은 묶음 결재가 있으면 새 작업 대신 그 결재에 다시 넣는다.
                 # 영업임원 결재가 한 번 더 생기지 않고, 지급 회차를 놓칠 위험을 줄인다.
@@ -2656,10 +2686,10 @@ class Processor:
             for me, other in ((nm.a, nm.b), (nm.b, nm.a)):
                 if me in rows:
                     rows[me].setdefault("관계 후보", []).append(dict(pair, **{"상대 대리점": other}))
-            me = nm.a if nm.a in rows else nm.b
-            cands.append({"유형": "관계 위험", "대리점": me,
-                          "근거": f"{nm.b if me == nm.a else nm.a}와 {'·'.join(nm.matched)}만 같음(그룹 아님), "
-                                  f"합산 200만원 초과 {len(over)}개월"})
+            for me in (x for x in (nm.a, nm.b) if x in rows):  # 12/07: 두 곳이 한 결재에 있으면 둘 다 (정상 묶음이 커져 함께 들어옴)
+                cands.append({"유형": "관계 위험", "대리점": me,
+                              "근거": f"{nm.b if me == nm.a else nm.a}와 {'·'.join(nm.matched)}만 같음(그룹 아님), "
+                                      f"합산 200만원 초과 {len(over)}개월"})
         # 근처 신호 거르기 (11/23): 시점 '근접'과 규모는 혼자면 후보로 올리지 않는다(수치는 AI에 그대로 간다)
         # - 근접: 관계 후보·지난 회차 반려·마스터 변경 또는 강한 규모(NEAR_AR_LARGE배 이상, 회수율 기준 미만)와 겹칠 때만
         # - 규모: 시점(초과·근접 후보)·관계·반려·마스터 변경과 겹치거나 NEAR_AR_LARGE배 이상일 때만

@@ -50,7 +50,7 @@ class TestCandidates(unittest.TestCase):
         self.assertFalse([c for c in h3["규칙 근처 후보"] if c["유형"] == "관계 위험"])
 
     def test_over_90_is_left_to_rule(self):
-        h2 = hist_of(self.s, "AP-0002")  # D-034는 90일 초과(R7)라 시점·규모 후보에서 빠짐
+        h2 = hist_of(self.s, "AP-0001")  # D-034는 90일 초과(R7)라 시점·규모 후보에서 빠짐 (12/07부터 정상 묶음)
         self.assertFalse([c for c in h2["규칙 근처 후보"] if c["대리점"] == "D-034" and c["유형"] != "관계 위험"])
 
 
