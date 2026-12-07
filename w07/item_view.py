@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from html import escape as _e
 
+from . import config
 from .ui import named, risk_chip, risk_chips, same_fact
 
 PASS, COND, HOLD, REJ = "통과", "건별 조건", "건별 보류", "반려"
@@ -520,14 +521,19 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
     done = [c for c in pay if c["status"] == "지급완료"]
     fail = [c for c in pay if c["status"] == "지급실패"]
     out = [c for c in cl if c not in pay and c["status"] != "반려"]
-    # 12/01 송금액 = payment 테이블의 실제 송금액(지급완료·실패), 지급예정은 장려금 − 채권 검토에서 정한 상계액
+    # 12/01 송금액 = payment 테이블의 실제 송금액(지급완료·실패). 12/07 B+: 지급예정은 장려금 − 30일 연체 보류 + 완납 해제
     proc = getattr(s, "processor", None)
-    sent = {}
+    sent, _hp = {}, None
     for c in pay:
         p_ = (s.one("SELECT amount FROM payment WHERE rebate_id=? ORDER BY payment_id DESC LIMIT 1", (c["rebate_id"],))
               if c["status"] != "지급예정" else None)
-        sent[c["rebate_id"]] = (int(p_["amount"]) if p_ else
-                                int(c["amount"] or 0) - (proc._offset_of(c["rebate_id"]) if proc else 0))
+        if p_:
+            sent[c["rebate_id"]] = int(p_["amount"])
+        else:
+            if proc and _hp is None:
+                _hp = proc.hold_plan(period)
+            h_ = proc.hold_of(c["rebate_id"], _hp) if proc else (0, 0, "")
+            sent[c["rebate_id"]] = int(c["amount"] or 0) - h_[0] + h_[1]
 
     def _sent(xs) -> int:
         return sum(sent[c["rebate_id"]] for c in xs)
@@ -536,7 +542,7 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
         return sum(int(c["amount"] or 0) for c in xs) - _sent(xs)
 
     def _money(xs) -> str:
-        return f"송금 {_sent(xs):,}원" + (f" · 상계 {_off(xs):,}원" if _off(xs) else "")
+        return f"송금 {_sent(xs):,}원" + (f" · 보류 {_off(xs):,}원" if _off(xs) > 0 else f" · 보류 해제 {-_off(xs):,}원" if _off(xs) else "")
     tiles = [("결재 승인 · 이체 대상", f"{len(pay)}건", f"장려금 {_won(pay)} · " + _money(pay)),
              ("지급완료", f"{len(done)}건", _money(done) if done else "-"),
              ("지급실패", f"{len(fail)}건", _won(fail) if fail else "-"),
@@ -561,8 +567,8 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
                        f'<td style="text-align:right">{(int(c["amount"] or 0) - sent[c["rebate_id"]]):,}</td>'
                        f'<td style="text-align:right"><b>{sent[c["rebate_id"]]:,}</b></td><td>{chip(c["status"])}</td></tr>' for c in pay)
         st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>이체 목록</b> <span class="w-small">{len(pay)}건 · '
-                    f'송금 = 장려금 − 상계(채권 검토에서 정한 연체 채권 상계) · 원</span></div>'
-                    f'<table class="g-tbl"><tr><th>대리점</th><th style="text-align:right">장려금</th><th style="text-align:right">상계</th>'
+                    f'송금 = 장려금 − 보류(약정일 지나 {config.HOLD_DAYS}일 초과 연체, 연체액 한도) + 완납 시 지난 보류 해제 · 상계 없음 · 원</span></div>'
+                    f'<table class="g-tbl"><tr><th>대리점</th><th style="text-align:right">장려금</th><th style="text-align:right">보류(−)·해제(+)</th>'
                     f'<th style="text-align:right">송금</th><th>상태</th></tr>{rows}</table></div>',
                     unsafe_allow_html=True)
     if out:

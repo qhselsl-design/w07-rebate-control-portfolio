@@ -72,10 +72,16 @@ class TestInitialRouting(unittest.TestCase):
     def test_normal_19_answer(self):
         """정답 고정: 정상 일괄 승인 작업에 정확히 이 19건(16,353,042원)이 들어간다 (J13 S3 버그 대책 ③)."""
         w = self.s.work("AP-0001")
-        self.assertEqual(w["title"], "2026-06 정상 일괄 승인 (19건)")
+        # 12/07 B+: 90일 초과 연체만 있던 18건도 정상 묶음으로 (예외 묶음 AP-0002는 빈 번호, G-01은 AP-0003 그대로)
+        self.assertEqual(w["title"], "2026-06 정상 일괄 승인 (37건)")
         self.assertEqual(w["assignee"], "영업지원팀")
-        self.assertEqual(lines(self.s, "AP-0001"), NORMAL_19)
+        got = lines(self.s, "AP-0001")
+        self.assertTrue(set(NORMAL_19) <= set(got))
+        extra = [r for r in got if r not in NORMAL_19]
+        self.assertEqual(len(extra), 18)
+        self.assertTrue(all(self.s.claim_eval(r)["flags"] == "채권협의필요" for r in extra))
         self.assertEqual(sum(self.s.claim(r)["amount"] for r in NORMAL_19), 16_353_042)
+        self.assertIsNone(self.s.one("SELECT 1 FROM work_item WHERE work_id='AP-0002'"))
 
     def test_g01_goes_to_exec_and_ar_batch_is_21(self):
         """C12: G-01 결재의 최종 승인권자는 영업임원이지만, 먼저 영업지원팀이 상신한다(원본 '영업지원팀 경유')."""
@@ -84,9 +90,10 @@ class TestInitialRouting(unittest.TestCase):
         self.assertEqual((self.s.detail("AP-0003")["결재자"], self.s.detail("AP-0003")["단계"]), ("영업임원", "상신"))
         self.assertEqual(w["due_date"], "2026-07-03")  # 상신 기한 2영업일
         self.assertEqual(lines(self.s, "AP-0003"), G01_JUN)
+        # 12/07 B+: 90일 초과 상계 검토(21건) 대신 30일 초과 연체 '보류 확인' 업무 1건 (지급을 막지 않음)
         co = lines(self.s, "CO-0001")
-        self.assertEqual(len(co), 21)
-        self.assertEqual(sum(self.s.claim(r)["amount"] for r in co), 20_806_770)
+        self.assertEqual(self.s.detail("CO-0001")["유형"], "보류확인")
+        self.assertEqual(len(co), 29)
 
     def test_reconciliation_40_no_gap_no_overlap(self):
         """전체 대사: 6월 미지급 40건이 승인 작업에 한 번씩만 들어간다."""
@@ -98,11 +105,11 @@ class TestInitialRouting(unittest.TestCase):
     def test_original_status_mapping(self):
         counts = {r["status"]: r["n"] for r in self.s.q("SELECT status, COUNT(*) n FROM claim GROUP BY status")}
         # C4(11/22): 1~5월 G-01 권한 미달 지급 15건은 사후검토 작업이 열려 사후검토필요
-        self.assertEqual(counts, {"지급완료": 181, "사후검토필요": 15, "반려": 4, "승인대기": 19, "채권협의대기": 21})
+        self.assertEqual(counts, {"지급완료": 181, "사후검토필요": 15, "반려": 4, "승인대기": 40})  # 12/07 B+: 채권협의대기 없음
 
     def test_ai_is_recommendation_only(self):
         ai = {r["work_id"]: r["recommendation"] for r in self.s.q("SELECT * FROM ai_review")}
-        self.assertEqual(ai, {"AP-0001": "승인", "AP-0002": "승인", "AP-0003": "조건부승인", "PR-0001": "추가 확인 요청"})
+        self.assertEqual(ai, {"AP-0001": "승인", "AP-0003": "조건부승인", "PR-0001": "추가 확인 요청"})
         self.assertEqual(self.s.one("SELECT COUNT(*) n FROM work_item WHERE decided_by IS NOT NULL")["n"], 0)
 
 
@@ -136,7 +143,7 @@ class TestReplay(unittest.TestCase):
 
 
 class TestScenarioS1(unittest.TestCase):
-    """S1: 정상 일괄 승인 + G-01 영업임원 조건부 승인 + 채권관리팀 협의 → 지급예정 → 은행회신."""
+    """S1: 정상 일괄 승인 + G-01 영업임원 조건부 승인 + 채권관리팀 보류 확인 → 지급예정 → 은행회신 (12/07 B+: 상계 협의 대신)."""
 
     @classmethod
     def setUpClass(cls):
@@ -145,7 +152,7 @@ class TestScenarioS1(unittest.TestCase):
             decide(3, "AP-0002", "승인", "영업지원팀"),
             submit(4, note="G-01 합산 확인, 영업임원 결재 필요"),
             decide(5, "AP-0003", "조건부 승인", "영업임원", condition="소명 회신 제출", note="합산 확인"),
-            decide(6, "CO-0001", "상계 후 지급", "채권관리팀", note="상계"),
+            decide(6, "CO-0001", "확인", "채권관리팀", note="보류 대상 확인"),
         ]
         cls.s = build(*cls.events)
 
@@ -166,10 +173,11 @@ class TestScenarioS1(unittest.TestCase):
         self.assertEqual(ready, 38)
         self.assertEqual(s.one("SELECT COUNT(*) n FROM payment")["n"], 2)
 
-    def test_ar_open_blocks_payment_even_if_approved(self):
-        """채권 협의와 승인은 동시 진행. 승인만 끝나도 채권 협의가 열려 있으면 지급예정이 아니다 (P5)."""
-        s = build(decide(2, "AP-0002", "승인", "영업지원팀"))
-        self.assertTrue(all(status(s, r) == ClaimStatus.채권협의대기 for r in lines(s, "CO-0001")))
+    def test_hold_check_does_not_block_payment(self):
+        """12/07 B+: 보류 확인이 열려 있어도 승인이 끝나면 지급예정 (보류는 이체 때 자동 차감)."""
+        s = build(decide(2, "AP-0001", "승인", "영업지원팀"))
+        self.assertEqual(s.work("CO-0001")["status"], WorkStatus.열림)
+        self.assertTrue(all(status(s, r) == ClaimStatus.지급예정 for r in NORMAL_19))
 
     def test_condition_not_met_requires_reapproval(self):
         """R10: 조건 미이행이면 지급예정으로 가지 않고 새 승인 작업이 생긴다."""
@@ -209,8 +217,8 @@ class TestScenarioS2(unittest.TestCase):
         e = s.claim_eval("RB-00180")
         self.assertEqual((e["group_members"], e["group_sum"], e["required_approver"]),
                          ("D-011, D-024, D-037", 3_888_097, "영업임원"))
-        self.assertEqual(status(s, "RB-00180"), ClaimStatus.채권협의대기)
-        self.assertEqual(s.one("SELECT COUNT(*) n FROM work_item WHERE kind='승인'")["n"], 3)
+        self.assertEqual(status(s, "RB-00180"), ClaimStatus.승인대기)  # 12/07 B+: 채권 협의로 막지 않음
+        self.assertEqual(s.one("SELECT COUNT(*) n FROM work_item WHERE kind='승인'")["n"], 2)  # 예외 묶음 없음 (AP-0002 빈 번호)
 
     def test_relation_release_needs_exec(self):
         """G8 C안 ③: 관계 단절 주장은 영업임원에게 상신. 영업지원팀은 해소를 확정할 수 없다(T22)."""
@@ -230,8 +238,10 @@ class TestScenarioS2(unittest.TestCase):
         self.assertEqual(s.work("AP-0003")["status"], WorkStatus.취소)
         self.assertEqual(s.claim_eval("RB-00180")["group_members"], "D-037")
         self.assertEqual(s.claim_eval("RB-00054")["group_sum"], 2_562_561)
-        self.assertIn("RB-00180", lines(s, "AP-0002"))  # 결정 전인 영업지원팀 예외 결재에 합류
-        g = s.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림' AND work_id > 'AP-0003'")
+        # 12/07: 예외 묶음 AP-0002가 없어져, 입금계좌 정황이 남은 RB-00180은 새 영업지원팀 예외 재승인으로 (연체만으론 예외 아님)
+        ex = s.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림' AND title LIKE '%영업지원팀 예외%'")
+        self.assertEqual(lines(s, ex["work_id"]), ["RB-00180"])
+        g = s.one("SELECT * FROM work_item WHERE kind='승인' AND status='열림' AND work_id > 'AP-0003' AND title LIKE 'G-01%'")
         self.assertEqual((lines(s, g["work_id"]), g["assignee"], s.detail(g["work_id"])["결재자"]),
                          (["RB-00054", "RB-00120"], "영업지원팀", "영업임원"))  # 다시 상신부터
 
@@ -261,7 +271,7 @@ class TestScenarioS2(unittest.TestCase):
 
     def test_correction_after_approval_invalidates_old_approval(self):
         """승인 뒤 정정: 낡은 승인으로는 지급예정이 될 수 없다 (P5 ③)."""
-        ok = [submit(2), decide(3, "AP-0003", "승인", "영업임원", note="채권 협의로 충분"), decide(4, "CO-0001", "그대로 지급", "채권관리팀")]
+        ok = [submit(2), decide(3, "AP-0003", "승인", "영업임원", note="연체는 이체 때 보류")]
         s = build(*ok)
         self.assertEqual(status(s, "RB-00180"), ClaimStatus.지급예정)
         s2 = build(*ok, S2_CORRECT)

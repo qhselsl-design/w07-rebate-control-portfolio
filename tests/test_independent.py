@@ -36,10 +36,11 @@ class TestIndependentCheck(unittest.TestCase):
     def test_normal_batch_equals_independent_normal(self):
         """사건 처리기의 정상 일괄 승인 작업 = 독립 계산의 정상 건 (전체 대사)."""
         s = workflow.rebuild(":memory:", events=workflow.scenario_events(session_file=None), ds=self.ds)
-        normal = sorted(k for k, v in self.indep.items() if not v["reasons"])
+        # 12/07 B+: 90일 초과 연체는 결재 예외 사유가 아님 (지급 때 30일 보류) → 그 사유만 있으면 정상 묶음
+        normal = sorted(k for k, v in self.indep.items() if not set(v["reasons"]) - {"90일초과연체"})
         self.assertEqual([l["rebate_id"] for l in s.active_lines("AP-0001")], normal)
-        exceptions = {k for k, v in self.indep.items() if v["reasons"]}
-        routed = {l["rebate_id"] for w in ("AP-0002", "AP-0003") for l in s.active_lines(w)}
+        exceptions = {k for k, v in self.indep.items() if set(v["reasons"]) - {"90일초과연체"}}
+        routed = {l["rebate_id"] for w in ("AP-0003",) for l in s.active_lines(w)}
         self.assertEqual(routed, exceptions)
 
 

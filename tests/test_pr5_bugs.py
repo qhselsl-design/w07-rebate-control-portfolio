@@ -167,10 +167,11 @@ class TestIneligible(unittest.TestCase):
             build(self.CORR, decide(11, self.wid, "승인", "영업지원팀"))
 
     def test_reject_or_hold_item(self):
-        s = build(self.CORR, decide(11, self.wid, "승인", "영업지원팀", items="RB-00018=반려;*=통과", note="대상 아님"))
+        # 12/07: 90일 연체 건이 정상 묶음으로 가서 예외 결재에는 RB-00018 한 건만 남는다 → 반려(전체 결정)로 시험
+        s = build(self.CORR, decide(11, self.wid, "반려", "영업지원팀", items="RB-00018=반려", note="대상 아님"))
         self.assertEqual(status(s, "RB-00018"), ClaimStatus.반려)
-        s = build(self.CORR, decide(11, self.wid, "승인", "영업지원팀", items="RB-00018=보류;*=통과", note="대상 여부 확인"))
-        self.assertNotIn(status(s, "RB-00018"), (ClaimStatus.지급예정, ClaimStatus.지급완료))
+        with self.assertRaises(WorkflowError):  # 한 건뿐인 결재에서 건별 보류 + 통과 0건은 거부, 승인도 불가
+            build(self.CORR, decide(11, self.wid, "승인", "영업지원팀", items="RB-00018=보류", note="대상 여부 확인"))
 
 
 if __name__ == "__main__":
