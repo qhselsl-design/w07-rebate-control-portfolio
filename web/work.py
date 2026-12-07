@@ -191,6 +191,16 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         _infos = [x_ for x_ in (_grp_info(w_) for w_ in s.open_works() if w_["assignee"] == role) if x_]
         _group_list(st, S, _infos)
         raise _Stop
+    # 12/07 정상 일괄 결재도 상신처럼 첫 화면 = 목록: 위험한 건 하나씩 + 위험 신호 없는 건 묶음 한 줄 → [열기]로 건별 확인
+    _nb_first = (kind == WorkKind.승인 and is_open and d.get("단계") != "상신" and role == w["assignee"]
+                 and any(x_ in w["title"] for x_ in ("정상 일괄", "영업지원팀 예외")))
+    if _nb_first and S.get("nb_pick") != wid and not (S.get(f"itst-{wid}") or {}).get("open"):
+        _normal_list(st, S, s, w, lines)
+        raise _Stop
+    if _nb_first and S.get("nb_pick") == wid:
+        if back_slot.button("← 정상 결재 목록", key=f"nb-back-{wid}"):
+            S["nb_pick"] = None
+            go_work(S, wid)
     if S.get("grp_pick") == wid and is_open and d.get("단계") == "상신":
         if back_slot.button("← 전결 한도 초과 상신 목록", key=f"grp-back-{wid}"):
             S["grp_pick"] = None
@@ -245,7 +255,12 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         or (kind == WorkKind.조건이행 and (S.get(f"pcst-{wid}") or {}).get("open")))
     grp_id = next((evals[l_["rebate_id"]]["group_id"] for l_ in lines if evals[l_["rebate_id"]]["group_id"]), None)
     one_grp = bool(grp_id) and len({evals[l_["rebate_id"]]["group_id"] or "" for l_ in lines}) == 1
-    two = kind == WorkKind.승인 and is_open and bool(j) and not sub_wait and one_grp and not it_open
+    # 12/07 정상 일괄 결재도 상신처럼 두 칸: 위험한 건(AI가 짚은 건 · 정산 지표 경고)은 건별 확인, 지표를 보이고, 나머지는 묶음 결재
+    nb_ = kind == WorkKind.승인 and stage != "상신" and any(x_ in w["title"] for x_ in ("정상 일괄", "영업지원팀 예외"))
+    two = kind == WorkKind.승인 and is_open and bool(j) and not sub_wait and (one_grp or nb_) and not it_open
+    settle_all = _settle(s, lines) if kind == WorkKind.승인 and j else None  # 정산 지표 (§5) — 카드·건별 확인·목록이 같이 씀
+    settle_warn = {r_["agency"]: r_["warn"] for r_ in (settle_all or {}).get("warn_rows", [])}
+    diag_sig = _diag_signals(lines) if nb_ else {}  # 부정 진단 신호(채택 규칙 묶음)가 하나라도 있는 곳 → 건별 확인
     t_ai = t_fact = t_rf = t_items = t_doc = R_box = None
     if (two or sub_wait) and j:
         _chips = ([(f"{config.TEAM_SALES_SUPPORT} 상신 단계", "yel")] if stage == "상신" else
@@ -261,27 +276,41 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             "결재 › " + ("전결 한도 초과" if final_approver(w) != config.TEAM_SALES_SUPPORT else "정상 결재" if "정상" in w["title"] else "결재"),
             ui.name(w), _chips))
     if two:
-        (t_ai, t_fact, t_rf, t_items, t_doc), R_box = _two_col(st, wid, ["AI 브리핑", "관계 근거", "장려금 증감", f"건별 처리 {n}", "문서"])
+        if nb_ and not one_grp:  # 정상 일괄: 첫 화면 = 건별 처리 (위험한 건 하나씩 + 나머지 묶음 한 줄)
+            (t_items, t_ai, t_fact, t_rf, t_doc), R_box = _two_col(
+                st, wid, [f"건별 처리 {n}", "정산 지표 · AI 브리핑", "규칙 근거", "장려금 증감", "문서"])
+        else:
+            (t_ai, t_fact, t_rf, t_items, t_doc), R_box = _two_col(
+                st, wid, ["AI 브리핑", "관계 근거", "장려금 증감", f"건별 처리 {n}", "문서"])
         _pts = [x_ for x_ in (json.loads(pt_row["findings_json"] or "[]") if pt_row and pt_row["status"] in ("AI", "저장한 답") else [])]
         _rid_of = {l_["agency_id"]: l_["rebate_id"] for l_ in lines}
         _need = {}
         for f_ in _pts:
             if f_.get("agency") in _rid_of and f_["agency"] not in _need:
                 _need[f_["agency"]] = f_
+        for a_, ws_ in settle_warn.items():  # 정산 지표가 기준을 벗어난 곳도 건별 확인 (확인할 거리, 부정 판단 아님)
+            if a_ in _rid_of and a_ not in _need:
+                _need[a_] = {"agency": a_, "kind": None, "point": " · ".join(x_ for _, x_ in ws_), "settle": True}
+        for a_, sg_ in diag_sig.items():
+            if a_ in _rid_of and a_ not in _need:
+                _need[a_] = {"agency": a_, "kind": None, "point": "부정 진단 신호 " + " · ".join(sg_), "settle": True}
         _ai_main, _need_slot = t_ai.container(), t_ai.container()
         t_ai = _ai_main
         with _need_slot.container(border=True):
-            st.markdown(f'<b>확인이 필요한 건 {len(_need)}건</b> <span class="w-small">AI가 짚은 건 · 나머지는 그룹 결정이 그대로 적용</span>'
-                        if _need else '<b>확인이 필요한 건 없음</b> <span class="w-small">AI가 짚은 건이 없어 그룹 결정이 모든 건에 적용</span>')
+            _rest_w = "나머지는 묶음으로 한 번에 결재" if nb_ and not one_grp else "나머지는 그룹 결정이 그대로 적용"
+            st.markdown(f'<b>확인이 필요한 건 {len(_need)}건</b> <span class="w-small">AI가 짚은 건 · 정산 지표 경고 · {_rest_w}</span>'
+                        if _need else f'<b>확인이 필요한 건 없음</b> <span class="w-small">AI가 짚은 건과 정산 지표 경고가 없음 · {_rest_w}</span>')
             for a_, f_ in _need.items():
                 c1_, c2_ = st.columns([1.3, 4], vc=True)
                 if c1_.button(ag_names.get(a_, a_), key=f"need-{wid}-{a_}", wide=True):
                     S.setdefault(f"itst-{wid}", {"open": None, "sel": {}, "ok": []})["open"] = _rid_of[a_]
                     raise Rerun
-                c2_.markdown(f'{ui.risk_chip(f_.get("kind"), False)} <span class="w-small">{ui.esc(f_.get("point", ""))[:90]}</span>')
+                c2_.markdown((ui.chip("정산 지표", "red") if f_.get("settle") else ui.risk_chip(f_.get("kind"), False))
+                             + f' <span class="w-small">{ui.esc(f_.get("point", ""))[:90]}</span>')
         from w07 import rollforward as _rf2
         t_rf.markdown(_rf2.mini_html(sorted({l_["agency_id"] for l_ in lines}), ("장려금", "채권"),
-                                     f'{ui.glabel(grp_id)} 장려금·채권 증감 (1~6월, 천원)'))
+                                     (f'{ui.glabel(grp_id)} 장려금·채권 증감 (1~6월, 천원)' if one_grp
+                                      else f'이번 결재 {len({l_["agency_id"] for l_ in lines})}곳 장려금·채권 증감 (1~6월, 천원)')))
         with t_doc:
             _docs = s.q("SELECT DISTINCT w2.work_id, w2.title FROM work_claim l JOIN work_claim l2 ON l2.rebate_id=l.rebate_id "
                         "JOIN work_item w2 ON w2.work_id=l2.work_id WHERE l.work_id=? AND w2.kind='소명요청' ORDER BY w2.work_id", (wid,))
@@ -433,7 +462,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         items_slot = (_items_out if it_open else t_items if two else st.container() if kind == WorkKind.승인 and is_open else None)
         evid_slot = t_fact if two else st.container() if kind == WorkKind.승인 else None
         merged = None
-        settle_ = None
+        settle_ = settle_all
         bullets = []
         if j:
             if brief:
@@ -462,7 +491,6 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             if j.get("limits"):
                 extra += "<div><b>자료 한계</b></div><ul>" + "".join(f"<li>{md(x)}</li>" for x in j["limits"]) + "</ul>"
             short = " · ".join(ui.rule_short(x) for x in sit)
-            settle_ = _settle(s, lines)  # 12/07 영업지원팀 정산 지표 (§5 다섯 개)
             if settle_:
                 (t_ai if two else evid_slot).markdown(_settle_card(settle_, ag_names, narrow=two))  # 그룹 결재는 첫 탭(AI 브리핑)에
             if two:
@@ -738,7 +766,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 grp_sub = bool(stage == "상신" and one_grp)
                 ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_,
                         "group": group_mode, "hold": _hold_planned(s, claim_ids),
-                        "settle": {r_["agency"]: r_["warn"] for r_ in (settle_ or {}).get("warn_rows", [])}}
+                        "settle": settle_warn, "diag": diag_sig,
+                        "settle_rows": {r_["agency"]: r_ for r_ in (settle_all or {}).get("rows", [])}}
                 if group_mode:
                     no_hold = set(claim_ids)
                 with (items_slot if items_slot is not None else st.container()):
@@ -1009,6 +1038,22 @@ def _hold_planned(s, rids) -> dict[str, int]:
     return out
 
 
+def _diag_signals(lines: list) -> dict[str, list[str]]:
+    """12/07 정상 일괄 결재: 부정 진단(채택 규칙 묶음)에서 신호가 하나라도 켜진 대리점 → ['한도 근접 2회', ...].
+    신호 1개는 의심 후보가 아니라 '지켜볼 곳'이지만, 묶음에서 빼 건별로 확인하게 한다 (정황 ≠ 부정 판단, M6)."""
+    from . import cycle
+    if not lines:
+        return {}
+    try:
+        res = cycle.month_rs(lines[0]["period_ym"], cycle.adopted())
+    except Exception:  # noqa: BLE001 — 규칙 계산 원본이 없거나 검증 달이 아니면 신호 없이 그대로
+        return {}
+    names = {r_["id"]: r_["name"] for r_ in res["rules"]}
+    mine = {l_["agency_id"] for l_ in lines}
+    return {r_["id"]: [f'{names[k]} {c["txt"]}'.strip() for k, c in r_["cells"].items() if c["on"]]
+            for r_ in res["rows"] if r_["id"] in mine and any(c["on"] for c in r_["cells"].values())}
+
+
 def _settle(s, lines: list) -> dict | None:
     """12/07 영업지원팀 정산 지표 (docs/영업지원팀_정산지표.md §5). 원본이 없으면 None (화면은 카드를 빼고 그대로)."""
     from w07 import settle_metrics as sm
@@ -1105,6 +1150,80 @@ def _done_actions(st, S: dict, key: str, next_work=None) -> None:
             go_work(S, next_work[0])
     else:
         c2.button("다음 대기 업무 없음", key=f"dn-next-{key}", disabled=True, wide=True)
+
+
+def _normal_list(st, S: dict, s, w, lines: list) -> None:
+    """12/07 정상 일괄 결재 첫 화면 (상신 목록과 같은 모양). 위험 신호 = AI 확인할 점 · 정산 지표 경고 · 부정 진단 신호.
+    위험한 건은 한 줄씩 [열기] → 건별 확인(지표·신호 카드), 나머지는 묶음 한 줄 [열기] → 묶음 확인(풀어서 건별 처리 가능).
+    다 확인하면 [결정 제출로] → 두 칸 결재 화면. 위험 신호는 정황이지 부정 판단이 아님(M6)."""
+    from . import items as _it
+    wid = w["work_id"]
+    act = [l_ for l_ in lines if l_["result"] != "제외"]
+    pt_ = s.one("SELECT findings_json, status FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))
+    ai_k = {}
+    for f_ in (json.loads(pt_["findings_json"] or "[]") if pt_ and pt_["status"] in ("AI", "저장한 답") else []):
+        ai_k.setdefault(f_.get("agency"), []).append(f_.get("kind"))
+    t_ = _settle(s, lines) or {}
+    warn = {r_["agency"]: [x for _, x in r_["warn"]] for r_ in t_.get("warn_rows", [])}
+    diag = _diag_signals(lines)
+    hold = _hold_planned(s, [l_["rebate_id"] for l_ in act])
+    risky = [l_ for l_ in act if l_["agency_id"] in ai_k or l_["agency_id"] in warn or l_["agency_id"] in diag]
+    rest = [l_ for l_ in act if l_ not in risky]
+    stt = S.setdefault(f"itst-{wid}", {"open": None, "sel": {}, "ok": []})
+    amt_all = sum(int(l_["amount"] or 0) for l_ in act)
+    st.markdown(item_view.title_html("결재 › 정상 결재", ui.name(w),
+                                     [(f"위험 신호 {len(risky)}건", "red" if risky else "grn"), (f"묶음 {len(rest)}건", "gry"),
+                                      (f"{len(act)}건 · {ui.won(amt_all)}", "gry")])
+                + '<div class="w-small" style="margin:-4px 0 8px">위험 신호(AI 확인할 점 · 정산 지표 경고 · 부정 진단 신호)가 있는 건은 '
+                  '<b>하나씩 열어</b> 지표를 보고 처리를 정하고, 나머지는 <b>묶음으로 한 번에</b> 확인합니다(묶음을 풀어 건별 처리 가능). '
+                  '위험 신호는 정황이지 부정 판단이 아닙니다.</div>')
+    if t_:
+        T = t_["totals"]
+        st.markdown(ui.tiles([("청구 장려율", f'{T["rate"] * 100:.1f}%' if T["rate"] else "-", f'중앙값 {t_["median"] * 100:.1f}% · 정책 C안 {t_["policy_rate"] * 100:.2f}%'),
+                              ("장려금 후 이익", ui.man(T["contrib"]), f'이익률 {T["contrib"] / T["sales"] * 100:.1f}%' if T["sales"] else "-"),
+                              ("30일 초과 보류 예정", ui.man(T["hold"]) if T["hold"] else "없음", f'{T["hold_n"]}곳 · 이체 때 자동'),
+                              ("주문 ÷ 실적", "이상 없음" if T["order_ok"] else "확인", "기준선 0.23~0.28", "" if T["order_ok"] else "bad")]))
+    done = 0
+    for l_ in risky:
+        a_ = l_["agency_id"]
+        ok_ = l_["rebate_id"] in stt["ok"]
+        done += ok_
+        chips = (ui.risk_chips(ai_k.get(a_) or []) + " " if ai_k.get(a_) else "") \
+            + "".join(ui.chip(x, "red") + " " for x in warn.get(a_, [])) \
+            + "".join(ui.chip(x, "yel") + " " for x in diag.get(a_, [])) \
+            + (ui.chip(f"보류 예정 {hold[l_['rebate_id']]:,}원", "gry") if hold.get(l_["rebate_id"]) else "")
+        with st.container(border=True):
+            cc = st.columns([2.4, 1.4, 3.6, 1.4, 1.0], vc=True)
+            cc[0].markdown(f'<b>{ui.esc(ui.NAMES.get(a_, a_))}</b><div class="w-small">{a_.replace("-", "‑")} · {int(l_["period_ym"][5:])}월</div>')
+            cc[1].markdown(f'<span style="white-space:nowrap">{ui.won(l_["amount"])}</span>')
+            cc[2].markdown(chips)
+            sel_ = item_view.SHOW.get(stt["sel"].get(l_["rebate_id"]) or item_view.PASS, "승인")
+            cc[3].markdown(ui.chip(f"✓ {sel_}", "grn") if ok_ else ui.chip("확인 필요", "red"))
+            if cc[4].button("다시 보기" if ok_ else "열기", key=f"nb-open-{wid}-{l_['rebate_id']}", pri=not ok_):
+                stt["open"] = l_["rebate_id"]
+                raise Rerun
+    if rest:
+        ok_ = bool(stt.get("bundle_ok"))
+        done += ok_
+        n_h = sum(1 for l_ in rest if hold.get(l_["rebate_id"]))
+        with st.container(border=True):
+            cc = st.columns([2.4, 1.4, 3.6, 1.4, 1.0], vc=True)
+            cc[0].markdown(f'<b>나머지 {len(rest)}곳 (묶음)</b><div class="w-small">위험 신호 없음</div>')
+            cc[1].markdown(f'<span style="white-space:nowrap">{ui.won(sum(int(l_["amount"] or 0) for l_ in rest))}</span>')
+            cc[2].markdown('<span class="w-small">AI · 정산 지표 · 부정 진단 모두 해당 없음 · 묶음으로 한 번에 확인 (풀어서 건별 처리 가능)</span>'
+                           + (" " + ui.chip(f"보류 예정 {n_h}건", "gry") if n_h else ""))
+            cc[3].markdown(ui.chip("✓ 승인(묶음)", "grn") if ok_ else ui.chip("확인 필요", "red"))
+            if cc[4].button("다시 보기" if ok_ else "열기", key=f"nb-open-{wid}-bundle", pri=not ok_):
+                stt["open"] = item_view.BUNDLE
+                raise Rerun
+    total = len(risky) + (1 if rest else 0)
+    left = total - done
+    st.markdown(f'<div class="w-small" style="margin:6px 0">확인 {done}/{total}'
+                + (f' · <b style="color:#b42318">{left}건 남음</b> — 모두 확인하면 결정을 제출할 수 있습니다' if left else ' · 모두 확인했습니다')
+                + '</div>')
+    if st.button(f"결정 제출로 → ({len(act)}건)", key=f"nb-go-{wid}", pri=not left, wide=True):
+        S["nb_pick"] = wid
+        go_work(S, wid)
 
 
 def _group_list(st, S: dict, infos: list[dict]) -> None:
