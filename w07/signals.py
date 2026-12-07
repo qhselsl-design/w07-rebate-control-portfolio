@@ -16,9 +16,9 @@ import json
 import re
 from typing import Callable, Optional
 
-from . import config, engine, verify
+from . import config, engine, settle_metrics, verify
 
-PROMPT_VERSION = "s2-20261207"  # s2: 30일 보류 자동, 90일은 장기 연체 참고 신호
+PROMPT_VERSION = "s3-20261207"  # s2: 30일 보류 자동, 90일은 장기 연체 참고 신호
 LEVELS = ["낮음", "주의", "높음"]
 DEPT_SALES, DEPT_MASTER, DEPT_AR, DEPT_ACC, DEPT_IC, DEPT_FLOW = "영업지원팀", "마스터관리", "채권관리팀", "회계팀", "내부통제", "업무 흐름"
 TASK_DEPTS = [config.TEAM_SALES_SUPPORT, config.TEAM_AR, config.TEAM_MASTER, "회계팀", "내부통제담당"]
@@ -44,6 +44,10 @@ def _sales(ctx: dict) -> list[tuple[str, bool]]:
         rates = [r for r in row.get("회차", [])]
         now = [r["장려율%"] for r in rates if r["이번 결재 대상"] and r["장려율%"] is not None]
         before = [r["장려율%"] for r in rates if not r["이번 결재 대상"] and r["장려율%"] is not None]
+        # 12/07 정산 지표(지표 문서 §7 보완 1): 정책 금액 차이 · 장려금 후 공헌이익 · 주문÷실적 → 장려율·이익·관계가 겹친 신호를 엮게
+        amt = sum(c["amount"] for c in u["claims"] if c["agency_id"] == aid)
+        if amt:
+            out += settle_metrics.ai_lines(aid, ctx["period"], amt)
         if now and before:
             out.append((f"{aid} 장려율 {now[0]}% (이전 {min(before)}~{max(before)}%, 전체 중앙값 {med}%)", False))
         for r in rates:

@@ -433,6 +433,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         items_slot = (_items_out if it_open else t_items if two else st.container() if kind == WorkKind.승인 and is_open else None)
         evid_slot = t_fact if two else st.container() if kind == WorkKind.승인 else None
         merged = None
+        settle_ = None
         bullets = []
         if j:
             if brief:
@@ -461,6 +462,9 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             if j.get("limits"):
                 extra += "<div><b>자료 한계</b></div><ul>" + "".join(f"<li>{md(x)}</li>" for x in j["limits"]) + "</ul>"
             short = " · ".join(ui.rule_short(x) for x in sit)
+            settle_ = _settle(s, lines)  # 12/07 영업지원팀 정산 지표 (§5 다섯 개)
+            if settle_:
+                (t_ai if two else evid_slot).markdown(_settle_card(settle_, ag_names, narrow=two))  # 그룹 결재는 첫 탭(AI 브리핑)에
             if two:
                 evid_slot.markdown(ui.sec("시스템 규칙 판정", "규칙이 바닥선 · AI 추천은 그 위에서"))
                 ai_box = evid_slot
@@ -733,7 +737,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                         kinds_.setdefault(i_["agency"], []).append(i_["kind"])
                 grp_sub = bool(stage == "상신" and one_grp)
                 ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_,
-                        "group": group_mode, "hold": _hold_planned(s, claim_ids)}
+                        "group": group_mode, "hold": _hold_planned(s, claim_ids),
+                        "settle": {r_["agency"]: r_["warn"] for r_ in (settle_ or {}).get("warn_rows", [])}}
                 if group_mode:
                     no_hold = set(claim_ids)
                 with (items_slot if items_slot is not None else st.container()):
@@ -1002,6 +1007,76 @@ def _hold_planned(s, rids) -> dict[str, int]:
         if h:
             out[rid] = h
     return out
+
+
+def _settle(s, lines: list) -> dict | None:
+    """12/07 영업지원팀 정산 지표 (docs/영업지원팀_정산지표.md §5). 원본이 없으면 None (화면은 카드를 빼고 그대로)."""
+    from w07 import settle_metrics as sm
+    if not lines or not sm.available():
+        return None
+    act = [l for l in lines if l["result"] != "제외"]
+    hp = _hold_planned(s, [l["rebate_id"] for l in act])
+    hold = {}
+    for l in act:
+        hold[l["agency_id"]] = hold.get(l["agency_id"], 0) + hp.get(l["rebate_id"], 0)
+    try:
+        return sm.table([(l["agency_id"], l["period_ym"], l["amount"]) for l in act], hold)
+    except (FileNotFoundError, KeyError):
+        return None
+
+
+def _settle_card(t: dict, names: dict, narrow: bool = False) -> str:
+    """결재 화면 '정산 지표' 카드: 요약 다섯 칸 + 기준을 벗어난 곳만 빨간 표, 나머지는 접어 둠 (37건 결재가 무거워지지 않게)."""
+    e, T = ui.esc, t["totals"]
+
+    def pct(x, nd=1):
+        return "-" if x is None else f"{x * 100:.{nd}f}%"
+
+    rate_warn = sum(1 for r in t["rows"] if any(k == "장려율" for k, _ in r["warn"]))
+    margin_warn = sum(1 for r in t["rows"] if any(k == "이익" for k, _ in r["warn"]))
+    gap = T["amount"] - T["policy_amount"]
+    lo, hi = T["order_range"]
+    tiles = ui.tiles([
+        ("① 청구 장려율", pct(T["rate"]), f"중앙값 {pct(t['median'])} · 정책 C안 {pct(t['policy_rate'], 2)} · 정책보다 {gap:+,}원",
+         "bad" if rate_warn else ""),
+        ("② 장려금 후 이익", ui.man(T["contrib"]), f"이익률 {pct(T['contrib'] / T['sales'] if T['sales'] else None)}"
+         + (f" · 3% 미만 {margin_warn}곳" if margin_warn else ""), "bad" if margin_warn else "ok"),
+        ("③ 장려금 ÷ 매출총이익", pct(T["share"]), f"정책 몫 {pct(t['share_cap'])} 넘는 곳 {T['over_share']}곳 (현행 재량 지급)",
+         "warn" if T["over_share"] else "ok"),
+        ("④ 30일 초과 연체 보류", ui.man(T["hold"]) if T["hold"] else "없음",
+         f"{T['hold_n']}곳 · 이체 때 자동 · 완납 시 다음 정산" if T["hold"] else "보류 대상 없음", ""),
+        ("⑤ 주문 ÷ 실적", "이상 없음" if T["order_ok"] else "확인",
+         (f"{lo:.2f}~{hi:.2f} · 기준선 0.23~0.28" if lo is not None else "주문 기록 없음"), "" if T["order_ok"] else "bad")],
+        cols=3 if narrow else 0)
+
+    def row(r, warn: bool) -> str:
+        nm = names.get(r["agency"], r["agency"])
+        chips = " ".join(ui.chip(x, "red") for _, x in r["warn"]) if warn else ""
+        cells = [ui.won(r["sales"]), ui.won(r["amount"]), pct(r["rate"]),
+                 "-" if r["policy_gap"] is None else f'{r["policy_gap"]:+,}',
+                 ("-" if r["contrib"] is None else ui.won(r["contrib"])) + f' <span class="w-small">{pct(r["margin"])}</span>',
+                 pct(r["share"]), f'{r["hold"]:,}' if r["hold"] else "-",
+                 "-" if r["order_ratio"] is None else f'{r["order_ratio"]:.2f}']
+        return (f'<tr><td><b>{e(nm)}</b>'
+                + (f"<div>{chips}</div>" if chips else "") + "</td>"
+                + "".join(f'<td style="text-align:right">{c}</td>' for c in cells) + "</tr>")
+
+    head = ('<tr><th>대리점</th><th style="text-align:right">실적</th><th style="text-align:right">장려금</th>'
+            '<th style="text-align:right">장려율</th><th style="text-align:right">정책 차이</th><th style="text-align:right">장려금 후 이익</th>'
+            '<th style="text-align:right">÷매출총이익</th><th style="text-align:right">보류 예정</th><th style="text-align:right">주문÷실적</th></tr>')
+    warn_rows = t["warn_rows"]
+    body = tiles
+    if warn_rows:
+        body += (f'<div style="margin-top:10px"><b style="color:#b42318">기준을 벗어난 곳 {len(warn_rows)}곳</b> '
+                 '<span class="w-small">· 확인할 거리이지 부정 판단이 아님 · 경고 기준은 예시값(정책 확정 때 정함)</span></div>'
+                 f'<div style="overflow-x:auto"><table class="v-tbl">{head}{"".join(row(r, True) for r in warn_rows)}</table></div>')
+    else:
+        body += '<div class="w-small" style="margin-top:10px;color:#667085">기준을 벗어난 곳 없음 · 경고 기준은 예시값(정책 확정 때 정함)</div>'
+    rest = [r for r in t["rows"] if not r["warn"]]
+    if rest:
+        body += (f'<details style="margin-top:8px;color:#667085"><summary>나머지 {len(rest)}곳 지표 (기준 안) ▸</summary>'
+                 f'<div style="overflow-x:auto"><table class="v-tbl">{head}{"".join(row(r, False) for r in rest)}</table></div></details>')
+    return ui.card("정산 지표", "영업지원팀 · 금액 적정 · 이익 · 정책 몫 · 회수 · 실적 신뢰 · 원가율은 주문 제품 구성으로 추정", body)
 
 
 def _df(st, rows: list[dict], height: int | None = None) -> None:
