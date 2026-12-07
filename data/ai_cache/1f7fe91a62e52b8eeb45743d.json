@@ -1,0 +1,48 @@
+{
+ "kind": "정책 질문",
+ "model": "Gemini gemini-3.5-flash-lite",
+ "prompt": "q8-20261207",
+ "answer": {
+  "question": "그럼 50%는?",
+  "in_scope": true,
+  "answer": [
+   "이익 연동 50% 안을 적용할 경우 연 장려금은 3.61억원, 연 회사 이익은 3.58억원입니다.",
+   "현행 대비 연 절감액은 1.05억원이며, 장려금÷매출총이익은 50.2%입니다.",
+   "기본 장려율은 9.63%, 평균 장려율은 9.66%로 산정되었습니다."
+  ],
+  "insight": [],
+  "calls": [
+   {
+    "tool": "what_if",
+    "args": {
+     "share_pct": 50.0
+    },
+    "result": {
+     "label": "이익 연동 50%",
+     "base_rate": 0.0963,
+     "avg_rate": 0.09655589506100837,
+     "rebate_to_gp": 0.5015752038666629,
+     "company_share": 0.4984247961333371,
+     "annual_rebate": 360662399,
+     "annual_profit": 358397068,
+     "annual_saving": 105068373,
+     "조건": {
+      "share": 0.5,
+      "hold_days": 30,
+      "bonus_rate": 0.1,
+      "ch_gpm": 0.1926
+     }
+    }
+   }
+  ],
+  "check": {
+   "checked": 7,
+   "unknown": [],
+   "ok": true
+  },
+  "source": "Gemini",
+  "note": "",
+  "model": "Gemini gemini-3.5-flash-lite",
+  "prompt": "q8-20261207"
+ }
+}

@@ -1,0 +1,136 @@
+{
+ "kind": "정책 질문",
+ "model": "Gemini gemini-3.5-flash-lite",
+ "prompt": "q8-20261207",
+ "answer": {
+  "question": "보류 기준을 0일로 하면?",
+  "in_scope": true,
+  "answer": [
+   "보류 기준을 0일로 하면 6월분 보류 금액은 2,556만원이며 보류는 지급 시점 이동입니다.",
+   "총 34개 대리점에서 6월분 지급 예정인 2,979만원 중 423만원만 지급됩니다.",
+   "가장 보류 금액이 큰 상위 대리점은 G-01 228만원, D-009 133만원, D-007 112만원입니다."
+  ],
+  "insight": [],
+  "calls": [
+   {
+    "tool": "hold_rule",
+    "args": {
+     "share_pct": 50.7,
+     "hold_days": 0
+    },
+    "result": {
+     "month": "2026-06",
+     "asof": "2026-06-30",
+     "hold_days": 0,
+     "amount_before": 29786813,
+     "hold_total": 25555482,
+     "amount_after": 4231331,
+     "held_agencies": 34,
+     "보류_상위": [
+      {
+       "unit": "G-01",
+       "members": [
+        "D-011",
+        "D-024",
+        "D-037"
+       ],
+       "max_overdue_days": 176,
+       "hold": 2277581,
+       "reason": "최대 연체 176일 > 기준 0일 → 연체 잔액 한도 보류"
+      },
+      {
+       "unit": "D-009",
+       "members": [
+        "D-009"
+       ],
+       "max_overdue_days": 168,
+       "hold": 1334861,
+       "reason": "최대 연체 168일 > 기준 0일 → 연체 잔액 한도 보류"
+      },
+      {
+       "unit": "D-007",
+       "members": [
+        "D-007"
+       ],
+       "max_overdue_days": 107,
+       "hold": 1115092,
+       "reason": "최대 연체 107일 > 기준 0일 → 연체 잔액 한도 보류"
+      },
+      {
+       "unit": "D-018",
+       "members": [
+        "D-018"
+       ],
+       "max_overdue_days": 164,
+       "hold": 1087585,
+       "reason": "최대 연체 164일 > 기준 0일 → 연체 잔액 한도 보류"
+      },
+      {
+       "unit": "D-048",
+       "members": [
+        "D-048"
+       ],
+       "max_overdue_days": 73,
+       "hold": 1055160,
+       "reason": "최대 연체 73일 > 기준 0일 → 연체 잔액 한도 보류"
+      },
+      {
+       "unit": "D-006",
+       "members": [
+        "D-006"
+       ],
+       "max_overdue_days": 134,
+       "hold": 1019531,
+       "reason": "최대 연체 134일 > 기준 0일 → 연체 잔액 한도 보류"
+      },
+      {
+       "unit": "D-034",
+       "members": [
+        "D-034"
+       ],
+       "max_overdue_days": 112,
+       "hold": 984097,
+       "reason": "최대 연체 112일 > 기준 0일 → 연체 잔액 한도 보류"
+      },
+      {
+       "unit": "D-028",
+       "members": [
+        "D-028"
+       ],
+       "max_overdue_days": 112,
+       "hold": 941533,
+       "reason": "최대 연체 112일 > 기준 0일 → 연체 잔액 한도 보류"
+      },
+      {
+       "unit": "D-046",
+       "members": [
+        "D-046"
+       ],
+       "max_overdue_days": 102,
+       "hold": 896675,
+       "reason": "최대 연체 102일 > 기준 0일 → 연체 잔액 한도 보류"
+      },
+      {
+       "unit": "D-047",
+       "members": [
+        "D-047"
+       ],
+       "max_overdue_days": 134,
+       "hold": 886319,
+       "reason": "최대 연체 134일 > 기준 0일 → 연체 잔액 한도 보류"
+      }
+     ]
+    }
+   }
+  ],
+  "check": {
+   "checked": 8,
+   "unknown": [],
+   "ok": true
+  },
+  "source": "Gemini",
+  "note": "",
+  "model": "Gemini gemini-3.5-flash-lite",
+  "prompt": "q8-20261207"
+ }
+}

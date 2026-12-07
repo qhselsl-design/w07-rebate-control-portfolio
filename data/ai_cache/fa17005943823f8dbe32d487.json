@@ -1,0 +1,48 @@
+{
+ "kind": "정책 질문",
+ "model": "Gemini gemini-3.5-flash-lite",
+ "prompt": "q8-20261207",
+ "answer": {
+  "question": "장려금 몫을 60%로 하면?",
+  "in_scope": true,
+  "answer": [
+   "장려금 몫을 60%로 설정할 경우 연 장려금은 4.33억원이며 현행 대비 3,313만원이 절감됩니다.",
+   "이때 기본 및 평균 장려율은 11.6%이며 장려금이 매출총이익에서 차지하는 비율은 60.2%입니다.",
+   "회사의 몫은 매출총이익의 39.8%인 연 2.86억원입니다."
+  ],
+  "insight": [],
+  "calls": [
+   {
+    "tool": "what_if",
+    "args": {
+     "share_pct": 60.0
+    },
+    "result": {
+     "label": "이익 연동 60%",
+     "base_rate": 0.11556,
+     "avg_rate": 0.11581589506100837,
+     "rebate_to_gp": 0.6016243869887093,
+     "company_share": 0.39837561301129065,
+     "annual_rebate": 432603711,
+     "annual_profit": 286455756,
+     "annual_saving": 33127061,
+     "조건": {
+      "share": 0.6,
+      "hold_days": 30,
+      "bonus_rate": 0.1,
+      "ch_gpm": 0.1926
+     }
+    }
+   }
+  ],
+  "check": {
+   "checked": 7,
+   "unknown": [],
+   "ok": true
+  },
+  "source": "Gemini",
+  "note": "",
+  "model": "Gemini gemini-3.5-flash-lite",
+  "prompt": "q8-20261207"
+ }
+}

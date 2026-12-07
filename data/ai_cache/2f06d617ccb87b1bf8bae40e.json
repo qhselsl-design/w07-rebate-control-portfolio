@@ -1,0 +1,81 @@
+{
+ "kind": "정책 질문",
+ "model": "Gemini gemini-3.5-flash-lite",
+ "prompt": "q8-20261207",
+ "answer": {
+  "question": "선택지 전체 비교해줘",
+  "in_scope": true,
+  "answer": [
+   "안별 비교 결과 현행 A안은 평균 장려율 12.5%, 연 장려금 4.66억원, 연 절감액 0원입니다.",
+   "B안은 평균 장려율 12.5%, 연 장려금 4.66억원, 연 절감액 −6만원입니다.",
+   "C안은 평균 장려율 10.8%, 연 장려금 4.02억원, 연 절감액 6,406만원입니다.",
+   "D안은 평균 장려율 9.66%, 연 장려금 3.61억원, 연 절감액 1.05억원입니다."
+  ],
+  "insight": [],
+  "calls": [
+   {
+    "tool": "compare_options",
+    "args": {},
+    "result": {
+     "추천": "C",
+     "기간": "2026-01~2026-06",
+     "카드": [
+      {
+       "label": "A 현행",
+       "key": "A",
+       "avg_rate": 0.12468461287870283,
+       "rebate_to_gp": 0.6476943752026383,
+       "annual_rebate": 465730772,
+       "annual_saving": 0,
+       "half_profit_left": 126664347,
+       "agencies_decreased": null,
+       "note": "재량 지급 (기준 없음, 10~17%). 보류는 참고"
+      },
+      {
+       "label": "B 매출 정률 12.47%",
+       "key": "B",
+       "avg_rate": 0.12469959377916615,
+       "rebate_to_gp": 0.6477721959115577,
+       "annual_rebate": 465786730,
+       "annual_saving": -55958,
+       "half_profit_left": 126636368,
+       "agencies_decreased": 15,
+       "note": ""
+      },
+      {
+       "label": "C 이익 연동 55.7%",
+       "key": "C",
+       "avg_rate": 0.10753409506100838,
+       "rebate_to_gp": 0.5586032382462295,
+       "annual_rebate": 401668947,
+       "annual_saving": 64061825,
+       "half_profit_left": 158695260,
+       "agencies_decreased": 40,
+       "note": ""
+      },
+      {
+       "label": "D 이익 연동 50%",
+       "key": "D",
+       "avg_rate": 0.09655589506100837,
+       "rebate_to_gp": 0.5015752038666629,
+       "annual_rebate": 360662399,
+       "annual_saving": 105068373,
+       "half_profit_left": 179198534,
+       "agencies_decreased": 40,
+       "note": ""
+      }
+     ]
+    }
+   }
+  ],
+  "check": {
+   "checked": 12,
+   "unknown": [],
+   "ok": true
+  },
+  "source": "Gemini",
+  "note": "",
+  "model": "Gemini gemini-3.5-flash-lite",
+  "prompt": "q8-20261207"
+ }
+}

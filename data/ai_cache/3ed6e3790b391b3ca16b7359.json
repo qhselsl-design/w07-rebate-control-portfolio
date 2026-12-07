@@ -1,0 +1,48 @@
+{
+ "kind": "정책 질문",
+ "model": "Gemini gemini-3.5-flash-lite",
+ "prompt": "q8-20261207",
+ "answer": {
+  "question": "그럼 60%는?",
+  "in_scope": true,
+  "answer": [
+   "이익 연동 60% 안을 적용할 경우 연 장려금은 4.33억원이며, 연 회사 이익은 2.86억원입니다.",
+   "현행 대비 연 절감액은 3,313만원이고, 장려금÷매출총이익은 60.2%, 회사 몫은 39.8%입니다.",
+   "기본 장려율과 평균 장려율은 모두 11.6%입니다."
+  ],
+  "insight": [],
+  "calls": [
+   {
+    "tool": "what_if",
+    "args": {
+     "share_pct": 60.0
+    },
+    "result": {
+     "label": "이익 연동 60%",
+     "base_rate": 0.11556,
+     "avg_rate": 0.11581589506100837,
+     "rebate_to_gp": 0.6016243869887093,
+     "company_share": 0.39837561301129065,
+     "annual_rebate": 432603711,
+     "annual_profit": 286455756,
+     "annual_saving": 33127061,
+     "조건": {
+      "share": 0.6,
+      "hold_days": 30,
+      "bonus_rate": 0.1,
+      "ch_gpm": 0.1926
+     }
+    }
+   }
+  ],
+  "check": {
+   "checked": 7,
+   "unknown": [],
+   "ok": true
+  },
+  "source": "Gemini",
+  "note": "",
+  "model": "Gemini gemini-3.5-flash-lite",
+  "prompt": "q8-20261207"
+ }
+}
