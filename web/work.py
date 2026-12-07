@@ -286,7 +286,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             _docs = s.q("SELECT DISTINCT w2.work_id, w2.title FROM work_claim l JOIN work_claim l2 ON l2.rebate_id=l.rebate_id "
                         "JOIN work_item w2 ON w2.work_id=l2.work_id WHERE l.work_id=? AND w2.kind='소명요청' ORDER BY w2.work_id", (wid,))
             if not _docs:
-                st.caption("이 결재에 딸린 문서가 아직 없습니다 — 소명 요청서·상계 안내는 결정 뒤에 생깁니다.")
+                st.caption("이 결재에 딸린 문서가 아직 없습니다 — 소명 요청서는 결정 뒤에 생깁니다.")
             for x_ in _docs:
                 if st.toggle(f"소명 요청서 {x_['work_id']} 미리보기", key=f"doc-{wid}-{x_['work_id']}"):
                     pdfdoc.show_preview(st, pdfdoc.md_to_pdf(report.inquiry_letter(s, x_["work_id"])))
@@ -332,15 +332,22 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                    ", ".join(ag_names.get(m_, m_) for m_ in d.get("members", []))[:40]),
                   ("지금 단계", st_word, f"담당 {w['assignee']}"),
                   ("AI 추천", rec_, "추천만 · 결정은 사람")])
+    elif kind == WorkKind.채권협의 and d.get("유형") == "보류확인":  # 12/07 B+ 연체 보류 확인 (상계 대신)
+        _hp = s.processor.hold_plan(d["귀속월"])
+        head_ = ("채권 검토 › 연체 보류 확인", ("규칙 판정", "30일 보류 계산", "보류 확인"), "연체 보류 확인 요약",
+                 "보류는 규칙대로 이체 때 자동 · 채권관리팀은 확인과 기록 정정 요청만",
+                 [("보류 대상", f"{_hp['held_units']}단위", f"대리점 {_hp['held_agencies']}곳"),
+                  ("보류액", ui.man(_hp["hold_total"]), f"{_hp['hold_total']:,}원 · 완납 시 다음 정산 지급"),
+                  ("단계", stage or ("확인 완료" if not is_open else "확인"), f"담당 {w['assignee']}")])
     elif kind == WorkKind.채권협의:
         _cards, _recs, _ = ar_view._latest(s, wid)
         _cnt = {}
         for _c in _cards:
-            _k = (_recs.get(_c["단위"]) or {}).get("추천", "전액 상계")
+            _k = (_recs.get(_c["단위"]) or {}).get("추천", "-")
             _cnt[_k] = _cnt.get(_k, 0) + 1
         rec_ = (f"{len(_cards)}단위" if _cards else "-")
         head_ = ("채권 검토 › 대리점별 결정", ("규칙 판정", "채권 카드", "AI 추천", "채권 검토"), "채권 검토 요약",
-                 "상계·보류·회수 계획은 채권관리팀이 정함",
+                 "채권관리팀 검토 (상계 흐름 · 2단계에서 삭제)",
                  [("대상", f"{n}건", f"{amt:,.0f}원"), ("단계", stage or ("결정 완료" if not is_open else "검토"), f"담당 {w['assignee']}"),
                   ("AI 추천", rec_, " · ".join(f"{k_} {v_}" for k_, v_ in _cnt.items()) or "채권 카드 없음")])
     elif kind == WorkKind.조건이행:
@@ -726,7 +733,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                         kinds_.setdefault(i_["agency"], []).append(i_["kind"])
                 grp_sub = bool(stage == "상신" and one_grp)
                 ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_,
-                        "group": group_mode}
+                        "group": group_mode, "hold": _hold_planned(s, claim_ids)}
                 if group_mode:
                     no_hold = set(claim_ids)
                 with (items_slot if items_slot is not None else st.container()):
@@ -953,14 +960,15 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         elif "offset" in d and kind == WorkKind.채권협의 and is_open:
             pass  # 채권 검토 화면의 대리점 카드에 이미 있음
         elif "offset" in d:
-            st.markdown('<div class="w-small">대리점별 상계 계산 (R7)</div>')
-            _df(st, [{"대리점": k, **{kk: ui.man(vv) for kk, vv in val.items()}} for k, val in d["offset"].items()])
+            pass  # 12/07 B+: 대리점별 상계 계산 표(R7) 숨김 — 2단계(A)에서 삭제
         else:
             listed_above = True
             has_result = any(l["result"] for l in lines)
+            _hp_ = _hold_planned(s, [l["rebate_id"] for l in lines]) if kind == WorkKind.승인 else {}
             with st.expander(f"건별 목록 ({len(lines)}건)"):
                 _df(st, [{"장려금": l["rebate_id"], "대리점": f'{ag_names.get(l["agency_id"], "")} ({l["agency_id"]})'.strip(), "금액": ui.won(l["amount"]),
                           "표시": ui.flags(evals[l["rebate_id"]]["flags"]), "현재 상태": l["cstatus"],
+                          **({"보류 예정": f'{_hp_[l["rebate_id"]]:,}' if _hp_.get(l["rebate_id"]) else ""} if _hp_ else {}),
                           **({"건별 결과": l["result"] or ""} if has_result else {})} for l in lines], height=min(38 + 35 * len(lines), 260))
     if d.get("replies") and kind != WorkKind.소명요청:
         with st.expander(f"대리점 회신 원문과 증빙 파일 ({len(d['replies'])}건)"):
@@ -980,6 +988,22 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
 
 
 # ------------------------------------------------------------------ 부품 (item_view의 Streamlit 부분을 옮김)
+def _hold_planned(s, rids) -> dict[str, int]:
+    """12/07 B+ 결재 목록의 '보류 예정' 표시: 이체 때 빠질 30일 초과 연체 보류액 (판단 아님, 결재와 무관하게 자동)."""
+    proc = getattr(s, "processor", None)
+    if proc is None:
+        return {}
+    out, plans = {}, {}
+    for rid in rids:
+        per = s.claim(rid)["period_ym"]
+        if per not in plans:
+            plans[per] = proc.hold_plan(per)
+        h = proc.hold_of(rid, plans[per])[0]
+        if h:
+            out[rid] = h
+    return out
+
+
 def _df(st, rows: list[dict], height: int | None = None) -> None:
     """st.dataframe(hide_index=True) 자리: 같은 열·값의 표."""
     if not rows:

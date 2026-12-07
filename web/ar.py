@@ -9,7 +9,7 @@ import json
 from datetime import date
 from html import escape as _e
 
-from w07 import arcard, item_view, pdfdoc, rollforward, signals, ui
+from w07 import arcard, config, item_view, pdfdoc, rollforward, signals, ui
 from w07.ar_view import CHOICES, HOLD_TYPES, _latest, _man, _plan_text, _send, _unit_title, _why, basis_html, card_html
 
 from .stx import Rerun
@@ -84,6 +84,9 @@ def _recon_inputs(st, c: dict, pre: dict, key: str) -> dict[str, str]:
 
 def plan_box(st, c: dict, draft: dict, rem: int, offset_amt: int, names: dict, key: str, cur: list | None = None,
              editable: bool = True, note: dict | None = None):
+    if not config.AR_OFFSET_FLOW:  # 12/07 B+: 회수 계획 박스·상계·회수 계획 PDF 숨김 (2단계 A에서 삭제)
+        st.caption("회수 계획 초안은 쓰지 않습니다 (12/07 상계·회수 계획 걷어냄). 연체는 이체 때 30일 보류로 처리합니다.")
+        return None, ""
     dl = c.get("회수 기한") or {}
     cuts = draft.get("회차") or dl.get("회차") or [x for x in (draft.get("1차 기한") or dl.get("1차"),) if x]
     today = dl.get("오늘") or c.get("기준일", "")
@@ -132,8 +135,59 @@ def plan_box(st, c: dict, draft: dict, rem: int, offset_amt: int, names: dict, k
     return ok, why.strip()
 
 
+def render_hold_check(st, S: dict, s, w, d: dict, role: str, names: dict, submit) -> None:
+    """12/07 B+ 연체 보류 확인 (상계 대신). 채권관리팀은 결정하지 않고 '이번 달 보류 대상'을 확인만 한다.
+    보류액은 규칙(약정일 지나 30일 초과 연체 → 연체액 한도)대로 이체 때 자동으로 빠지고, 완납되면 다음 정산에 지급된다.
+    기록이 틀리면 '기록 정정 요청' → 채권·입금 기록 맞추기(회계팀 확인). 예외 지급 선택지는 없다."""
+    wid = w["work_id"]
+    plan = s.processor.hold_plan(d["귀속월"])
+    units = [u for u in plan["units"] if u["held"]]
+    st.markdown(f'<div class="w-q">{_e(d["귀속월"])} 이번 달 보류 대상 {len(units)}단위를 확인했나요?</div>'
+                f'<div class="w-small" style="margin:-2px 0 8px">약정일(청구 후 60일)이 지나 {plan["hold_days"]}일 넘게 연체한 판정단위(관련자 그룹)는 '
+                f'그 달 장려금을 <b>연체액 한도로 자동 보류</b>하고, 완납되면 다음 정산에 지급합니다. 상계는 없습니다. '
+                f'채권 {plan["asof"]} 기준 + 이후 입금 반영 · 결정은 없고 확인만 합니다.</div>'
+                + ui.tiles([("보류 대상", f"{len(units)}단위", f"대리점 {plan['held_agencies']}곳"),
+                            ("보류액", f"{_man(plan['hold_total'])}원", "이체 때 자동 차감"),
+                            ("이번 달 장려금", f"{_man(plan['amount_before'])}원", f"보류 후 {_man(plan['amount_after'])}원")]))
+    st.markdown('<div class="v-sec" style="margin-top:10px"><b>이번 달 보류 대상</b><span>보류액 큰 순 · 원</span></div>')
+    if units:
+        _df(st, [{"대리점": ", ".join(f'{names.get(a, a)} ({a})' for a in u["members"]) + (f' · {u["unit"]}' if u["unit"].startswith("G-") else ""),
+                  "최대 연체일": f'{u["max_overdue_days"]}일', "연체액": f'{u["overdue"]:,}', "보류액": f'{u["hold"]:,}',
+                  "사유": u["reason"]} for u in units])
+    else:
+        st.caption("지금 기록으로는 보류 대상이 없습니다 (완납했거나 30일 이하 연체).")
+    if d.get("정정 요청"):
+        st.markdown('<div class="w-small"><b>기록 정정 요청</b> (채권·입금 기록 맞추기 → 회계팀 확인)<br>'
+                    + "<br>".join(f'{_e(x["날짜"])} {_e(x["요청자"])}: {_e(x["내용"])}' for x in d["정정 요청"]) + '</div>')
+    if _is_open(w):
+        note = st.text_input("메모 (기록 정정 요청이면 필수 — 어느 채권·입금 기록이 틀렸는지)", key=f"hcnote-{wid}")
+        mine = role == w["assignee"]
+        if not mine:
+            st.caption(f"담당은 {w['assignee']}입니다. 오른쪽 위에서 역할을 바꾸세요")
+        c1, c2 = st.columns(2)
+        if c1.button("보류 확인", pri=True, key=f"hcok-{wid}", disabled=not mine, wide=True, busy=True):
+            submit({"work_id": wid, "decision": "확인", "decided_by": role, "items": "", "condition": "", "note": note,
+                    "checked": "", "opinion": ""}, f"{wid} 연체 보류 확인 ({role}, 화면)")
+        if c2.button("기록 정정 요청", key=f"hcfix-{wid}", disabled=not mine or not note.strip(), wide=True, busy=True):
+            submit({"work_id": wid, "decision": "추가 확인 요청", "decided_by": role, "items": "", "condition": "", "note": note,
+                    "checked": "", "opinion": ""}, f"{wid} 기록 정정 요청 ({role}, 화면)")
+        st.caption("보류 확인은 기록만 남고 지급액을 바꾸지 않습니다. 기록이 틀리면 '기록 정정 요청' → 회계팀 확인 뒤 입금이 바로잡히면 보류가 다시 계산됩니다.")
+
+
+def _is_open(w) -> bool:
+    from w07.enums import OPEN_WORK, WorkStatus
+    return WorkStatus(w["status"]) in OPEN_WORK
+
+
 def render_ar_review(st, S: dict, s, w, d: dict, role: str, names: dict, submit) -> None:
-    """채권 검토 (대리점별 결정) — 요약 목록 → 건 선택 → 상세 2단."""
+    """채권 검토 (대리점별 결정) — 요약 목록 → 건 선택 → 상세 2단.
+    12/07 B+: 상계 흐름(config.AR_OFFSET_FLOW)이 꺼져 있으면 상계 선택지·상계액·송금 합계·회수 계획·PDF를 숨기고
+    연체 보류 확인 화면만 보인다. 이 함수의 상계 부분은 2단계(A)에서 지운다."""
+    if not config.AR_OFFSET_FLOW:
+        if d.get("유형") == "보류확인":
+            return render_hold_check(st, S, s, w, d, role, names, submit)
+        st.info("상계 검토는 쓰지 않습니다 (12/07 평가자 지적으로 걷어냄). 연체는 이체 때 30일 보류로 처리합니다.")
+        return
     wid = w["work_id"]
     cards, recs, row = _latest(s, wid)
     if not cards:

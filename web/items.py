@@ -172,6 +172,10 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
                        + (f'AI가 짚지 않은 {len(bundle)}건은 묶음으로 한 번에 확인합니다(묶음을 풀 수도 있음).' if bundle else '')
                        + '</div>'))
 
+        def hold_chip(rid) -> str:  # 12/07 B+: 판단 없이 '보류 예정' 표시만 (30일 초과 연체 → 이체 때 자동 보류)
+            h = (ctx.get("hold") or {}).get(rid)
+            return f'<span class="w-chip w-gry" title="이체 때 연체액 한도로 자동 보류 · 완납 시 다음 정산 지급">보류 예정 {h:,}원</span> ' if h else ""
+
         def line(l):
             rid = l["rebate_id"]
             sel = sel_of(rid)
@@ -188,6 +192,7 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
                                  + f'<span class="w-chip {iv.COLOR[sel]}">AI: {SHOW[sel]}</span> ')
                                 + (risk_chips(kinds) + " " if kinds else "")
                                 + ('<span class="w-chip w-gry">부서 신호</span>' if dept_of.get(l["agency_id"]) else "")
+                                + hold_chip(rid)
                                 + f'<div class="w-small">{_e(fl) if fl and fl != "정상" else "판정 표시 없음"}</div>'))
                 if cc[2].button(("다시 확인" if done else "확인") if need else ("다시 보기" if done else "보기"),
                                 key=f"itopen-{wid}-{rid}", pri=need and not done, wide=True):
@@ -201,8 +206,10 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
             with st.container(border=True):
                 cc = st.columns(LIST_COLS, vc=True)
                 cc[0].markdown(f'<b>나머지 {len(bundle)}곳</b><div style="white-space:nowrap">{won_fn(tot)}</div>')
+                n_hold = sum(1 for l in bundle if (ctx.get("hold") or {}).get(l["rebate_id"]))
                 cc[1].markdown(f'<span class="w-chip w-grn">{"✓ " if stt.get("bundle_ok") else "AI: "}{SHOW[PASS]}(묶음)</span>'
-                               '<div class="w-small">AI 확인할 점 없음 · 묶음으로 한 번에 확인 (풀어서 건별 처리 가능)</div>')
+                               + (f' <span class="w-chip w-gry">보류 예정 {n_hold}건</span>' if n_hold else "")
+                               + '<div class="w-small">AI 확인할 점 없음 · 묶음으로 한 번에 확인 (풀어서 건별 처리 가능)</div>')
                 if cc[2].button("다시 확인" if stt.get("bundle_ok") else "확인", key=f"itbundle-{wid}",
                                 pri=not stt.get("bundle_ok"), wide=True):
                     stt["open"] = BUNDLE
