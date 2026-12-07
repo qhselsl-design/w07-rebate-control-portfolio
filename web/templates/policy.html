@@ -95,7 +95,7 @@
     {% elif c.key == "growth" %}<div class="pv-note">G-01 제외 {{ pct(diag.growth.channel_ex_g01, 1, True) }}/년 · 회사 같은 제품 {{ pct(diag.growth.company_same_products, 1, True) }}/년</div>
     {% elif c.key == "relation" %}{% set cs = diag.relation.more_sold_less_paid %}<div class="pv-note">{% if cs %}{{ cs.agency }}: {{ cs.month_b[5:]|int }}월에 더 팔고 장려금 {{ pct(-cs.rebate_change) }} 덜 받음. {% endif %}월 장려율 폭 중앙값 {{ pct(diag.relation.monthly_spread_median) }}p</div>
     {% elif c.key == "g01" %}<div class="pv-note">정황이며 부정 확정이 아닙니다 — <b>소명 필요</b>. 반기 장려율 {{ pct(diag.g01.rate) }}, 평균보다 {{ man(diag.g01.excess_vs_avg) }} 더 받음, 최대 연체 {{ diag.g01.max_overdue_days }}일</div>
-    {% elif c.key == "overdue" %}<div class="pv-note">90일 초과 연체 잔액 {{ man(diag.overdue.total) }} · 연체는 장려율이 아니라 보류로 따로 통제</div>{% endif %}
+    {% elif c.key == "overdue" %}<div class="pv-note">장기 연체(90일 초과) 잔액 {{ man(diag.overdue.total) }} · 연체는 장려율이 아니라 보류(30일 초과)로 따로 통제</div>{% endif %}
   </div>
   {% endfor %}
 </div>

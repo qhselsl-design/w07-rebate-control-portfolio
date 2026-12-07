@@ -73,13 +73,13 @@ class TestPage(unittest.TestCase):
 
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
-        keys = ("diag", "options", "whatif", "sens", "month", "memo")
+        keys = ("diag", "options", "whatif", "sens", "month", "memo", "ask")
         for key in keys:
             self.assertIn(f'data-tab="{key}"', html)
             self.assertIn(f'id="pane-{key}"', html)
         self.assertIn('id="pane-diag" role="tabpanel" data-tab="diag">', html)  # 첫 탭(진단)만 보임
-        self.assertEqual(html.count('role="tabpanel"'), 6)
-        self.assertEqual(html.count("hidden>"), 5)
+        self.assertEqual(html.count('role="tabpanel"'), 7)  # 12/07 'AI에게 묻기' 탭 추가
+        self.assertEqual(html.count("hidden>"), 6)
         self.assertIn("/policy?share=55.7&bonus=10&cap=65&hold=30&gpm=0.1926&resp=0#whatif", html)  # C안 → What-If
         self.assertIn("/policy?share=50&", html)  # D안 → What-If
         self.assertIn("지금 역할: <b>경영진</b>", html)

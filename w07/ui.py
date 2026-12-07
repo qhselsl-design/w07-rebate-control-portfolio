@@ -817,7 +817,7 @@ def rule_situation(facts: dict) -> list[str]:
         out.append(f"다른 대리점 계좌로 입금한 정황 {len(facts['deposits'])}건")
     if "채권협의필요" in flags:
         ar = facts.get("ar") or {}
-        out.append(f"90일 초과 연체 채권 {man(ar['over_amount'])}" if ar.get("over_amount") else "90일 초과 연체 채권 있음")
+        out.append(f"장기 연체(90일 초과) 채권 {man(ar['over_amount'])}" if ar.get("over_amount") else "장기 연체(90일 초과) 채권 있음")
     dis = facts.get("disallowed") or []
     if dis:
         out.append(f"소명 불인정 {len(dis)}건 ({', '.join(x['rebate_id'] for x in dis)}) — 정보변경 건은 반려 또는 회사 직접 확인 조건부 승인만")
@@ -833,10 +833,10 @@ def rule_short(line: str) -> str:
     m = re.match(r"관련자 그룹 \S+ 합산 (\S+)", line)
     if m:
         return f"관련자 합산 {m.group(1)}"
-    for head, short in (("다른 대리점 계좌로 입금한 정황", "입금 정황"), ("90일 초과 연체 채권", "90일 초과 연체"),
+    for head, short in (("다른 대리점 계좌로 입금한 정황", "입금 정황"), ("장기 연체(90일 초과) 채권", "장기 연체"),
                         ("1~5월 같은 그룹 권한 미달", "1~5월 권한 미달 지급"), ("대리점 정보 변경 후 소명 전", "정보 변경 소명 전")):
         if line.startswith(head):
-            return short + line[len(head):] if head.startswith(("다른", "90일")) else short
+            return short + line[len(head):] if head.startswith(("다른", "장기")) else short
     m = re.match(r"소명 불인정 (\d+건)", line)
     return f"소명 불인정 {m.group(1)}" if m else line
 

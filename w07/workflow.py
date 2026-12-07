@@ -2504,7 +2504,8 @@ class Processor:
         if dis and exec_groups:
             checks.append(f"소명 불인정 {', '.join(sorted(dis))} — 정보변경 건은 반려 또는 '{config.DIRECT_CHECK}' 조건부 승인만 가능 (G40)")
         if ar_detail:
-            checks.append(f"90일 초과 연체 {ar_detail['over_amount']:,}원 → 채권 협의가 끝나야 지급")
+            checks.append(f"장기 연체(90일 초과) {ar_detail['over_amount']:,}원 → 참고 신호 (연체는 이체 때 30일 초과분 자동 보류)"
+                          if not config.AR_OFFSET_FLOW else f"90일 초과 연체 {ar_detail['over_amount']:,}원 → 채권 협의가 끝나야 지급")
         risk = []
         if past:
             risk.append("과거 권한 미달 이력")
