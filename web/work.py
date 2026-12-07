@@ -792,7 +792,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             draft = ""
             need_note = differs or bool(hold or reject) or ui.key(decision or "") in {
                 "반려", "보류", "인정", "불인정", "미이행", "관계해소상신", "관계해소확인", "관계해소불인정",
-                "회수협의", "추가확인요청", "회수결과기록"}
+                "회수협의", "추가확인요청", "회수결과기록", "소명필요", "문제없음"}
             stmt_sum = stmt_known = ""
             if kind == WorkKind.사후검토 and decision == "상신":  # 판단 대신 당시 사실 진술
                 st.markdown("**당시 사실 진술** <span class='w-small'>판단이 아니라 그때 있었던 일을 적습니다 · "

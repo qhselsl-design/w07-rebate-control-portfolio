@@ -499,19 +499,35 @@ def _work_of(agency_ids) -> dict:
 @gate
 def diag():
     from . import cycle
-    m = cycle.month(cycle.REAL_LAST)
-    return page("diag.html", None, stage="1 부정 진단", m=m, overdue=cycle.overdue(),
-                work=_work_of({r["id"] for r in m["rows"] if r["n"] >= 2}))
+    rs = cycle.adopted()
+    m = cycle.month_rs(cycle.REAL_LAST, rs)
+    return page("diag.html", None, stage="1 부정 진단", m=m, rs=rs, overdue=cycle.overdue(),
+                work=_work_of({r["id"] for r in m["rows"] if r["hit"]}))
+
+
+def _with_line(rs: dict, t: str):
+    """검증 달 t의 장려율 기준선(앞 달 전부, 튀는 대리점 빼고 평균+2σ)을 고정한 묶음과 그 기준선. 기준선을 못 그으면 (rs, None)."""
+    from w07 import rules_spec as R
+    r1 = next(r for r in R.check_set(R.RS001)["rules"] if r["id"] == "R1")
+    line = R.threshold(r1, t)
+    if line is None:
+        return rs, None
+    fixed = dict(r1, vs="fixed", threshold={"fixed": round(line, 2)})
+    return dict(rs, rules=[fixed if r["id"] == "R1" else r for r in rs["rules"]]), round(line, 2)
 
 
 @app.get("/rules")
 @gate
 def rules():
+    from w07 import rules_spec
     from . import cycle
+    rs = cycle.adopted()
     t = request.args.get("m") if request.args.get("m") in cycle.TEST_MONTHS else cycle.REAL_LAST
-    adopted = fsession.get("adopted")
-    return page("rules.html", None, stage="2 규칙 검증", m=cycle.month(t), months=cycle.TEST_MONTHS, adopted=adopted,
-                can_adopt=role() == config.TEAM_MASTER)
+    cand, line = _with_line(rs, t)
+    r1 = next((r for r in rs["rules"] if r["id"] == "R1"), {})
+    now_line = r1.get("threshold", {}).get("fixed")
+    return page("rules.html", None, stage="2 규칙 검증", rs=rs, t=t, months=cycle.TEST_MONTHS, line=line, now_line=now_line,
+                m=cycle.month_rs(t, cand), score=rules_spec.score(cand), can_adopt=role() == config.TEAM_MASTER)
 
 
 @app.post("/rules/adopt")
@@ -521,9 +537,17 @@ def rules_adopt():
     t = request.form.get("m") if request.form.get("m") in cycle.TEST_MONTHS else cycle.REAL_LAST
     if role() != config.TEAM_MASTER:
         fsession["flash"] = shell.flash_err("기준 채택은 마스터관리담당만 할 수 있습니다", "기준 채택")
-    else:
-        m = cycle.month(t)
-        fsession["adopted"] = {"line": round(m["line"], 2), "train": m["train"], "by": role(), "on": state.today().isoformat()}
+        return redirect(f"/rules?m={t}")
+    cand, line = _with_line(cycle.adopted(), t)
+    if line is None:
+        fsession["flash"] = shell.flash_err("이 달은 기준선을 그을 학습 데이터가 없습니다", "기준 채택")
+        return redirect(f"/rules?m={t}")
+    train = cycle.month_rs(t, cand)["train"]
+    body = {"rules": cand["rules"], "combine": cand["combine"]}
+    submit(EventType.기준채택, {"rules": json.dumps(body, ensure_ascii=False, sort_keys=True),
+                              "summary": f"장려율 기준선 {line:.2f}% (학습 {train})",
+                              "basis": "튀는 대리점을 빼고 다시 그은 평균+2σ", "by": role()},
+           "-", "2 규칙 검증 장려율 기준선 채택 (화면)", head_word="채택됨")
     return redirect(f"/rules?m={t}")
 
 

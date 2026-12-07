@@ -94,6 +94,7 @@ class EventType(KoEnum):
     작업결정 = "작업결정"
     은행회신 = "은행회신"
     날짜진행 = "날짜진행"
+    기준채택 = "기준채택"  # 12/07 2 규칙 검증: 마스터관리담당이 부정 정황 규칙 묶음을 채택 (감사 이력에 남고 1 부정 진단이 씀)
 
 
 class Decision(KoEnum):
@@ -131,6 +132,9 @@ class Decision(KoEnum):
     회수협의 = "회수 협의"
     추가확인요청 = "추가 확인 요청"
     회수결과 = "회수 결과 기록"
+    # 12/07 규칙 신호 확인 (사후검토 type=규칙신호, 내부통제담당). 결과는 다음 2 규칙 검증의 정답으로 쓰인다
+    정황있음 = "소명 필요"
+    정상확인 = "문제없음"
 
 
 DECISIONS_BY_KIND = {  # 순서 = 터미널에 보이는 번호 순서
@@ -147,6 +151,8 @@ RELEASE_DECISIONS = (Decision.해소확인, Decision.해소불인정)
 POST_DECISIONS = (Decision.사후승인, Decision.회수협의, Decision.추가확인요청)
 # 한도 초과 결재의 상신 단계(detail.단계 = "상신")에서 영업지원팀이 쓰는 결정 (C12). 보류는 건별 결과로
 SUBMIT_DECISIONS = (Decision.상신, Decision.반려)
+# 12/07 규칙 신호 확인: 소명 필요 = 규칙이 맞게 잡음, 문제없음 = 잘못 잡음 (rules_spec.outcomes가 읽음)
+RULE_DECISIONS = (Decision.정황있음, Decision.정상확인)
 
 
 class ItemResult(KoEnum):

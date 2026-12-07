@@ -1,7 +1,7 @@
-{% extends "base.html" %}{% from "_cy.html" import signal_table %}
+{% extends "base.html" %}{% from "_cy.html" import rule_table %}
 {% block body %}
-{{ st.alert("**부정으로 보는 것: 쪼개기**  \n관련 대리점으로 나눠 건당 200만원 아래로 임원 결재를 피하고, 높은 장려율을 그대로 받는 것. 신호 4개 중 **2개 이상 겹치면 의심 후보**입니다 (부정 판단은 사람이 합니다).", "info") }}
-{{ st.caption("1~6월 실제 데이터 · 6월 말 기준 · 대리점 " ~ m.total ~ "곳 중 신호가 있는 " ~ m.rows|length ~ "곳") }}
-{{ signal_table(m.rows, overdue, work) }}
+{{ st.alert("**부정으로 보는 것: 쪼개기**  \n관련 대리점으로 나눠 건당 200만원 아래로 임원 결재를 피하고, 높은 장려율을 그대로 받는 것. 신호 " ~ m.rules|length ~ "개 중 **" ~ m.min ~ "개 이상 겹치면 의심 후보**입니다 (부정 판단은 사람이 합니다).", "info") }}
+{{ st.caption("1~6월 실제 데이터 · 6월 말 기준 · 대리점 " ~ m.total ~ "곳 중 신호가 있는 " ~ m.rows|length ~ "곳 · 규칙 묶음 **" ~ rs.version ~ "**" ~ (" (" ~ rs.adopted.by ~ " " ~ rs.adopted.on ~ " 채택)" if rs.adopted else " (1~6월에 정한 고정 규칙)")) }}
+{{ rule_table(m, overdue, work) }}
 {{ st.caption("연체는 신호 수에 세지 않습니다 (부정 신호가 아니라 지급 기준의 빈틈)") }}
 {% endblock %}

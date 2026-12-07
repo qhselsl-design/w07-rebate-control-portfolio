@@ -232,7 +232,18 @@ def _fraud_signals(month: str) -> dict:
     from . import cycle
     if month not in cycle.TEST_MONTHS:
         return {"오류": f"month는 {cycle.TEST_MONTHS[0]}~{cycle.TEST_MONTHS[-1]}만 있습니다: {month}"}
-    m = cycle.month(month)
+    rs = cycle.adopted()
+    if rs.get("adopted"):  # 12/07 2 규칙 검증에서 채택한 묶음이 있으면 그 규칙으로 (칸 = 묶음의 규칙마다)
+        g = cycle.month_rs(month, rs)
+        return {"test": g["test"], "train": g["train"], "gasang": g["gasang"], "대리점수": g["total"],
+                "규칙 묶음": f"{rs['version']} ({rs['adopted']['by']} {rs['adopted']['on']} 채택)",
+                "규칙": [f"{r['name']}: {r['say']}" for r in g["rules"]],
+                "의심 후보(신호 " + str(g["min"]) + "개 이상)": [r["id"] for r in g["rows"] if r["hit"]],
+                "신호1개이상": len(g["rows"]),
+                "rows": [dict({"id": r["id"], "name": r["name"], "n": r["n"]},
+                              **{x["name"]: bool((r["cells"].get(x["id"]) or {}).get("on")) for x in g["rules"]})
+                         for r in g["rows"]]}
+    m = cycle.month(month)  # 채택 사건이 없으면 RS-001 고정 규칙 = 예전과 같은 표 (저장한 AI 답과 입력이 같게)
     return {"test": m["test"], "train": m["train"], "gasang": m["gasang"], "대리점수": m["total"],
             "장려율_기준선": f"{m['line']:.2f}%", "신호2개이상": m["two"], "신호1개이상": len(m["rows"]),
             "rows": [{"id": r["id"], "name": r["name"], "n": r["n"], "식별정보 일치": r["idm"], "장려율 이탈": r["r1"],

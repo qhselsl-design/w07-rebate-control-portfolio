@@ -75,7 +75,7 @@ def _setting(name: str, default: str = "") -> str:
 AI_MODE = _setting("W07_AI_MODE", "가짜")  # '가짜' 또는 'gemini'
 # C14 입력 권한 (11/23): 사건 종류별로 입력할 수 있는 역할. 표에 없는 사건(작업 결정·날짜 진행 등)은 제한 없음.
 # 개발 중이라 검사는 꺼 둔다 → 켜려면 환경변수·.env에 W07_ENFORCE_INPUT_ROLES=1
-INPUT_ROLES = {"마스터정정": {TEAM_MASTER}, "소명회신": {TEAM_SALES_SUPPORT}, "은행회신": {"회계팀"}}
+INPUT_ROLES = {"마스터정정": {TEAM_MASTER}, "소명회신": {TEAM_SALES_SUPPORT}, "은행회신": {"회계팀"}, "기준채택": {TEAM_MASTER}}
 ENFORCE_INPUT_ROLES = _setting("W07_ENFORCE_INPUT_ROLES", "0") == "1"
 GEMINI_API_KEY = _setting("GEMINI_API_KEY")
 GEMINI_MODEL = _setting("GEMINI_MODEL", "gemini-3.5-flash-lite")  # 1차 (C20). 품질이 부족하면 3.8 Flash

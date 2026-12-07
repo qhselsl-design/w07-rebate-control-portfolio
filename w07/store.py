@@ -44,7 +44,8 @@ CREATE TABLE claim (
 );
 CREATE TABLE eval_run (
     run_id TEXT PRIMARY KEY, event_id TEXT NOT NULL, biz_date TEXT NOT NULL, basis TEXT NOT NULL,
-    code_version TEXT NOT NULL, cleared TEXT NOT NULL, changed INTEGER NOT NULL
+    code_version TEXT NOT NULL, cleared TEXT NOT NULL, changed INTEGER NOT NULL,
+    rule_set TEXT NOT NULL DEFAULT 'RS-001'  -- 12/07 그때 쓰던 부정 정황 규칙 묶음 버전 (2 규칙 검증에서 채택)
 );
 CREATE TABLE claim_eval (
     run_id TEXT NOT NULL, rebate_id TEXT NOT NULL, group_id TEXT, group_members TEXT NOT NULL, group_sum INTEGER NOT NULL,

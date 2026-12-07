@@ -46,3 +46,47 @@ def overdue() -> set:
     """1번 연체 칸: 90일 넘은 미회수 채권이 있는 대리점 (원본 7/1 스냅샷). 신호 수에는 세지 않는다(1장: 기준의 빈틈)."""
     from w07.loader import load_original
     return {r.agency_id for r in load_original().receivables if r.outstanding > 0 and r.aging_days > 90}
+
+
+# ------------------------------------------------------------------ 12/07 규칙 묶음 (docs/규칙조합_설계.md)
+def adopted() -> dict:
+    """지금 채택된 규칙 묶음 (채택 사건이 없으면 RS-001 고정 규칙)."""
+    from w07 import rules_spec as R
+
+    from . import state
+    return state.store().processor.rule_set or R.check_set(R.RS001)
+
+
+def _cell(rule: dict, v) -> str:
+    if v is None:
+        return ""
+    if rule["metric"] == "rebate_rate" and rule["op"] in ("level", "change"):
+        return f"{v:.1f}%" + ("p" if rule["op"] == "change" else "")
+    if rule["op"] == "count":
+        return f"{v}회"
+    if rule["op"] == "ratio":
+        return f"{v:.1f}배"
+    return ""
+
+
+def month_rs(test: str, rs: dict) -> dict:
+    """검증 달 하나를 규칙 묶음으로: 신호가 하나라도 있는 대리점 줄 (신호 많은 순). 칸은 묶음의 규칙마다."""
+    from w07 import rules_spec as R
+    rs = R.check_set(rs)
+    res = R.run(rs, test)
+    master = R._snapshot(test)["master"]
+    rules = [{"id": r["id"], "name": r["name"], "say": R.say(r), "skip": r["id"] in res["skip"],
+              "line": res["lines"].get(r["id"])} for r in rs["rules"]]
+    byid = {r["id"]: r for r in rs["rules"]}
+    rows = []
+    for a, n in res["n"].items():
+        if not n and a not in res["flagged"]:
+            continue
+        cells = {}
+        for rid, (v, ok, linked) in res["on"][a].items():
+            cells[rid] = {"on": ok, "txt": _cell(byid[rid], v) if ok else "", "linked": linked}
+        rows.append({"id": a, "name": master[a].name, "n": n, "cells": cells, "hit": a in res["flagged"],
+                     "held": a in res["held"]})
+    rows.sort(key=lambda r: (not r["hit"], -r["n"], r["id"]))
+    return {"total": len(master), "test": test, "train": f"{int(res['train'][0][5:])}~{int(res['train'][-1][5:])}월",
+            "rules": rules, "rows": rows, "gasang": test > REAL_LAST, "min": rs["combine"]["min_signals"]}

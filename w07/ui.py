@@ -373,6 +373,8 @@ def short_title(w, names: dict | None = None) -> str:
     if kind == WorkKind.소명요청:
         state = "회신 검토" if replied(d) else "회신 대기"
         return f"{who} 소명 {state}".strip()
+    if kind == WorkKind.사후검토 and d.get("type") == "규칙신호":
+        return f"{who} 규칙 신호 확인".strip()
     if kind == WorkKind.사후검토:
         return f"{grp(d.get('group')) or '지급분'} 사후검토{cnt}".strip()
     if kind == WorkKind.조건이행:
@@ -421,6 +423,8 @@ def todo(w) -> str:
                 "결정": "사후 승인 / 회수 협의 / 추가 확인 결정"}.get(d.get("단계"), "사후검토")
     if kind == WorkKind.사후검토 and d.get("type") == "회수협의":
         return "회수 협의 결과 기록"
+    if kind == WorkKind.사후검토 and d.get("type") == "규칙신호":
+        return f"새 규칙 묶음({d.get('rule_set', '')})으로 걸린 정황 확인"
     if kind == WorkKind.사후검토:
         return "지급 완료 건 재판정 변화 확인"
     if d.get("type") == "관계해소":
@@ -486,6 +490,10 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
     if kind == WorkKind.사후검토 and d.get("type") == "회수협의":
         return (f"{d.get('group') or ''} 지급분 {n}건 {man(amt)}의 회수 협의 결과를 기록할까요?".strip(),
                 "회수 방법(다음 장려금 차감, 반환 요청 등)과 금액을 사유에 적습니다. 원본에 회수 절차가 없어 교육용 가정입니다.")
+    if kind == WorkKind.사후검토 and d.get("type") == "규칙신호":
+        sig = ", ".join(x["규칙"] for x in d.get("signals", []))
+        return (f"{d.get('agency', '')}가 {d.get('rule_set', '')} 규칙으로 의심 후보가 됐습니다 ({sig}). 확인했나요?",
+                "정황이지 부정 판단이 아닙니다. 소명이 필요하면 사유에 적고, 문제가 없으면 그 이유를 적습니다 — 다음 규칙 검증의 정답으로 쓰입니다.")
     if kind == WorkKind.사후검토:
         return ("이미 지급한 건의 판정이 바뀌었습니다. 확인했나요?", "확인하면 작업이 닫힙니다. 회수 등 후속 조치는 사유에 적습니다.")
     if d.get("type") == "관계해소":

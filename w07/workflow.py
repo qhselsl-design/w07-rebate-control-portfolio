@@ -19,6 +19,7 @@ from typing import Iterable, Optional
 
 from . import ai, arcard, attachments, config, engine, signals
 from .enums import (
+    RULE_DECISIONS,
     DECISIONS_BY_KIND,
     OPEN_WORK,
     POST_DECISIONS,
@@ -78,6 +79,8 @@ def allowed_decisions(work) -> tuple:
         return {"상신": (Decision.상신,), "결정": POST_DECISIONS}.get(detail.get("단계"), ())
     if kind == WorkKind.사후검토 and detail.get("type") == "회수협의":
         return (Decision.회수결과,)
+    if kind == WorkKind.사후검토 and detail.get("type") == "규칙신호":
+        return RULE_DECISIONS
     if kind == WorkKind.승인 and final_approver(work) != config.TEAM_SALES_EXEC:
         # C18·G41: 보류는 영업임원 결재(관련자 그룹)에만. 영업지원팀 전결 묶음(정상 일괄 등)을 통째로 보류하면
         # 대리점마다 소명이 생겨 사실상 일괄 지급 중단이 된다(M7). 일부만 미루려면 건별 보류를 쓴다 (PR #3 리뷰 11/22)
@@ -220,6 +223,7 @@ class Processor:
         self.deposits: list[Deposit] = list(ds.deposits)
         self.cleared: set[str] = set()  # 관계 해소가 확인된 정정 사건 (그룹에서 빠짐)
         self.acknowledged: set[str] = set()  # 변경 사유만 확인된 정정 사건 (보류 해제, 합산 유지)
+        self.rule_set: Optional[dict] = None  # 12/07 채택된 부정 정황 규칙 묶음 (없으면 RS-001 고정 규칙)
         self.result: Optional[engine.EvaluationResult] = None
         self.pending_opinion: Optional[str] = None  # C19 검사 결과를 기록 단계로 넘김
         self.pending_c19: Optional[dict] = None
@@ -265,6 +269,7 @@ class Processor:
                 EventType.작업결정: self._decide,
                 EventType.은행회신: self._bank,
                 EventType.날짜진행: self._advance,
+                EventType.기준채택: self._adopt_rules,
             }[et]
             handler(ev)
             self._resume_held()
@@ -294,9 +299,9 @@ class Processor:
             judged = row["judged_run_id"] if same else run_id
             changed += 0 if same else 1
             self.s.x("UPDATE claim SET judged_run_id=?, last_run_id=? WHERE rebate_id=?", (judged, run_id, c.rebate_id))
-        self.s.x("INSERT INTO eval_run VALUES (?,?,?,?,?,?,?)",
+        self.s.x("INSERT INTO eval_run VALUES (?,?,?,?,?,?,?,?)",
                  (run_id, ev.event_id, self.today.isoformat(), config.BASIS, self.version,
-                  ", ".join(sorted(self.cleared)), changed))
+                  ", ".join(sorted(self.cleared)), changed, (self.rule_set or {}).get("version", "RS-001")))
         changes = engine.diff(self.result, res) if self.result else []
         self.s.audit(Actor.시스템, "시스템", "판정 실행", "판정", run_id, None, None, "R1~R9",
                      f"전체 {len(res.claims)}건 판정, 직전과 달라진 건 {len(changes) if self.result else changed}건")
@@ -526,6 +531,56 @@ class Processor:
                                            "options": ["기한 연장", "독촉", "기한 후 회신 수용", "반려 상신"]},
                                    rule="J6")
 
+    def _adopt_rules(self, ev: Event) -> None:
+        """12/07 2 규칙 검증: 장려율 기준선을 고정한 규칙 묶음을 사람이 채택한다 (백테스트는 추천, 결정은 마스터관리담당 M1~M4).
+        지급 판정(engine.evaluate)은 바꾸지 않는다. 1 부정 진단이 채택한 묶음으로 신호를 센다 (docs/규칙조합_설계.md §6)."""
+        from . import rules_spec
+        p = ev.payload
+        try:
+            rs = rules_spec.check_set(json.loads(p["rules"]))
+        except (KeyError, ValueError, TypeError) as e:  # SpecError는 ValueError
+            raise WorkflowError(f"{ev.event_id}: 규칙 묶음이 올바르지 않습니다 — {e}") from None
+        before = (self.rule_set or {}).get("version", rules_spec.RS001["version"])
+        n = int(before.split("-")[1]) + 1
+        rs["version"] = f"RS-{n:03d}"
+        rs["adopted"] = {"by": p.get("by", ""), "on": self.today.isoformat(), "event_id": ev.event_id,
+                         "summary": p.get("summary", ""), "basis": p.get("basis", "")}
+        prev = self.rule_set or rules_spec.check_set(rules_spec.RS001)
+        self.rule_set = rs
+        self.s.audit(Actor.사람, p.get("by", ""), "기준 채택", "규칙 묶음", rs["version"], before, rs["version"], "M1",
+                     " · ".join(x for x in (ev.reason, p.get("summary", ""), p.get("basis", "")) if x))
+        self._apply_rules(prev, rs)
+
+    def _apply_rules(self, prev: dict, rs: dict) -> None:
+        """채택 직후 이번 회차(장려금이 있는 마지막 달)에 새 묶음을 다시 돌려, 새로 의심 후보가 된 대리점마다
+        내부통제담당 확인 업무(사후검토·규칙신호)를 만든다. 지급은 막지 않는다(M7) — 확인할 일만 더한다.
+        빠진 대리점은 이미 열린 업무를 닫지 않고 이력에만 남긴다(닫을지는 사람이 정함)."""
+        from . import rules_spec
+        period = self.s.one("SELECT MAX(period_ym) AS p FROM claim")["p"]
+        if period not in rules_spec.TEST_MONTHS:
+            return
+        old, new = rules_spec.run(prev, period), rules_spec.run(rs, period)
+        added, gone = sorted(new["flagged"] - old["flagged"]), sorted(old["flagged"] - new["flagged"])
+        names = {r["id"]: r for r in rs["rules"]}
+        for a in added:
+            rows = self.s.q("SELECT rebate_id, judged_run_id FROM claim WHERE agency_id=? AND period_ym=?", (a, period))
+            on = [{"규칙": names[k]["name"], "뜻": rules_spec.say(names[k]), "묶기로 켜짐": v[2]}
+                  for k, v in new["on"][a].items() if v[1]]
+            if not rows:
+                self.s.audit(Actor.시스템, "시스템", "규칙 신호(장려금 없음)", "대리점", a, None, rs["version"], "M1",
+                             f"{period} 장려금이 없어 업무를 만들지 않음 · " + ", ".join(x["규칙"] for x in on))
+                continue
+            self.s.create_work(
+                WorkKind.사후검토, f"{a} 규칙 신호 확인 ({rs['version']}, {int(period[5:])}월분)", "내부통제담당",
+                [(r["rebate_id"], r["judged_run_id"]) for r in rows], due_date=add_bdays(self.today, config.SUBMIT_DAYS),
+                detail={"type": "규칙신호", "agency": a, "rule_set": rs["version"], "period": period, "signals": on,
+                        "reason": f"{rs['version']} 채택으로 {a}가 의심 후보가 됨 (신호 {new['n'][a]}개: "
+                                  f"{', '.join(x['규칙'] for x in on)}). 정황이지 부정 판단이 아닙니다(M6)"},
+                rule="M1")
+        if gone:
+            self.s.audit(Actor.시스템, "시스템", "규칙 신호 빠짐", "규칙 묶음", rs["version"], ", ".join(gone), None, "M1",
+                         f"{period} 새 묶음에서 의심 후보가 아님 — 열린 업무는 그대로 (닫을지는 사람이 정함)")
+
     # ------------------------------------------------------------ 작업결정 (P6)
     def _decide(self, ev: Event) -> None:
         p = ev.payload
@@ -596,12 +651,21 @@ class Processor:
                     raise WorkflowError(f"{wid}: {', '.join(again)}은(는) 정보변경 소명이 이미 불인정되어 다시 보류(재소명)할 수 "
                                         f"없습니다. 반려하거나 '{config.DIRECT_CHECK}' 조건부 승인을 고르세요 (G40)")
         if decision in (Decision.반려, Decision.보류, Decision.인정, Decision.불인정, Decision.미이행, Decision.관계해소상신,
-                        Decision.회수협의, Decision.추가확인요청, Decision.회수결과, *RELEASE_DECISIONS) and not note:
+                        Decision.회수협의, Decision.추가확인요청, Decision.회수결과, *RELEASE_DECISIONS,
+                        *RULE_DECISIONS) and not note:
             raise WorkflowError(f"{wid}: '{decision}' 결정에는 사유(note)가 필요합니다 (P6 검사 ③)")
         if decision == Decision.조건부승인 and not condition:
             raise WorkflowError(f"{wid}: 조건부 승인에는 조건(condition)이 필요합니다 (P6 검사 ④)")
         if kind == WorkKind.사후검토 and self.s.detail(wid).get("type") == "권한미달":
             self._post_decide(w, p, decision, by, note)
+            return
+        if kind == WorkKind.사후검토 and self.s.detail(wid).get("type") == "규칙신호":
+            d = self.s.detail(wid)
+            res = "맞게 잡음" if decision == Decision.정황있음 else "잘못 잡음"
+            self.s.update_work_detail(wid, 결과=res)
+            self.s.record_decision(wid, decision.value, by, None, note, {})
+            self.s.audit(Actor.사람, by, "규칙 신호 결과", "대리점", d.get("agency", ""), d.get("rule_set"), res, "M1",
+                         f"{wid} {decision.value} · {note} — 다음 2 규칙 검증의 정답으로 쓰임")
             return
         item_cond = self._parse_item_conditions(wid, p.get("item_conditions", ""), results, decision)             if kind == WorkKind.승인 else {}
         if kind == WorkKind.승인:
@@ -2179,7 +2243,27 @@ class Processor:
         return signals.collect(claims, facts.get("groups", []), facts.get("deposits", []), hist, open_works,
                                dict(counts), self.today.isoformat(), work_id,
                                recon=arcard.recon_by_agency(self.ds.receivables, self.deposits),
-                               card_ref=self._card_ref(claims))
+                               card_ref=self._card_ref(claims), rule_facts=self._rule_facts(claims))
+
+    def _rule_facts(self, claims: list[dict]) -> dict:
+        """12/07 채택한 규칙 묶음의 신호 → 결재 화면 부서 신호(내부통제 칸)의 사실 줄. 채택 사건이 없으면 빈 값(예전과 같음).
+        {대리점: [(문장, 눈에 띔)]} — 눈에 띔 = 묶음 기준 의심 후보."""
+        if not self.rule_set or not claims:
+            return {}
+        from . import rules_spec
+        period = max(c["period"] for c in claims)
+        if period not in rules_spec.TEST_MONTHS:
+            return {}
+        res = rules_spec.run(self.rule_set, period)
+        names = {r["id"]: r["name"] for r in self.rule_set["rules"]}
+        out = {}
+        for aid in sorted(res["on"]):  # 판단 단위(그룹이면 구성원 전체)에 맞는 줄은 signals._ic가 고른다
+            on = [names[k] + ("(묶기)" if v[2] else "") for k, v in (res["on"].get(aid) or {}).items() if v[1]]
+            if on:
+                hit = aid in res["flagged"]
+                out[aid] = [(f"{aid} 규칙 묶음 {self.rule_set['version']} 신호 {len(on)}개: {', '.join(on)}"
+                             + (" → 의심 후보 (정황, 부정 판단 아님)" if hit else ""), hit)]
+        return out
 
     def _refresh_signals(self) -> None:
         """11/27 AI 부서 신호 종합: 결정 전 결재마다 부서 칸을 다시 모으고, 칸이 바뀌었을 때만 다시 판단해 저장한다.

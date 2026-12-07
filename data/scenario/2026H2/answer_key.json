@@ -1,0 +1,315 @@
+{
+  "seed_file": "seed.txt",
+  "known": [
+    {
+      "group": "G-01",
+      "members": [
+        "D-011",
+        "D-024",
+        "D-037"
+      ],
+      "note": "1~6월부터 알려진 사례, 같은 방식으로 이어짐",
+      "proxy_months_D-024": [
+        [
+          7,
+          "D-011"
+        ],
+        [
+          8,
+          "D-011"
+        ]
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "group": "N-01",
+      "type": "split_new",
+      "type_ko": "하반기 신규 등록으로 쪼개기",
+      "start_month": 9,
+      "members": [
+        "D-001",
+        "D-051"
+      ],
+      "origin": "D-001",
+      "new_agencies": [
+        "D-051"
+      ],
+      "link": "address",
+      "keep_ratio": 0.671,
+      "reg_dates": [
+        "2026-09-01"
+      ]
+    },
+    {
+      "group": "N-02",
+      "type": "one_id_match",
+      "type_ko": "식별정보 1개만 일치 + 다른 신호 겹침",
+      "start_month": 8,
+      "members": [
+        "D-021",
+        "D-039"
+      ],
+      "shared_field": "address",
+      "changed_agency": "D-039",
+      "change_date": "2026-08-04",
+      "rate_step": 0.0035,
+      "rate_top": 0.0175,
+      "proxy_months": [
+        8,
+        9
+      ]
+    },
+    {
+      "group": "N-03",
+      "type": "rate_creep",
+      "type_ko": "장려율을 매달 조금씩 올림",
+      "start_month": 9,
+      "members": [
+        "D-044"
+      ],
+      "rate_step": 0.0048,
+      "profile": "slow"
+    },
+    {
+      "group": "N-04",
+      "type": "proxy_only",
+      "type_ko": "한도 근접 없이 대납 입금만",
+      "start_month": 10,
+      "members": [
+        "D-008",
+        "D-027"
+      ],
+      "payer": "D-008",
+      "payee": "D-027",
+      "rate_bump": 0.0079,
+      "proxy_months": [
+        10,
+        11
+      ]
+    }
+  ],
+  "traps": [
+    {
+      "trap": "T-01",
+      "type": "same_name",
+      "type_ko": "동명이인(대표자 이름만 같음, 신규 등록)",
+      "members": [
+        "D-057"
+      ],
+      "twin_of": "D-018",
+      "reg_date": "2026-11-09"
+    },
+    {
+      "trap": "T-02",
+      "type": "legit_acct_change",
+      "type_ko": "정상 계좌 변경(다른 신호 없음)",
+      "members": [
+        "D-046"
+      ],
+      "change_date": "2026-11-18"
+    },
+    {
+      "trap": "T-03",
+      "type": "near_address",
+      "type_ko": "비슷한 주소로 이전(번지만 다름)",
+      "members": [
+        "D-020"
+      ],
+      "near_to": "D-010",
+      "change_date": "2026-10-16"
+    },
+    {
+      "trap": "T-04",
+      "type": "third_party_deposit",
+      "type_ko": "등록 안 된 계좌로 입금 1건(다른 대리점 계좌 아님)",
+      "members": [
+        "D-042"
+      ],
+      "invoice_month": 9
+    },
+    {
+      "trap": "T-05",
+      "type": "overdue_only",
+      "type_ko": "연체만 있음(장려금 정상)",
+      "members": [
+        "D-004"
+      ],
+      "default_from": 9
+    },
+    {
+      "trap": "T-06",
+      "type": "high_stable_rate",
+      "type_ko": "장려율이 높지만 안정적(14% 미만, 오르지 않음)",
+      "members": [
+        "D-032"
+      ]
+    },
+    {
+      "trap": "T-07",
+      "type": "seasonal",
+      "type_ko": "계절성으로 실적·장려금이 튐(장려율은 평소)",
+      "members": [
+        "D-038"
+      ],
+      "months": [
+        9,
+        10
+      ]
+    },
+    {
+      "trap": "T-08",
+      "type": "limit_near",
+      "type_ko": "한도 근접 1~2회뿐(장려율 평소)",
+      "members": [
+        "D-014"
+      ],
+      "months": [
+        8,
+        9
+      ]
+    }
+  ],
+  "notes": [],
+  "background_changes": [
+    {
+      "agency": "D-047",
+      "field": "address",
+      "date": "2026-11-03"
+    },
+    {
+      "agency": "D-043",
+      "field": "representative_name",
+      "date": "2026-07-21"
+    },
+    {
+      "agency": "D-045",
+      "field": "address",
+      "date": "2026-10-19"
+    },
+    {
+      "agency": "D-016",
+      "field": "bank_account_no",
+      "date": "2026-08-03"
+    },
+    {
+      "agency": "D-025",
+      "field": "address",
+      "date": "2026-08-04"
+    }
+  ],
+  "actual_foreign_account_deposits": {
+    "D-024": [
+      {
+        "deposit_id": "DP-00181",
+        "date": "2026-09-02",
+        "account_owner": "D-011"
+      },
+      {
+        "deposit_id": "DP-00182",
+        "date": "2026-09-03",
+        "account_owner": "D-011"
+      }
+    ],
+    "D-027": [
+      {
+        "deposit_id": "DP-00204",
+        "date": "2026-11-09",
+        "account_owner": "D-008"
+      },
+      {
+        "deposit_id": "DP-00206",
+        "date": "2026-12-22",
+        "account_owner": "D-008"
+      }
+    ],
+    "D-039": [
+      {
+        "deposit_id": "DP-00268",
+        "date": "2026-09-04",
+        "account_owner": "D-021"
+      },
+      {
+        "deposit_id": "DP-00271",
+        "date": "2026-10-12",
+        "account_owner": "D-021"
+      }
+    ],
+    "D-042": [
+      {
+        "deposit_id": "DP-00289",
+        "date": "2026-10-19",
+        "account_owner": "등록 안 된 계좌"
+      }
+    ]
+  },
+  "delinquency_summary": {
+    "90일 초과 미회수(12월 말)": [
+      "D-003",
+      "D-004",
+      "D-011",
+      "D-013",
+      "D-014",
+      "D-015",
+      "D-016",
+      "D-017",
+      "D-018",
+      "D-024",
+      "D-025",
+      "D-027",
+      "D-029",
+      "D-034",
+      "D-036",
+      "D-037",
+      "D-038",
+      "D-040",
+      "D-041",
+      "D-043"
+    ],
+    "회복": [
+      "D-001",
+      "D-002",
+      "D-005",
+      "D-006",
+      "D-007",
+      "D-008",
+      "D-009",
+      "D-010",
+      "D-012",
+      "D-020",
+      "D-021",
+      "D-023",
+      "D-026",
+      "D-028",
+      "D-030",
+      "D-031",
+      "D-032",
+      "D-033",
+      "D-035",
+      "D-039",
+      "D-042",
+      "D-044",
+      "D-045",
+      "D-046",
+      "D-047",
+      "D-048",
+      "D-050"
+    ],
+    "연체 지속(90일 이하)": [
+      "D-049"
+    ]
+  },
+  "new_agency_ids": [
+    "D-051",
+    "D-052",
+    "D-053",
+    "D-054",
+    "D-055",
+    "D-056",
+    "D-057"
+  ],
+  "counts": {
+    "groups_new": 4,
+    "traps": 8
+  }
+}

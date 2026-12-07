@@ -167,10 +167,14 @@ def _acc(ctx: dict) -> list[tuple[str, bool]]:
 
 
 def _ic(ctx: dict) -> list[tuple[str, bool]]:
+    out = []
     g = ctx.get("group")
     if g and g.get("gap_count"):
-        return [(f"1~5월 영업지원팀 전결 {g['gap_count']}건 {g['gap_amount']:,}원 (현재 마스터 기준 권한 미달, 사후검토)", True)]
-    return []
+        out.append((f"1~5월 영업지원팀 전결 {g['gap_count']}건 {g['gap_amount']:,}원 (현재 마스터 기준 권한 미달, 사후검토)", True))
+    # 12/07 2 규칙 검증에서 채택한 규칙 묶음의 신호 (채택 사건이 있을 때만 — 없으면 예전과 같은 칸이라 저장한 AI 답이 그대로 맞음)
+    for aid in ctx["unit"]["members"]:
+        out.extend((ctx.get("rule_facts") or {}).get(aid, []))
+    return out
 
 
 def _flow(ctx: dict) -> list[tuple[str, bool]]:
@@ -189,7 +193,7 @@ DEPT_CARDS: list[tuple[str, Callable[[dict], list[tuple[str, bool]]]]] = [
 
 def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: dict, open_works: Callable[[list[str]], list],
             deposit_count: dict[str, int], today: str, this_work: str, recon: Optional[dict] = None,
-            card_ref: Optional[dict] = None) -> dict:
+            card_ref: Optional[dict] = None, rule_facts: Optional[dict] = None) -> dict:
     """판단 단위별 부서 칸. 결과: {"단위": [{unit, members, rebate_ids, floor, cards: {부서: [{id, text, notable}]}}]}"""
     rows = {r["대리점"]: r for r in hist.get("대리점 이력", [])}
     period = max((c["period"] for c in claims), default="")
@@ -211,7 +215,7 @@ def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: 
         works = [w for w in open_works(rids) if w["work_id"] != this_work]
         ctx = {"unit": u, "group": gmap.get(key), "rows": rows, "hist": hist, "period": period, "flags": flags,
                "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today, "recon": recon,
-               "card_ref": card_ref or {}}
+               "card_ref": card_ref or {}, "rule_facts": rule_facts or {}}
         cards, n = {}, 0
         for dept, fn in DEPT_CARDS:
             lines = []
