@@ -14,7 +14,8 @@
 
 예시
     from w07 import diag_engine as de
-    de.run()["questions"]          # 질문 22개의 답
+    de.run()["questions"]          # 질문 42개의 답 (섹터 A 경영진 진단 · B 통제)
+    de.run()["화면"]               # 경영진 카드(전제·함께 볼 위험) · 통제 목록
     de.scan()["candidates"][:5]     # 자동 훑기 상위 현상 후보
     python -m w07.diag_engine       # 요약 출력
 """
@@ -46,6 +47,12 @@ FILES = {
     "customer": "01_corevia/master/m_customer_cv.csv",
     "cust_sum": "01_corevia/sales/sales_customer_summary_cv.csv",
     "purchase": "01_corevia/procurement/procurement_material_purchase_cv.csv",
+    # 질문표 v2 (12/07)
+    "product": "01_corevia/master/m_product_cv.csv",
+    "capacity": "01_corevia/production/strat_capacity_cv.csv",
+    "claims": "01_corevia/quality/qc_claims_cv.csv",
+    "industry": "05_external/benchmark/ext_industry_benchmark.csv",
+    "approval": "00_common/approval_authority_policy.md",   # 표가 아니라 _limit()이 읽음
 }
 EST = policy.EST_NOTE
 MARKET_QTR = policy.MARKET_Q - 1 - 0.03       # 분기 시장 성장 0.83% (MARKET_Q는 여유 3%p 포함)
@@ -870,6 +877,400 @@ def c_data_quality():
                 signal=bad, agencies=sorted(short), flags=["빠진 달이 있는 대리점은 성장·추세 계산에서 왜곡될 수 있음"])
 
 
+# ---------------------------------------------------------------- 질문표 v2 신규 (12/07): 경영진 진단 = 지급기준 근거 (A0~A6), 통제 B1-8
+# 질문표: docs/진단질문표_경영진기준근거·통제_20261207.md. 원본에 있는 자료만 쓴다. 외부 업계 평균은 '참고 기준선'으로 표시.
+
+def _need(*keys):
+    """필요한 파일이 없으면 FileNotFoundError → answer()가 '자료 없음'으로 답한다."""
+    miss = _missing(*keys)
+    if miss:
+        raise FileNotFoundError(", ".join(FILES[k] for k in miss))
+
+
+def _master():
+    return {r["agency_id"]: r for r in _read("agency")}
+
+
+def _eligible_split():
+    M = _master()
+    el = sorted(a for a, r in M.items() if r["rebate_eligible"] == "True")
+    return el, sorted(a for a in M if a not in el)
+
+
+def _order_halves(members) -> dict:
+    """대리점 주문 표본 합계 (반기별)."""
+    O = facts()["orders"]
+    return {h: sum(O[a][h] for a in members) for h in HALF_ORDERS}
+
+
+def _q_cogs_rates() -> dict:
+    """제품 × 분기 원가율 (손익계산서)."""
+    rv, cg = defaultdict(lambda: defaultdict(int)), defaultdict(lambda: defaultdict(int))
+    for r in _read("income"):
+        q = f"{r['period_ym'][:4]}Q{(int(r['period_ym'][5:7]) - 1) // 3 + 1}"
+        rv[q][r["product_id"]] += int(r["revenue_krw"])
+        cg[q][r["product_id"]] += int(r["cogs_krw"])
+    return {q: {p: cg[q][p] / v for p, v in ps.items() if v} for q, ps in rv.items()}
+
+
+def _agency_mix(period_of) -> dict:
+    """대리점 × 기간 × 제품 주문 금액. period_of(order_date) → 기간 키 또는 None."""
+    mix = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    for r in _read("orders"):
+        if r["agency_id"] != "NONE":
+            k = period_of(r["order_date"])
+            if k:
+                mix[r["agency_id"]][k][r["product_id"]] += int(r["order_amount_krw"])
+    return mix
+
+
+def _wcogs(m: dict, rates: dict) -> Optional[float]:
+    tot = sum(v for p, v in m.items() if p in rates)
+    return sum(v / tot * rates[p] for p, v in m.items() if p in rates) if tot else None
+
+
+def c_industry_gpm():
+    """A0-3 회사 매출총이익률 vs 업계 평균 (외부 참고)."""
+    _need("industry")
+    d = facts()["d"]
+    bm = {r["metric"]: float(r["value"]) / 100 for r in _read("industry") if r["metric"] == "gpm_pct"}
+    ind = bm.get("gpm_pct")
+    hs = sorted(d["rev_h"])
+    gpm = {h: 1 - sum(d["cogs_h"][h].values()) / sum(d["rev_h"][h].values()) for h in hs if sum(d["rev_h"][h].values())}
+    last = gpm["2026H1"]
+    gap = last - ind
+    return _ans(f"회사 매출총이익률 2026H1 {_p(last)} vs 업계 평균 {_p(ind)} (외부 참고) → 차이 {gap * 100:+.1f}%p. "
+                f"반기별 " + " → ".join(f"{h} {_p(v)}" for h, v in gpm.items())
+                + (" → 장려금을 늘릴 여유가 업계보다 작음" if gap < 0 else ""),
+                dict(회사=last, 업계=ind, 차이=gap, 반기별=gpm), status="확인할 거리" if gap < 0 else "확인됨",
+                flags=["업계 평균은 외부 참고 기준선 (회사 실적 아님)"], sources=["income", "industry"], signal=gap < 0)
+
+
+def c_eligible_orders():
+    """A1-1 장려금 대상 vs 비대상 주문 추이 + 같은 크기 무작위 묶음 비교 (작은 묶음 표본 오차)."""
+    J = _judge()
+    el, non = _eligible_split()
+    O = facts()["orders"]
+    allag = sorted(set(el) | set(non))
+    yoy = lambda ms: (lambda h: h["2026H1"] / h["2025H1"] - 1 if h["2025H1"] else None)(_order_halves(ms))
+    g = {"대상": yoy(el), "비대상": yoy(non)}
+    rnd = random.Random(J["seed"])
+    draws = [yoy(rnd.sample(allag, len(non))) for _ in range(J["draws"])]
+    draws = [x for x in draws if x is not None]
+    pct = sum(x <= g["비대상"] for x in draws) / len(draws) if draws and g["비대상"] is not None else None
+    rare = pct is not None and (pct < J["rare"] or pct > 1 - J["rare"])
+    hv = {k: _order_halves(ms) for k, ms in (("대상", el), ("비대상", non))}
+    line = lambda k: " → ".join(f"{v / 1e6:,.0f}" for v in hv[k].values())
+    return _ans(f"대리점 주문 표본(백만 원, {HALF_ORDERS[0]}~{HALF_ORDERS[-1]}): 대상 {len(el)}곳 {line('대상')} "
+                f"(2026H1÷2025H1 {_p(g['대상'], 1, True)}), 비대상 {len(non)}곳 {line('비대상')} ({_p(g['비대상'], 1, True)}). "
+                f"무작위 {len(non)}곳 묶음이 비대상만큼 낮을 확률 {_p(pct)} → "
+                + ("무작위로는 드문 차이 (장려금 유무와 실적이 함께 움직이는 근거, 원인은 따로 확인)" if rare else "표본 오차 범위 (근거 약함)"),
+                dict(반기=hv, 증감=g, 무작위_이하확률=pct, 대상수=len(el), 비대상수=len(non)),
+                status="확인할 거리" if rare else "확인됨",
+                flags=["주문 표본 기준 (장려금 실적 아님)", f"작은 묶음 {len(non)}곳 (R3)", "장려금이 원인이라는 뜻은 아님"],
+                sources=["orders", "agency"], signal=False)
+
+
+def c_eligible_profile():
+    """A1-2 대상 · 비대상 · 직거래의 취급 제품과 회수."""
+    el, non = _eligible_split()
+    mix = _agency_mix(lambda dt: "y" if dt >= "2025-07-01" and dt <= "2026-06-30" else None)
+    def share(ms):
+        t = defaultdict(int)
+        for a in ms:
+            for p, v in mix[a]["y"].items():
+                t[p] += v
+        s = sum(t.values())
+        return {p: v / s for p, v in sorted(t.items())} if s else {}
+    ar = _read("ar")
+    def od(pred):
+        rs = [r for r in ar if pred(r["agency_id"])]
+        amt = sum(int(r["amount_krw"]) for r in rs)
+        return (sum(int(r["outstanding_krw"]) for r in rs if int(r["aging_days"]) > 30) / amt if amt else None), len(rs)
+    sel, snon = set(el), set(non)
+    o = {"대상": od(lambda a: a in sel), "비대상": od(lambda a: a in snon), "직거래": od(lambda a: a == "NONE")}
+    m = {"대상": share(el), "비대상": share(non)}
+    worse = o["대상"][0] is not None and o["비대상"][0] is not None and o["대상"][0] > o["비대상"][0]
+    fm = lambda s: ", ".join(f"{p} {_p(v, 0)}" for p, v in s.items())
+    return _ans(f"취급 제품(최근 1년 주문): 대상 {fm(m['대상'])} / 비대상 {fm(m['비대상'])}. "
+                f"30일 초과 채권 잔액÷청구: 대상 {_p(o['대상'][0])}({o['대상'][1]}건), 비대상 {_p(o['비대상'][0])}({o['비대상'][1]}건), "
+                f"직거래 {_p(o['직거래'][0])}" + (" → 장려금 대상이 오히려 회수가 나쁨 (대상 선정에 회수 조건 검토 근거)" if worse else ""),
+                dict(제품구성=m, 연체비율={k: v[0] for k, v in o.items()}, 건수={k: v[1] for k, v in o.items()}),
+                status="확인할 거리" if worse else "확인됨", flags=["비대상 채권 건수 작음", "채권 6/30 스냅샷"],
+                sources=["orders", "ar", "agency"], signal=False)
+
+
+def c_tenure():
+    """A1-3 거래 기간(마스터 등록 연도)별 장려율·이익률·성장·연체."""
+    F = facts()
+    d, M = F["d"], _master()
+    by = defaultdict(list)
+    for a in F["A"]:
+        by[M[a]["registered_date"][:4] if a in M else "미상"].append(a)
+    rows = {}
+    for y, ms in sorted(by.items()):
+        rows[y] = dict(곳수=len(ms), 장려율=_med(_rate(d, a) for a in ms), 이익률=_med(_margin(d, a) for a in ms),
+                       성장=_med(_sgrowth(d, [a]) for a in ms), 연체30=sum(d["ar_maxage"][a] > 30 for a in ms) / len(ms))
+    txt = "; ".join(f"{y}년 {r['곳수']}곳: 장려율 {_p(r['장려율'], 2)}, 이익률 {_p(r['이익률'], 2)}, 성장 {_p(r['성장'], 1, True)}, "
+                    f"30일 초과 연체 보유 {_p(r['연체30'], 0)}" for y, r in rows.items())
+    return _ans(f"등록 연도별 (중앙값): {txt}", rows, flags=["묶음마다 10곳 안팎 (작은 묶음)", f"이익률은 {EST}"],
+                sources=["agency", "rebate", "ar"])
+
+
+def c_size_rate():
+    """A2-2 실적 규모 구간별 장려율 (G-01 제외)."""
+    F = facts()
+    d = F["d"]
+    ex = sorted((a for a in F["ex"] if d["S"][a]), key=lambda a: d["S"][a])
+    n = len(ex)
+    tiers = {"하위": ex[: n // 3], "중위": ex[n // 3: 2 * n // 3], "상위": ex[2 * n // 3:]}
+    val = {k: dict(곳수=len(ms), 실적_최소=d["S"][ms[0]], 실적_최대=d["S"][ms[-1]], 장려율=_med(_rate(d, a) for a in ms))
+           for k, ms in tiers.items()}
+    rank = lambda xs: {x: i for i, x in enumerate(sorted(xs))}
+    rs, rr = rank([d["S"][a] for a in ex]), rank([_rate(d, a) for a in ex])
+    c = st.correlation([rs[d["S"][a]] for a in ex], [rr[_rate(d, a)] for a in ex])
+    return _ans("반기 실적 규모 3구간 장려율 중앙값: " + ", ".join(
+                f"{k} {v['곳수']}곳({_w(v['실적_최소'])}~{_w(v['실적_최대'])}) {_p(v['장려율'], 2)}" for k, v in val.items())
+                + f". 규모와 장려율 순위 상관 {c:+.2f} → " + ("규모가 클수록 장려율이 높음" if c > 0.3 else
+                                                       "규모가 클수록 장려율이 낮음" if c < -0.3 else "규모와 장려율은 거의 관계없음 (지금은 구간 없이 지급)"),
+                dict(구간=val, 순위상관=c), flags=["G-01 제외"], sources=["rebate"])
+
+
+def _limit() -> tuple[int, bool]:
+    """판매장려금 월 지급 한도(원)와 관련자 합산 여부 — 00_common/approval_authority_policy.md에서 읽는다."""
+    import re
+    p = policy.original_root() / FILES["approval"]
+    if not p.is_file():
+        raise FileNotFoundError(FILES["approval"])
+    t = p.read_text(encoding="utf-8")
+    sec = t.split("## 판매장려금 지급 한도", 1)[-1]
+    m = re.search(r"월 지급액\s*(\d+)\s*백만원", sec)
+    if not m:
+        raise ValueError("승인 권한 문서에서 장려금 월 한도를 찾지 못함")
+    return int(m.group(1)) * 1_000_000, "합산" in sec
+
+
+def _over_limit():
+    d = facts()["d"]
+    lim, combine = _limit()
+    over = []
+    for ym in policy.PERIODS:
+        for u, ms in policy._units(d, ym, combine).items():
+            s = sum(d["rebate"][a][ym] for a in ms)
+            if s > lim:
+                over.append(dict(단위=u, 월=ym, 구성원=sorted(ms), 금액=s))
+    row_max = max(int(r["rebate_amount_krw"]) for r in _read("rebate"))
+    return lim, combine, over, row_max
+
+
+def c_limit_scale():
+    """A2-5 지급 한도 규정 ↔ 실제 지급 규모 (구간 상한을 결재 한도와 맞출지의 근거)."""
+    lim, combine, over, row_max = _over_limit()
+    units = sorted({o["단위"] for o in over})
+    return _ans(f"규정: 거래처별 월 {_w(lim)} 이하 영업지원팀 전결, 초과는 영업임원 승인"
+                + (", 동일 관련자 합산" if combine else "") + f". 건별 최대 {_w(row_max)}"
+                + (" (모두 한도 이하)" if row_max <= lim else " (한도 초과 건 있음)")
+                + (f". 관련자 합산 시 한도 초과 {len(units)}단위 {len(over)}개월: " + ", ".join(
+                    f"{u} {_w(min(o['금액'] for o in over if o['단위'] == u))}~{_w(max(o['금액'] for o in over if o['단위'] == u))}"
+                    for u in units) if over else ". 합산해도 초과 없음"),
+                dict(한도=lim, 합산=combine, 건별최대=row_max, 초과=over), sources=["rebate", "agency", "approval"],
+                flags=["통제 점검은 B1-8"])
+
+
+def c_limit_approval():
+    """B1-8 한도 초과(관련자 합산) 지급에 영업임원 승인 기록이 있는가. 아직 승인 전인 달은 '승인 시 영업임원 필요'로 따로 적는다."""
+    lim, combine, over, _ = _over_limit()
+    rows = defaultdict(list)
+    for r in _read("rebate"):
+        rows[(r["agency_id"], r["period_ym"])].append(r)
+    bad, pending = [], []
+    for o in over:
+        rs = [r for a in o["구성원"] for r in rows[(a, o["월"])]]
+        done = [r for r in rs if r["approval_status"] == "승인"]
+        if not done:
+            pending.append(o)
+            continue
+        who = sorted({r["approver"] for r in done})
+        if not any("임원" in w for w in who):
+            bad.append({**o, "승인자": who})
+    ag = sorted({a for b in bad for a in b["구성원"]})
+    desc = []
+    for u in sorted({b["단위"] for b in bad}):
+        bs = [b for b in bad if b["단위"] == u]
+        desc.append(f"{u}({'·'.join(bs[0]['구성원'])}) {len(bs)}개월({bs[0]['월']}~{bs[-1]['월']}) 승인자 "
+                    f"{'·'.join(sorted({w for b in bs for w in b['승인자']}))}")
+    return _ans(("확인할 거리: " if bad else "점검함 · 이상 없음: ")
+                + f"월 {_w(lim)} 초과" + ("(관련자 합산)" if combine else "") + f" 승인 완료 {len(over) - len(pending)}건 중 "
+                f"영업임원 승인 기록 없는 것 {len(bad)}건" + (" — " + "; ".join(desc) if desc else "")
+                + (f". 아직 승인 전 {len(pending)}건(" + ", ".join(f"{o['단위']} {o['월']} {_w(o['금액'])}" for o in pending)
+                   + ")은 승인 시 영업임원 필요" if pending else "")
+                + (". 승인 기록이 자료 밖(전자결재 등)에 있는지 현업 질문" if bad else ""),
+                dict(한도=lim, 초과=over, 승인없음=bad, 승인전=pending), status="확인할 거리" if bad else "이상 없음",
+                flags=["정황이며 부정 판단 아님 (M6)", "승인 기록은 장려금 지급 파일의 승인자 열만 봄"],
+                sources=["rebate", "agency", "approval"], signal=bool(bad), agencies=ag)
+
+
+def c_growth_baseline():
+    """A3-2 성장 기준선 후보별로 '기준을 넘는 판정 단위' 수가 어떻게 바뀌는가."""
+    from . import growth_compare as gc
+    d = facts()["d"]
+    units = policy._units(d, policy.LAST, True)
+    gv = [v for v in (_sgrowth(d, ms) for ms in units.values()) if v is not None]
+    mix, tot = d["all_mix"], sum(d["all_mix"].values())
+    mk = sum(v / tot * d["market"][p] for p, v in mix.items())
+    co = sum(w * d["market"][p] for p, w in d["prod_share"].items())
+    q = lambda y: (1 + y) ** 0.25 - 1
+    direct = (1 + gc.group_compare()["실적 2026년 1~6월"]["직거래"]["2분기÷1분기"]) / policy.SEASON_Q1Q2 - 1
+    base = {"계절만 (0%)": 0.0, f"대리점 제품 시장 {_p(mk, 1)}/년": q(mk), f"회사 전체 시장 {_p(co, 1)}/년": q(co),
+            "직거래 계절 보정 성장": direct}
+    cnt = {k: sum(v > b for v in gv) for k, b in base.items()}
+    return _ans(f"판정 단위 {len(gv)}개 계절 보정 성장(중앙값 {_p(st.median(gv), 1, True)})이 기준선을 넘는 수: "
+                + ", ".join(f"{k}(분기 {_p(b, 2, True)}) {cnt[k]}곳" for k, b in base.items())
+                + " → 기준선 선택에 따라 가산 받는 곳 수가 달라짐. 대리점은 성장 낮은 제품만 취급하므로 회사 전체 시장을 쓰면 대리점에 불리",
+                dict(기준선={k: dict(분기=b, 넘는곳=cnt[k]) for k, b in base.items()}, 단위수=len(gv)),
+                flags=["1·2분기 한 번 비교", "직거래는 C-101 영향 포함 (A3-3)"], sources=["rebate", "income", "orders"])
+
+
+def c_direct_customer():
+    """A3-3 직거래 주문(수주) 추이에서 가장 큰 고객 한 곳을 빼면 어떻게 되는가."""
+    tot, by = defaultdict(int), defaultdict(lambda: defaultdict(int))
+    for r in _read("orders"):
+        if r["agency_id"] == "NONE" and "2024-07-01" <= r["order_date"] <= "2026-06-30":
+            h = _half(r["order_date"][:7])
+            tot[h] += int(r["order_amount_krw"])
+            by[r["customer_id"]][h] += int(r["order_amount_krw"])
+    top = max(by, key=lambda c: by[c]["2026H1"])
+    g = lambda t: t["2026H1"] / t["2025H2"] - 1 if t["2025H2"] else None
+    wo = {h: tot[h] - by[top][h] for h in HALF_ORDERS}
+    gt, gtop, gwo = g(tot), g(by[top]), g(wo)
+    big = gtop is not None and gwo is not None and abs(gtop - gwo) > 0.05
+    return _ans(f"직거래 주문 2026H1÷2025H2: 전체 {_p(gt, 1, True)}, 가장 큰 고객 {top} {_p(gtop, 1, True)} "
+                f"({_w(by[top]['2025H2'])} → {_w(by[top]['2026H1'])}), {top} 빼면 {_p(gwo, 1, True)}"
+                + (f" → 직거래를 성장 기준선으로 쓸 때 {top}을 빼고도 계산해야 함" if big else ""),
+                dict(전체=gt, 최대고객=top, 최대고객_증감=gtop, 빼면=gwo, 반기=dict(tot)),
+                status="확인할 거리" if big else "확인됨", flags=["수주(주문일) 기준 — 재무 보고는 출하 기준 (sales_memo)"],
+                sources=["orders"])
+
+
+def c_margin_decomp():
+    """A4-1 장려금 후 이익률 변화(1분기→2분기) 분해: 장려율 · 원가(제품 원가율) · 제품 구성."""
+    F = facts()
+    d = F["d"]
+    rates = _q_cogs_rates()
+    mix = _agency_mix(lambda dt: {"2026-01": "Q1", "2026-02": "Q1", "2026-03": "Q1",
+                                  "2026-04": "Q2", "2026-05": "Q2", "2026-06": "Q2"}.get(dt[:7]))
+    r1, r2 = rates["2026Q1"], rates["2026Q2"]
+    out, agg = {}, defaultdict(float)
+    wsum = 0
+    for a in F["A"]:
+        m1, m2 = mix[a]["Q1"] or mix[a]["Q2"], mix[a]["Q2"] or mix[a]["Q1"]
+        if not m1 or _rate(d, a, policy.Q1) is None or _rate(d, a, policy.Q2) is None:
+            continue
+        c11, c12, c22 = _wcogs(m1, r1), _wcogs(m1, r2), _wcogs(m2, r2)
+        e = dict(장려율=-(_rate(d, a, policy.Q2) - _rate(d, a, policy.Q1)), 원가=-(c12 - c11), 구성=-(c22 - c12))
+        e["합계"] = sum(e.values())
+        e["주원인"] = min(("장려율", "원가", "구성"), key=lambda k: e[k])
+        out[a] = e
+        w = d["S"][a]
+        wsum += w
+        for k in ("장려율", "원가", "구성", "합계"):
+            agg[k] += e[k] * w
+    agg = {k: v / wsum for k, v in agg.items()}
+    fell = [a for a, e in out.items() if e["합계"] < 0]
+    cause = Counter(out[a]["주원인"] for a in fell)
+    # 장려금 전 대리점 매출총이익률 추세 (반기별 대리점 주문 구성 × 그 반기 제품 원가율)
+    hmix = _agency_mix(lambda dt: _half(dt[:7]) if "2024-07-01" <= dt <= "2026-06-30" else None)
+    trend = {}
+    for h in HALF_ORDERS:
+        hr = {p: d["cogs_h"][h][p] / v for p, v in d["rev_h"][h].items() if v}
+        t = defaultdict(int)
+        for a in hmix:
+            for p, v in hmix[a][h].items():
+                t[p] += v
+        trend[h] = 1 - _wcogs(t, hr) if t else None
+    return _ans(f"장려금 후 이익률 1분기→2분기 (실적 가중): 합계 {agg['합계'] * 100:+.2f}%p = 장려율 {agg['장려율'] * 100:+.2f}%p "
+                f"+ 원가 {agg['원가'] * 100:+.2f}%p + 제품 구성 {agg['구성'] * 100:+.2f}%p. 이익률이 떨어진 {len(fell)}곳의 주원인: "
+                + ", ".join(f"{k} {v}곳" for k, v in cause.most_common())
+                + ". 장려금 전 대리점 매출총이익률 반기별: " + " → ".join(f"{h} {_p(v)}" for h, v in trend.items()),
+                dict(합계=agg, 대리점별=out, 떨어진곳=len(fell), 주원인=dict(cause), 장려금전추세=trend),
+                flags=[f"추정: {EST}", "1·2분기 한 번 비교 (반복은 다음 반기)"], sources=["rebate", "income", "orders"])
+
+
+def c_product_level():
+    """A4-2 제품별 매출총이익률 수준과 반기 추세."""
+    d = facts()["d"]
+    hs = [h for h in sorted(d["rev_h"]) if sum(d["rev_h"][h].values())]
+    lv = {p: {h: 1 - d["cogs_h"][h][p] / d["rev_h"][h][p] for h in hs if d["rev_h"][h].get(p)} for p in d["rev_h"]["2026H1"]}
+    sl = {}
+    for p, s in lv.items():
+        ys = list(s.values())
+        sl[p] = st.linear_regression(range(len(ys)), ys).slope if len(ys) >= 3 else None
+    carried = set(d["all_mix"])
+    return _ans("2026H1 제품별 매출총이익률 (반기 추세): " + ", ".join(
+                f"{p}{'*' if p in carried else ''} {_p(lv[p]['2026H1'])} ({sl[p] * 100:+.2f}%p/반기)" for p in sorted(lv))
+                + " (* 대리점 취급 제품)",
+                dict(수준={p: s["2026H1"] for p, s in lv.items()}, 추세=sl, 대리점취급=sorted(carried)), sources=["income", "orders"])
+
+
+def c_agency_products():
+    """A5-2 대리점 취급 제품의 시장 성장·이익률 vs 취급하지 않는 제품."""
+    d = facts()["d"]
+    mix, tot = d["all_mix"], sum(d["all_mix"].values())
+    g = {p: 1 - d["cogs_h"]["2026H1"][p] / v for p, v in d["rev_h"]["2026H1"].items() if v}
+    rows = {p: dict(대리점비중=mix.get(p, 0) / tot, 시장=d["market"].get(p), 이익률=g.get(p)) for p in sorted(g)}
+    miss = [p for p, r in rows.items() if not r["대리점비중"]]
+    best = max(rows, key=lambda p: (rows[p]["시장"] or 0))
+    f = lambda p: f"{p} 시장 {_p(rows[p]['시장'], 0, True)}·이익률 {_p(rows[p]['이익률'])}"
+    return _ans("대리점 취급: " + ", ".join(f"{f(p)}·비중 {_p(rows[p]['대리점비중'], 0)}" for p in rows if rows[p]["대리점비중"])
+                + ". 미취급: " + ", ".join(f(p) for p in miss)
+                + (f" → 시장 성장이 가장 큰 {best}은 대리점에 없음" if best in miss else ""),
+                dict(제품=rows, 미취급=miss), flags=["대리점 비중은 주문 표본 기준"], sources=["orders", "income", "product"])
+
+
+def c_capacity_quality():
+    """A5-3 장려금으로 더 팔게 할 제품을 생산 여력·품질이 받쳐 주는가."""
+    _need("capacity", "claims")
+    J = _judge()
+    d = facts()["d"]
+    ut = {r["product_id"]: float(r["utilization_pct"]) / 100 for r in _read("capacity")}
+    snap = max(r["snapshot_date"] for r in _read("capacity"))
+    cl = Counter(r["product_id"] for r in _read("claims") if r["defect_confirmed"] == "True")
+    med = st.median([cl.get(p, 0) for p in ut])
+    carried = set(d["all_mix"])
+    warn = sorted(p for p in ut if ut[p] >= J["capacity_high"] or cl.get(p, 0) > 3 * max(med, 1))
+    return _ans(f"가동률({snap}): " + ", ".join(f"{p}{'*' if p in carried else ''} {_p(ut[p], 0)}" for p in sorted(ut))
+                + ". 확정 품질 클레임: " + ", ".join(f"{p} {cl.get(p, 0)}건" for p in sorted(ut))
+                + f" (* 대리점 취급). 가중 전 확인 필요: {', '.join(warn) or '없음'}"
+                + ("" if not (set(warn) & carried) else " — 대리점 취급 제품 포함"),
+                dict(가동률=ut, 클레임=dict(cl), 확인필요=warn), status="확인할 거리" if set(warn) & carried else "확인됨",
+                flags=[f"가동률 {J['capacity_high'] * 100:.0f}% 이상 또는 클레임이 제품 중앙값의 3배 초과 = 확인 필요 (예시값)"],
+                sources=["capacity", "claims", "orders"])
+
+
+def c_collection_days():
+    """A6-3 미회수 잔액이 청구 후 얼마나 지났나 — 업계 평균 회수 기간(DSO)을 넘긴 잔액 비중. 대리점 · 직거래."""
+    _need("industry")
+    from datetime import date
+    ind = next(float(r["value"]) for r in _read("industry") if r["metric"] == "DSO_days")
+    asof = date.fromisoformat(policy.AR_ASOF)
+    out = {}
+    for k in ("대리점", "직거래"):
+        rs = [r for r in _read("ar") if (r["agency_id"] != "NONE") == (k == "대리점") and int(r["outstanding_krw"]) > 0]
+        o = sum(int(r["outstanding_krw"]) for r in rs)
+        age = {r["ar_id"]: (asof - date.fromisoformat(r["invoice_date"])).days for r in rs}
+        over = sum(int(r["outstanding_krw"]) for r in rs if age[r["ar_id"]] > ind)
+        out[k] = dict(잔액=o, 평균경과일=sum(int(r["outstanding_krw"]) * age[r["ar_id"]] for r in rs) / o if o else None,
+                     업계초과비중=over / o if o else None)
+    worse = (out["대리점"]["업계초과비중"] or 0) > (out["직거래"]["업계초과비중"] or 0)
+    f = lambda k: (f"{k} 잔액 {_w(out[k]['잔액'])} 중 {_p(out[k]['업계초과비중'])} (잔액 가중 평균 청구 후 {out[k]['평균경과일']:.0f}일)")
+    return _ans(f"미회수 잔액 중 청구 후 업계 평균 회수 기간 {ind:.0f}일(외부 참고)을 넘긴 비중: {f('대리점')}, {f('직거래')}"
+                + (" → 대리점 잔액이 더 오래 묵음 (보류 기준 일수 근거)" if worse else ""),
+                dict(**out, 업계=ind), status="확인할 거리" if worse else "확인됨",
+                flags=["채권 6/30 스냅샷의 미회수 잔액만 사용 (회수된 건의 실제 회수일은 자료 없음)", "업계 평균은 외부 참고 기준선",
+                       "직거래는 결제 조건이 길 수 있음 (고객 마스터 결제일)"],
+                sources=["ar", "industry"], signal=False)
+
+
 CALCS: dict[str, Callable[[], dict]] = {
     "channel_profit": c_channel_profit, "cost_trend": c_cost_trend, "cost_passthrough": c_cost_passthrough,
     "growth": c_growth, "rate_response": c_rate_response, "mix_gap": c_mix_gap,
@@ -882,6 +1283,12 @@ CALCS: dict[str, Callable[[], dict]] = {
     # 블라인드 1회차 뒤 추가 (12/07)
     "product_margin": c_product_margin, "duplicate_pay": c_duplicate_pay, "pay_timing": c_pay_timing,
     "row_rate": c_row_rate, "registration": c_registration, "data_quality": c_data_quality,
+    # 질문표 v2 신규 (12/07)
+    "industry_gpm": c_industry_gpm, "eligible_orders": c_eligible_orders, "eligible_profile": c_eligible_profile,
+    "tenure": c_tenure, "size_rate": c_size_rate, "limit_scale": c_limit_scale, "limit_approval": c_limit_approval,
+    "growth_baseline": c_growth_baseline, "direct_customer": c_direct_customer, "margin_decomp": c_margin_decomp,
+    "product_level": c_product_level, "agency_products": c_agency_products, "capacity_quality": c_capacity_quality,
+    "collection_days": c_collection_days,
 }
 
 
@@ -909,10 +1316,34 @@ def overlap(questions: list[dict]) -> list[dict]:
                   key=lambda x: (-x["수"], x["대리점"]))
 
 
+def _short(text: str, n: int = 90) -> str:
+    t = text.split(". ")[0]
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def cards(questions: list[dict]) -> dict:
+    """화면 나누기 (질문표 v2): 경영진 = 섹터 A 기준 카드, 통제 = 섹터 B 목록.
+    경영진 카드마다 전제(A0 중 확인할 거리) 한 줄과 함께 볼 위험(연결된 B 중 신호 있는 것) 한 줄을 붙인다 (핵심 확장 ①)."""
+    secs = {k: v for k, v in config().get("sectors", {}).items() if not k.startswith("_")}
+    by_code = {q.get("code"): q for q in questions}
+    premise = [f"{q['code']} {_short(q['답'])}" for q in questions if q.get("sector") == "A0" and q["상태"] == "확인할 거리"]
+    exec_cards, control = [], []
+    for sec, meta in secs.items():
+        qs = [q for q in questions if q.get("sector") == sec]
+        if meta.get("screen") == "경영진":
+            risks = [f"{c} {_short(by_code[c]['답'])}" for c in meta.get("risks", []) if c in by_code and by_code[c].get("신호")]
+            exec_cards.append(dict(섹터=sec, 이름=meta["name"], 질문=[q["code"] for q in qs],
+                                   전제=premise if sec != "A0" else [], 함께볼위험=risks))
+        else:
+            control.append(dict(섹터=sec, 이름=meta["name"], 질문=[q["code"] for q in qs],
+                                확인할거리=[q["code"] for q in qs if q["상태"] in ("확인할 거리", "현업 질문", "자료 이상", "계산 오류")]))
+    return dict(경영진=exec_cards, 통제=control)
+
+
 def run(with_scan: bool = True) -> dict:
     """질문 전체 + 자동 훑기. 화면·AI가 같은 결과를 쓴다."""
     qs = [answer(q["id"]) for q in config()["questions"]]
-    out = dict(questions=qs, 겹침=overlap(qs), 기준=f"{policy.PERIODS[0]}~{policy.LAST} · 채권 {policy.AR_ASOF}",
+    out = dict(questions=qs, 겹침=overlap(qs), 화면=cards(qs), 기준=f"{policy.PERIODS[0]}~{policy.LAST} · 채권 {policy.AR_ASOF}",
                판정기준=_judge(), 원칙="정황은 부정 판단이 아님(M6) · AI는 추천, 결정은 권한 있는 사람(M1~M4)")
     if with_scan:
         out["scan"] = scan()
@@ -922,7 +1353,7 @@ def run(with_scan: bool = True) -> dict:
 def _main():  # pragma: no cover - 사람이 보는 요약
     r = run()
     for q in r["questions"]:
-        print(f"[{q['id']} · {q['priority']} · {q['상태']}] {q['q']}\n    {q['답']}")
+        print(f"[{q.get('code', q['id'])} ({q['id']}) · {q['priority']} · {q['상태']}] {q['q']}\n    {q['답']}")
     s = r["scan"]
     print(f"\n자동 훑기: 비교 {s['비교수']}개 · 제외 {len(s['제외'])}개 · 후보 {len(s['candidates'])}개")
     for c in s["candidates"][:12]:

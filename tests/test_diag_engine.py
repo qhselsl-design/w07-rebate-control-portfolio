@@ -21,11 +21,14 @@ class DiagEngineTest(unittest.TestCase):
         return self.q[qid]["값"]
 
     def test_config_wired(self):
-        """질문표 설정의 계산 이름이 모두 엔진에 있고, 28개 질문이 모두 답을 낸다 (블라인드 1회차 뒤 6개 추가)."""
+        """질문표 설정의 계산 이름이 모두 엔진에 있고, 42개 질문이 모두 답을 낸다 (v1.2 28개 + 질문표 v2 신규 14개)."""
         qs = de.config()["questions"]
-        self.assertEqual(len(qs), 28)
+        self.assertEqual(len(qs), 42)
         self.assertTrue(all(q["calc"] in de.CALCS for q in qs))
-        self.assertEqual(sum(q["priority"] == "상" for q in qs), 6)
+        self.assertEqual(sum(q["priority"] == "상" for q in qs), 13)
+        codes = [q["code"] for q in qs]
+        self.assertEqual(len(set(codes)), 42)
+        self.assertTrue(all(q["sector"] in de.config()["sectors"] for q in qs))
         for q in self.res["questions"]:
             self.assertIn(q["상태"], STATUS, q["id"])
             self.assertTrue(q["답"], q["id"])
@@ -141,6 +144,48 @@ class DiagEngineTest(unittest.TestCase):
         self.assertIn("D-002", a["Q6-3"]["대리점"])
         for q in a.values():
             self.assertEqual(q["상태"], "확인할 거리", q["id"])
+
+    def test_v2_sector_answers(self):
+        """질문표 v2 신규 질문: 원본으로 직접 계산한 값과 같은지 (docs/진단질문표_경영진기준근거·통제_20261207.md)."""
+        c = {q["code"]: q for q in self.res["questions"]}
+        self.assertAlmostEqual(c["A0-3"]["값"]["회사"], 0.189, places=3)
+        self.assertAlmostEqual(c["A0-3"]["값"]["업계"], 0.23, places=3)
+        e = c["A1-1"]["값"]
+        self.assertEqual((e["대상수"], e["비대상수"]), (40, 10))
+        self.assertAlmostEqual(e["증감"]["비대상"], -0.257, places=3)
+        self.assertEqual(c["A1-1"]["상태"], "확인됨")                 # 작은 묶음 → 표본 오차 범위
+        o = c["A1-2"]["값"]["연체비율"]
+        self.assertAlmostEqual(o["대상"], 0.141, places=3)
+        self.assertAlmostEqual(o["비대상"], 0.104, places=3)
+        self.assertAlmostEqual(o["직거래"], 0.056, places=3)
+        self.assertEqual(c["A2-5"]["값"]["한도"], 2_000_000)
+        self.assertTrue(c["A2-5"]["값"]["합산"])
+        self.assertLessEqual(c["A2-5"]["값"]["건별최대"], 2_000_000)
+        self.assertEqual({o["단위"] for o in c["A2-5"]["값"]["초과"]}, {"G-01"})
+        self.assertEqual(c["A3-2"]["값"]["단위수"], 38)
+        self.assertEqual(c["A3-3"]["값"]["최대고객"], "C-101")
+        self.assertAlmostEqual(c["A3-3"]["값"]["최대고객_증감"], -0.14, places=2)
+        self.assertEqual(set(c["A5-2"]["값"]["미취급"]), {"PL-02", "PL-03", "PL-05"})
+        self.assertIn("PL-02", c["A5-3"]["값"]["확인필요"])
+        b = c["B1-8"]
+        self.assertEqual(b["상태"], "확인할 거리")
+        self.assertEqual(b["대리점"], ["D-011", "D-024", "D-037"])
+        self.assertEqual((len(b["값"]["승인없음"]), len(b["값"]["승인전"])), (5, 1))
+
+    def test_v2_screen_cards(self):
+        """경영진 카드 = 섹터 A 7개, 전제(A0 확인할 거리)와 함께 볼 위험(신호 있는 B)이 붙는다. 통제 = 섹터 B 4개."""
+        s = self.res["화면"]
+        self.assertEqual([x["섹터"] for x in s["경영진"]], ["A0", "A1", "A2", "A3", "A4", "A5", "A6"])
+        self.assertEqual([x["섹터"] for x in s["통제"]], ["B1", "B2", "B3", "B4"])
+        a2 = next(x for x in s["경영진"] if x["섹터"] == "A2")
+        self.assertTrue(any(r.startswith("B1-8") for r in a2["함께볼위험"]))
+        self.assertTrue(any(p.startswith("A0-1") for p in a2["전제"]))
+        self.assertIn("B1-8", next(x for x in s["통제"] if x["섹터"] == "B1")["확인할거리"])
+
+    def test_v2_missing_external_file(self):
+        real = de._read
+        with mock.patch.object(de, "_read", lambda k: None if k == "industry" else real(k)):
+            self.assertEqual(de.answer("A0-3")["상태"], "자료 없음")
 
     def test_calc_error_does_not_stop_run(self):
         with mock.patch.dict(de.CALCS, {"growth": lambda: 1 / 0}):
