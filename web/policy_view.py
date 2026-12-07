@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 
 from flask import Blueprint, jsonify, redirect, render_template, request, session as fsession
 
-from w07 import policy, policy_memo, ui
+from w07 import policy, policy_ask, policy_memo, ui
 
 from . import shell
 
@@ -32,6 +32,8 @@ KNOBS = {"share": (55.7, 50.0, 65.0, 0.1), "bonus": (10.0, 5.0, 20.0, 0.5), "cap
          "resp": (0.0, 0.0, 5.0, 0.5)}
 
 _MEMO: dict = {}  # 브라우저(세션 sid)별 마지막 AI 메모 — 서버 메모리에만
+_ASK: dict = {}  # 브라우저(세션 sid)별 'AI에게 묻기' 질문·답 목록 (최근 것이 앞) — 서버 메모리에만
+ASK_KEEP = 10
 
 
 # ------------------------------------------------------------------ 공통
@@ -156,7 +158,7 @@ def view():
         diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
         goal_choices=GOAL_CHOICES, k=k, qs=_qs(k),
         default_k=is_default(k), gpm_choices=GPM_CHOICES, hold_choices=HOLD_CHOICES, knob_def=KNOBS,
-        eff=month_effect(pol), memo=memo, draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
+        eff=month_effect(pol), memo=memo, asks=_ASK.get(fsession.get("sid"), []), draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
         options=opts, pct=pct, man=man,
         charts=dict(growth=diag["charts"]["growth"], tiers=diag["charts"]["rate_tiers"], range=diag["charts"]["rate_range"],
                     tornado=[dict(label=x["label"], lo=x["delta_lo"], hi=x["delta_hi"]) for x in sens["rows"]]),
@@ -222,3 +224,33 @@ def confirm():
     fsession["policy_draft"] = dict(chosen, reason=reason, by=r, at=datetime.now().strftime("%Y-%m-%d %H:%M"),
                                     recommended=cmp["recommended"], follows_ai=opt == cmp["recommended"])
     return _confirm_reply(k, "ok", "확정 초안을 저장했습니다 — 다음 정산부터 적용 예정 (아직 사건 기록 전)")
+
+
+# ------------------------------------------------------------------ AI에게 묻기 (12/07)
+def _fraud_signals(month: str) -> dict:
+    """부정 진단 신호표 (web/cycle.py 값 그대로). 4~12월만, 7~12월은 가정 데이터."""
+    from . import cycle
+    if month not in cycle.TEST_MONTHS:
+        return {"오류": f"month는 {cycle.TEST_MONTHS[0]}~{cycle.TEST_MONTHS[-1]}만 있습니다: {month}"}
+    m = cycle.month(month)
+    return {"test": m["test"], "train": m["train"], "gasang": m["gasang"], "대리점수": m["total"],
+            "신호2개이상": m["two"], "rows": [{k: r[k] for k in ("id", "name", "n", "idm", "r1", "rate", "r2", "band", "dep")}
+                                           for r in m["rows"]]}
+
+
+@bp.post("/policy/ask")
+def ask():
+    _gate()
+    q = request.form.get("q", "").strip()
+    sid = _sid()
+    hist = _ASK.setdefault(sid, [])
+    if request.form.get("act") == "clear":
+        hist.clear()
+    elif q:
+        res = policy_ask.ask(q, last=hist[0] if hist else None, extra={"fraud_signals": _fraud_signals})
+        res["at"] = datetime.now().strftime("%m-%d %H:%M")
+        hist.insert(0, res)
+        del hist[ASK_KEEP:]
+    if _wants_json():
+        return jsonify(ok=True, html=render_template("_policy_ask.html", asks=hist, man=man, pct=pct))
+    return redirect("/policy#ask")

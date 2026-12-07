@@ -46,6 +46,18 @@
 .pv-form input[type=range]{flex:1}
 .pv-form output{min-width:52px;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .pv-assume{display:inline-block;margin-top:4px;font-size:.75rem;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:1px 6px}
+.pv-chat-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:8px}
+.pv-chat{border:1px solid #e2e8f0;border-radius:12px;background:#fff;display:flex;flex-direction:column}
+.pv-chat-log{height:min(62vh,640px);overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;background:#f8fafc;border-radius:12px 12px 0 0}
+.pv-chat-in{display:flex;gap:8px;padding:10px;border-top:1px solid #e2e8f0}
+.pv-chat-in .st-input{flex:1}
+.pv-msg-q{align-self:flex-end;max-width:78%;background:#2563EB;color:#fff;padding:9px 14px;border-radius:16px 16px 4px 16px;line-height:1.5;white-space:pre-wrap}
+.pv-msg-a{align-self:flex-start;max-width:88%;background:#fff;border:1px solid #e2e8f0;padding:10px 14px;border-radius:16px 16px 16px 4px}
+.pv-msg-a ul{margin:0;padding-left:18px}.pv-msg-a li{margin:3px 0;line-height:1.55}
+.pv-msg-wait{color:#64748b;font-style:italic}
+.pv-chat-empty{margin:auto;text-align:center;color:#64748b}
+.pv-chat-empty button{margin:4px;border:1px solid #c7d2fe;background:#fff;color:#1d4ed8;border-radius:16px;padding:6px 12px;font:inherit;font-size:.88rem;cursor:pointer}
+.pv-chat-empty button:hover{background:#eef2ff}
 .pv-memo{border:1px solid #c7d2fe;background:#f8faff;border-radius:10px;padding:14px 18px}
 .pv-memo h5{margin:10px 0 4px;font-size:.92rem;color:#3730a3}
 .pv-memo ul{margin:0;padding-left:18px}
@@ -69,7 +81,7 @@
 <div id="draft-top-box">{% include "_policy_draft_top.html" %}</div>
 <div class="pv-role">지금 역할: <b>{{ role }}</b> · {{ "확정(초안)을 할 수 있습니다" if can_confirm else "모든 화면을 볼 수 있고, 확정은 '" ~ exec_role ~ "' 역할만 합니다" }}</div>
 
-{% set tabs = [("diag", "진단"), ("options", "선택지 비교"), ("whatif", "What-If"), ("sens", "민감도·목표 역산"), ("month", "이번 달 효과"), ("memo", "AI 메모·확정")] %}
+{% set tabs = [("diag", "진단"), ("options", "선택지 비교"), ("whatif", "What-If"), ("sens", "민감도·목표 역산"), ("month", "이번 달 효과"), ("memo", "AI 메모·확정"), ("ask", "AI에게 묻기")] %}
 <div class="pv-tabs" role="tablist" id="pv-tabs">{% for key, name in tabs %}<button type="button" role="tab" data-tab="{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-controls="pane-{{ key }}">{{ name }}</button>{% endfor %}</div>
 
 {# ---------------- 진단 #}
@@ -237,7 +249,22 @@
 
 </section>
 
-<div class="pv-note" style="margin-top:18px">계산 근거: 정책 {{ wi.evidence.policy.label }} · 채널 이익률 {{ pct(wi.evidence.channel_gpm, 2) }} · 실제 이익률 {{ pct(wi.evidence.actual_gpm, 2) }} · 계절 지수 {{ wi.evidence.season_index_q1q2 }} · 성장 문턱 {{ wi.evidence.growth_threshold }} · 채권 기준일 {{ wi.evidence.ar_asof }} · {{ wi.evidence.source }} · 규칙 {{ wi.evidence.rule_doc }}</div>
+{# ---------------- AI에게 묻기 (채팅창, 12/07) #}
+<section class="pv-pane" id="pane-ask" role="tabpanel" data-tab="ask" hidden>
+<div class="pv-chat-head">
+  <div><div class="pv-sec" style="margin:0">AI에게 묻기</div>
+  <div class="pv-note" style="margin-top:2px">AI는 질문에 맞는 계산 도구를 골라 부르고, 그 결과로만 답합니다. 이 앱 자료로 답할 수 없는 질문은 답하지 않습니다.</div></div>
+  <form method="post" action="/policy/ask" data-chat="clear"><input type="hidden" name="act" value="clear"><button class="st-btn">새 대화</button></form>
+</div>
+<div class="pv-chat">
+  <div id="ask-box" class="pv-chat-log" aria-live="polite">{% include "_policy_ask.html" %}</div>
+  <form method="post" action="/policy/ask" class="pv-chat-in" data-chat="ask">
+    <input class="st-input" id="ask-q" name="q" maxlength="500" autocomplete="off" placeholder="질문을 입력하고 Enter (예: 장려금 몫을 60%로 하면?)" aria-label="질문">
+    <button class="st-btn pri">보내기</button>
+  </form>
+</div>
+</section>
+
 {% endif %}
 {% endblock %}
 
@@ -277,6 +304,39 @@
   var first = tabOf(location.hash);
   show(first, false);
 
+  // AI에게 묻기 (채팅창): 보내면 내 말풍선과 '계산 중…'을 바로 붙이고, 답이 오면 대화 칸을 바꾼 뒤 맨 아래로.
+  var chatLog = document.getElementById('ask-box');
+  function chatBottom(){ if (chatLog) chatLog.scrollTop = chatLog.scrollHeight; }
+  btns.forEach(function(b){ if (b.dataset.tab === 'ask') b.addEventListener('click', function(){ setTimeout(chatBottom, 0); }); });
+  if (first === 'ask') setTimeout(chatBottom, 0);
+  function chatSend(fm){
+    var fd = new FormData(fm), q = (fd.get('q') || '').trim();
+    if (fm.dataset.chat === 'ask' && !q) return;
+    var btn = fm.querySelector('button'); if (btn) btn.disabled = true;
+    if (q) {
+      var em = chatLog.querySelector('.pv-chat-empty'); if (em) em.remove();
+      var me = document.createElement('div'); me.className = 'pv-msg-q'; me.textContent = q; chatLog.appendChild(me);
+      var wait = document.createElement('div'); wait.className = 'pv-msg-a pv-msg-wait'; wait.textContent = '계산 중…'; chatLog.appendChild(wait);
+      fm.querySelector('[name=q]').value = ''; chatBottom();
+    }
+    fetch(fm.action, {method: 'POST', body: fd, headers: {'X-Requested-With': 'fetch'}, credentials: 'same-origin'})
+      .then(function(r){ if (!r.ok) throw new Error('응답 ' + r.status); return r.json(); })
+      .then(function(d){ chatLog.innerHTML = d.html; chatBottom(); })
+      .catch(function(err){
+        var w = chatLog.querySelector('.pv-msg-wait');
+        if (w) { w.classList.remove('pv-msg-wait'); w.textContent = '처리하지 못했습니다 (' + String(err && err.message || err) + '). 잠시 뒤 다시 보내 주세요.'; }
+      })
+      .then(function(){ if (btn) btn.disabled = false; var qi = document.getElementById('ask-q'); if (qi && fm.dataset.chat === 'ask') qi.focus(); });
+  }
+  document.addEventListener('submit', function(e){
+    var fm = e.target; if (!fm.dataset || !fm.dataset.chat || !window.fetch) return;
+    e.preventDefault(); chatSend(fm);
+  });
+  if (chatLog) chatLog.addEventListener('click', function(e){
+    var b = e.target.closest('[data-q]'); if (!b) return;
+    var fm = document.querySelector('form[data-chat=ask]'); fm.querySelector('[name=q]').value = b.dataset.q; chatSend(fm);
+  });
+
   // 메모·확정 단추: fetch로 칸만 바꾼다 (새로고침·그래프 다시 그리기·화면 튐 없음). 안 되면 예전처럼 폼 제출.
   var BUSY = {memo: '작성 중…', confirm: '저장 중…'};
   document.addEventListener('submit', function(e){
@@ -285,8 +345,10 @@
     e.preventDefault();
     var btn = fm.querySelector('button'), label = btn ? btn.textContent : '';
     var box = document.getElementById(kind === 'memo' ? 'memo-box' : 'draft-box');
+    var fd = new FormData(fm); if (e.submitter && e.submitter.name) fd.append(e.submitter.name, e.submitter.value);
+    if (e.submitter && e.submitter.dataset.clear) { btn = e.submitter; label = btn.textContent; }
     if (btn) { btn.disabled = true; btn.textContent = BUSY[kind]; }
-    fetch(fm.action, {method: 'POST', body: new FormData(fm), headers: {'X-Requested-With': 'fetch'}, credentials: 'same-origin'})
+    fetch(fm.action, {method: 'POST', body: fd, headers: {'X-Requested-With': 'fetch'}, credentials: 'same-origin'})
       .then(function(r){
         if (!r.ok) throw new Error('응답 ' + r.status);
         if ((r.headers.get('Content-Type') || '').indexOf('json') < 0) throw new Error('old');  // 서버가 아직 예전 코드면

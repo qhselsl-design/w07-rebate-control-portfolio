@@ -1,0 +1,21 @@
+{% import "_st.html" as st %}{# AI에게 묻기 대화 칸 (채팅창, policy.html과 fetch 응답이 함께 씀). asks는 최근 것이 앞이라 거꾸로 그린다 #}
+{% if not asks %}
+<div class="pv-chat-empty">
+  <div style="margin-bottom:8px">장려금 정책·진단·연체 보류·부정 진단 신호에 대해 물어보세요.</div>
+  {% for q in ["장려금 몫을 60%로 하면?", "연 1억 아끼려면 몫이 몇 %?", "선택지 중에 뭐가 제일 많이 아끼지?", "6월 의심 신호 겹친 곳은?"] %}<button type="button" data-q="{{ q }}">{{ q }}</button>{% endfor %}
+</div>
+{% endif %}
+{% for a in asks|reverse %}
+<div class="pv-msg-q">{{ a.question }}</div>
+<div class="pv-msg-a">
+  <ul>{% for x in a.answer %}<li>{{ x }}</li>{% endfor %}</ul>
+  {% if a.insight %}<div class="pv-note" style="margin-top:6px;padding:6px 10px;background:#f8fafc;border-left:3px solid #94a3b8"><b>함께 볼 점</b> · {{ a.insight|join(" ") }}</div>{% endif %}
+  <div class="pv-note" style="margin-top:6px">{{ a.source }} · {{ a.at }}{% if a.note %} · {{ a.note }}{% endif %}{% if a.calls and a.check.ok %} <span title="답의 숫자 {{ a.check.checked }}개가 모두 도구 결과와 맞음" style="display:inline-block;margin-left:4px;padding:0 7px;border-radius:9px;background:#dcfce7;color:#166534;font-size:.78rem;font-weight:600;line-height:1.6">코드검증</span>{% endif %}</div>
+  {% if a.calls %}
+  <details style="margin-top:4px"><summary class="pv-note" style="cursor:pointer">부른 도구 {{ a.calls|length }}개 (근거)</summary>
+    <ul class="pv-note">{% for c in a.calls %}<li><b>{{ c.tool }}</b> {{ c.args|tojson }}{% if c.result.오류 %} — <b>오류:</b> {{ c.result.오류 }}{% endif %}</li>{% endfor %}</ul>
+  </details>
+  {% if not a.check.ok %}{{ st.alert("**숫자 대조 경고:** 도구 결과에 없는 숫자 — " ~ a.check.unknown|join(", ") ~ ". 이 숫자는 믿지 마세요.", "warn") }}{% endif %}
+  {% endif %}
+</div>
+{% endfor %}
