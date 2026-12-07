@@ -95,8 +95,10 @@ def _missing(*keys: str) -> list[str]:
     return [k for k in keys if _read(k) is None]
 
 
-def _ans(text: str, values: Optional[dict] = None, status: str = "확인됨", flags=(), sources=(), signal: bool = False) -> dict:
-    return dict(답=text, 값=values or {}, 상태=status, 표시=list(flags), 자료=list(sources), 신호=signal)
+def _ans(text: str, values: Optional[dict] = None, status: str = "확인됨", flags=(), sources=(), signal: bool = False,
+         agencies=()) -> dict:
+    """질문 답. 대리점 = 이 답이 짚은 대리점 (여러 질문에 겹치는 곳을 run()이 모은다, 핵심 확장 ①)."""
+    return dict(답=text, 값=values or {}, 상태=status, 표시=list(flags), 자료=list(sources), 신호=signal, 대리점=list(agencies))
 
 
 def _no_data(keys: list[str]) -> dict:
@@ -211,6 +213,24 @@ def _random_pct(vals: dict, members: list, pool: list, draws: int, seed: int) ->
     return sum(s >= obs for s in sims) / draws
 
 
+def _loo(vals: dict, z_min: float, upper_only: bool = False) -> list[dict]:
+    """대리점 하나 빼기: 나머지의 중앙값·MAD로 robust z. 벗어난 곳 목록 (값 없는 곳은 건너뜀)."""
+    keys = [a for a, v in vals.items() if v is not None]
+    out = []
+    for a in keys:
+        others = [vals[b] for b in keys if b != a]
+        if len(others) < 3:
+            continue
+        med = st.median(others)
+        mad = st.median(abs(x - med) for x in others) * 1.4826
+        if not mad:
+            continue
+        z = (vals[a] - med) / mad
+        if z >= z_min or (not upper_only and z <= -z_min):
+            out.append(dict(대리점=a, 값=vals[a], 나머지중앙=med, z=z))
+    return sorted(out, key=lambda x: -abs(x["z"]))
+
+
 def _rep_same(rep: Optional[dict], members: list, rest: list) -> Optional[bool]:
     """1분기와 2분기 모두 같은 방향으로 나머지와 차이 나면 반복."""
     if not rep:
@@ -224,13 +244,45 @@ def _rep_same(rep: Optional[dict], members: list, rest: list) -> Optional[bool]:
     return sides[0] == sides[1]
 
 
+def _group_cand(J, gname, members, rest, mname, mt) -> Optional[dict]:
+    vals = mt["v"]
+    pct = _random_pct(vals, members, rest, J["draws"], J["seed"])
+    if pct is None:
+        return None
+    gv, ov = _med(vals[a] for a in members), _med(vals[a] for a in rest)
+    amount = abs(gv - ov) * sum(mt["base"](a) for a in members)
+    rare = pct < J["rare"] or pct > 1 - J["rare"]
+    rep = _rep_same(mt["rep"], members, rest)
+    flags = list(mt["flags"]) + (["작은 묶음 (R3)"] if len(members) < J["small_group"] else [])
+    return dict(종류="묶음", 묶음=gname, 지표=mname, 곳수=len(members), 묶음값=gv, 나머지값=ov, 무작위_이상확률=pct,
+                영향금액=round(amount), 반복=rep, 등급=judge(rare, amount, rep), 표시=flags)
+
+
+def _single_cands(J, A, mname, mt) -> list[dict]:
+    out = []
+    for o in _loo(mt["v"], J["outlier_z"]):
+        a, med = o["대리점"], o["나머지중앙"]
+        amount = abs(o["값"] - med) * mt["base"](a)
+        rep = None
+        if mt["rep"]:
+            q = []
+            for k in (0, 1):
+                mine, rest_k = mt["rep"][a][k], _med(mt["rep"][b][k] for b in A if b != a)
+                q.append(None if mine is None or rest_k is None else mine - rest_k)
+            rep = None if None in q else (q[0] > 0) == (q[1] > 0)
+        out.append(dict(종류="대리점", 묶음=a, 지표=mname, 곳수=1, 묶음값=o["값"], 나머지값=med, z=o["z"],
+                        영향금액=round(amount), 반복=rep, 등급=judge(True, amount, rep),
+                        표시=list(mt["flags"]) + ["대리점 하나 (나머지와 비교)"]))
+    return out
+
+
 def scan() -> dict:
-    """대리점 지표 × 묶음 자동 비교 + 대리점 하나 빼기 비교. 결과는 등급·드묾·금액 순."""
+    """대리점 지표 × 묶음 자동 비교 + 대리점 하나 빼기 비교. 결과는 등급·드묾·금액 순.
+    한 조합이 계산 오류를 내도 멈추지 않고 '오류'에 기록한다 (블라인드 1회차 교훈)."""
     J = _judge()
-    F = facts()
-    A = F["A"]
+    A = facts()["A"]
     M, G = agency_metrics(), scan_groups()
-    cands, skipped, n = [], [], 0
+    cands, skipped, errors, n = [], [], [], 0
     for gname, g in G.items():
         members = [a for a in g["m"] if a in A]
         rest = [a for a in A if a not in members]
@@ -241,43 +293,22 @@ def scan() -> dict:
             if not members:
                 continue
             n += 1
-            vals = mt["v"]
-            pct = _random_pct(vals, members, rest, J["draws"], J["seed"])
-            if pct is None:
+            try:
+                c = _group_cand(J, gname, members, rest, mname, mt)
+            except Exception as e:  # noqa: BLE001 - 진단 도구는 이상한 자료에서 멈추면 안 됨
+                errors.append(dict(묶음=gname, 지표=mname, 오류=f"{type(e).__name__}: {e}"))
                 continue
-            gv, ov = _med(vals[a] for a in members), _med(vals[a] for a in rest)
-            amount = abs(gv - ov) * sum(mt["base"](a) for a in members)
-            rare = pct < J["rare"] or pct > 1 - J["rare"]
-            flags = list(mt["flags"]) + (["작은 묶음 (R3)"] if len(members) < J["small_group"] else [])
-            cands.append(dict(종류="묶음", 묶음=gname, 지표=mname, 곳수=len(members), 묶음값=gv, 나머지값=ov,
-                              무작위_이상확률=pct, 영향금액=round(amount), 반복=_rep_same(mt["rep"], members, rest),
-                              등급=judge(rare, amount, _rep_same(mt["rep"], members, rest)), 표시=flags))
-    # 대리점 하나 빼기: 나머지의 중앙값·MAD로 robust z
+            if c:
+                cands.append(c)
     for mname, mt in M.items():
-        vals = mt["v"]
         if mt.get("single") is False:
             skipped.append(dict(묶음="대리점 하나", 지표=mname, 이유="R3 대리점 하나의 반기 주문은 몇 건뿐 → 묶음 비교(무작위)로만 봄"))
             continue
-        for a in A:
-            if vals.get(a) is None:
-                continue
-            others = [vals[b] for b in A if b != a and vals.get(b) is not None]
-            n += 1
-            med = st.median(others)
-            mad = st.median(abs(x - med) for x in others) * 1.4826
-            if not mad:
-                continue
-            z = (vals[a] - med) / mad
-            if abs(z) < J["outlier_z"]:
-                continue
-            amount = abs(vals[a] - med) * mt["base"](a)
-            rep = None
-            if mt["rep"]:
-                q = [(mt["rep"][a][k] - st.median(mt["rep"][b][k] for b in A if b != a)) for k in (0, 1)]
-                rep = (q[0] > 0) == (q[1] > 0)
-            cands.append(dict(종류="대리점", 묶음=a, 지표=mname, 곳수=1, 묶음값=vals[a], 나머지값=med, z=z,
-                              영향금액=round(amount), 반복=rep, 등급=judge(True, amount, rep),
-                              표시=list(mt["flags"]) + ["대리점 하나 (나머지와 비교)"]))
+        n += sum(1 for v in mt["v"].values() if v is not None)
+        try:
+            cands.extend(_single_cands(J, A, mname, mt))
+        except Exception as e:  # noqa: BLE001
+            errors.append(dict(묶음="대리점 하나", 지표=mname, 오류=f"{type(e).__name__}: {e}"))
     order = {"확정": 0, "가설": 1, "버린 신호": 2}
 
     def strength(c):
@@ -286,7 +317,7 @@ def scan() -> dict:
         return abs(c["무작위_이상확률"] - 0.5) * 2
 
     cands.sort(key=lambda c: (order[c["등급"]], -strength(c), -c["영향금액"]))
-    return dict(candidates=cands, 비교수=n, 제외=skipped,
+    return dict(candidates=cands, 비교수=n, 제외=skipped, 오류=errors,
                 설명=f"지표 {len(M)}개 × 묶음 {len(G)}개 + 대리점 {len(A)}곳 하나 빼기. 판정 기준은 예시값(M1 승인 전).")
 
 
@@ -401,14 +432,22 @@ def c_growth():
     gv = [v for v in ug.values() if v is not None]
     med = st.median(gv)
     over0, over_m = sum(v > 0 for v in gv), sum(v > MARKET_QTR for v in gv)
+    # 묶음 합계는 한 곳에 흔들림 → 가장 크게 움직인 한 곳을 빼고도 같은 방향인지 (블라인드 1회차 교훈)
+    tg = F["ex"]
+    q12 = lambda ms: sum(d["sales"][a][m] for a in ms for m in policy.Q2) / max(1, sum(d["sales"][a][m] for a in ms for m in policy.Q1)) - 1
+    full = q12(tg)
+    infl = max(tg, key=lambda a: abs(sum(d["sales"][a][m] for m in policy.Q2) - sum(d["sales"][a][m] for m in policy.Q1)))
+    wo = q12([a for a in tg if a != infl])
+    flip = (full > 0) != (wo > 0)
     return _ans(f"2분기÷1분기 실적: 직거래 {_p(perf['직거래']['2분기÷1분기'], 1, True)}, 대상(G-01 제외) "
-                f"{_p(perf['대상(G-01 제외)']['2분기÷1분기'], 1, True)}, G-01 {_p(perf['G-01']['2분기÷1분기'], 1, True)} "
+                f"{_p(perf['대상(G-01 제외)']['2분기÷1분기'], 1, True)} ({infl} 빼면 {_p(wo, 1, True)}"
+                + (" — 한 곳 때문에 방향이 바뀜" if flip else "") + f"), G-01 {_p(perf['G-01']['2분기÷1분기'], 1, True)} "
                 f"(회사 예년 2분기÷1분기 +{(policy.SEASON_Q1Q2 - 1) * 100:.1f}%). 판정 단위 {len(gv)}개 계절 보정 성장 중앙값 {_p(med, 1, True)}, "
                 f"0% 초과 {over0}곳, 분기 시장 {_p(MARKET_QTR, 2)} 초과 {over_m}곳",
                 dict(직거래=perf["직거래"]["2분기÷1분기"], 대상=perf["대상(G-01 제외)"]["2분기÷1분기"], G01=perf["G-01"]["2분기÷1분기"],
-                     단위수=len(gv), 중앙값=med, 영초과=over0, 시장초과=over_m),
+                     단위수=len(gv), 중앙값=med, 영초과=over0, 시장초과=over_m, 한곳빼면=wo, 가장큰곳=infl, 방향바뀜=flip),
                 status="확인할 거리" if med < 0 else "확인됨", flags=["1·2분기 한 번 비교 (반복 확인은 다음 반기)"],
-                sources=["rebate", "income"], signal=med < 0)
+                sources=["rebate", "income"], signal=med < 0, agencies=[infl] if flip else [])
 
 
 def c_rate_response():
@@ -417,13 +456,16 @@ def c_rate_response():
     x, y = [], []
     for a in A:
         for i in range(5):
-            x.append(d["rebate"][a][P[i]] / d["sales"][a][P[i]])
-            y.append(d["sales"][a][P[i + 1]] / d["sales"][a][P[i]] - 1)
+            s0, s1 = d["sales"][a][P[i]], d["sales"][a][P[i + 1]]
+            if s0 and s1:                              # 실적 0인 달은 건너뜀 (자료 이상은 Q6-3)
+                x.append(d["rebate"][a][P[i]] / s0)
+                y.append(s1 / s0 - 1)
     c = st.correlation(x, y)
-    rates = [_rate(d, a) for a in F["ex"]]
+    rates = [r for r in (_rate(d, a) for a in F["ex"]) if r is not None]
+    lo, hi = st.quantiles(rates, n=20)[0], st.quantiles(rates, n=20)[-1]
     return _ans(f"장려율과 다음 달 실적 증감의 상관 {c:+.3f} ({len(x)}쌍) → "
                 + ("지금 자료로는 효과가 보이지 않음" if abs(c) < 0.1 else "관계가 보임 (원인인지는 따로 확인)")
-                + f". 단 실적 6개월뿐, G-01 제외 장려율 {_p(min(rates), 1)}~{_p(max(rates), 1)}로 거의 고정 → 효과가 있어도 드러나기 어려움",
+                + f". 단 실적 6개월뿐, G-01 제외 장려율이 대부분 {_p(lo, 1)}~{_p(hi, 1)}로 거의 고정 → 효과가 있어도 드러나기 어려움",
                 dict(상관=c, 쌍=len(x)), flags=["효과 없음 확정 아님"], sources=["rebate"])
 
 
@@ -440,14 +482,21 @@ def c_mix_gap():
 
 
 def c_rate_spread():
+    """반기 장려율 분포 + 대리점 하나 빼기 (블라인드 1회차: G-01만 보던 규칙 → 어느 대리점이든)."""
+    J = _judge()
     F = facts()
     d = F["d"]
-    ex = [_rate(d, a) for a in F["ex"]]
-    g = [_rate(d, a) for a in F["g01"]]
-    return _ans(f"반기 장려율: G-01 제외 {len(ex)}곳 {_p(min(ex), 2)}~{_p(max(ex), 2)} (중앙값 {_p(st.median(ex), 2)}), "
-                f"G-01 {len(g)}곳 {_p(min(g), 2)}~{_p(max(g), 2)}. 정해진 식 없이 재량 지급",
-                dict(제외_최소=min(ex), 제외_최대=max(ex), 제외_중앙=st.median(ex), g01_최소=min(g), g01_최대=max(g)),
-                status="확인할 거리" if min(g) > max(ex) else "확인됨", sources=["rebate"], signal=min(g) > max(ex))
+    rates = {a: _rate(d, a) for a in F["A"]}
+    ex = [rates[a] for a in F["ex"] if rates[a] is not None]
+    g = [rates[a] for a in F["g01"] if rates[a] is not None]
+    out = _loo(rates, J["outlier_z"])
+    ag = [o["대리점"] for o in out]
+    return _ans(f"반기 장려율: G-01 제외 {len(ex)}곳 중앙값 {_p(st.median(ex), 2)} (범위 {_p(min(ex), 2)}~{_p(max(ex), 2)}), "
+                f"G-01 {len(g)}곳 {_p(min(g), 2)}~{_p(max(g), 2)}. 나머지와 크게 다른 곳(하나 빼기 |z|≥{J['outlier_z']}) {len(out)}곳"
+                + (": " + ", ".join(f"{o['대리점']} {_p(o['값'], 2)}" for o in out) if out else "") + ". 정해진 식 없이 재량 지급",
+                dict(제외_최소=min(ex), 제외_최대=max(ex), 제외_중앙=st.median(ex), g01_최소=min(g), g01_최대=max(g), 벗어남=out),
+                status="확인할 거리" if out else "확인됨", flags=["정황이며 부정 판단 아님 (M6)"], sources=["rebate"],
+                signal=bool(out), agencies=ag)
 
 
 def c_related_group():
@@ -464,7 +513,7 @@ def c_related_group():
     rare = any(x["무작위_이상확률"] < J["rare"] or x["무작위_이상확률"] > 1 - J["rare"] for x in vals.values())
     return _ans(" · ".join(out) + (" → 무작위로는 드문 차이" if rare else " → 표본 오차 범위"), vals,
                 status="확인할 거리" if rare else "확인됨", flags=["정황이며 부정 판단 아님 (M6)", "작은 묶음 3곳 (R3)", f"이익률은 {EST}"],
-                sources=["rebate", "agency", "income", "orders"], signal=rare)
+                sources=["rebate", "agency", "income", "orders"], signal=rare, agencies=F["g01"] if rare else [])
 
 
 def c_rebate_concentration():
@@ -508,14 +557,20 @@ def c_overdue_vs_direct():
 def c_overdue_concentration():
     d = facts()["d"]
     units = policy._units(d, policy.LAST, True)
-    v = sorted((x for x in (sum(d["ar_long"][a] for a in ms) for ms in units.values()) if x > 0), reverse=True)
+    by_u = {u: sum(d["ar_long"][a] for a in ms) for u, ms in units.items()}
+    v = sorted((x for x in by_u.values() if x > 0), reverse=True)
     s = sum(v)
     t5, t10 = (sum(v[:5]) / s, sum(v[:10]) / s) if s else (0, 0)
     every = sum(x for x in d["ar_long"].values() if x > 0)
+    top = sorted(((u, x) for u, x in by_u.items() if x > 0), key=lambda t: -t[1])[:5]
+    paid = {u: sum(d["R"][a] for a in units[u]) for u, _ in top}
+    names = [a for u, _ in top for a in units[u]]
     return _ans(f"장려금 대상의 90일 초과 연체 잔액 {_w(s)} ({len(v)}단위)의 {_p(t10, 0)}가 상위 10단위, {_p(t5, 0)}가 상위 5단위에 집중 "
-                f"(비대상 포함 대리점 전체 {_w(every)})",
-                dict(합계=s, 단위수=len(v), 상위5=t5, 상위10=t10, 전체대리점=every), status="확인할 거리" if t10 > 0.5 else "확인됨",
-                sources=["ar"], signal=t10 > 0.5)
+                f"(비대상 포함 대리점 전체 {_w(every)}). 상위 5단위와 상반기 장려금: "
+                + ", ".join(f"{u} 연체 {_w(x)}·장려금 {_w(paid[u])}" for u, x in top),
+                dict(합계=s, 단위수=len(v), 상위5=t5, 상위10=t10, 전체대리점=every,
+                     상위=[dict(단위=u, 연체90=x, 장려금=paid[u]) for u, x in top]),
+                status="확인할 거리" if t10 > 0.5 else "확인됨", sources=["ar", "rebate"], signal=t10 > 0.5, agencies=names)
 
 
 def c_cash_burden():
@@ -546,22 +601,33 @@ def c_approval_pay():
     paid = lambda r: r["payment_date"][:2] == "20"
     c = Counter((r["approval_status"], paid(r)) for r in rows)
     bad = [r["rebate_id"] for r in rows if paid(r) and r["approval_status"] != "승인"]
+    who = sorted({r["agency_id"] for r in rows if r["rebate_id"] in bad})
     unpaid = [r["rebate_id"] for r in rows if not paid(r) and r["approval_status"] == "승인"]
     ok = not bad and not unpaid
     return _ans(("점검함 · 이상 없음: " if ok else "확인할 거리: ")
                 + ", ".join(f"{s} {n}건({'지급일 있음' if p else '지급일 없음'})" for (s, p), n in sorted(c.items()))
                 + (f" · 승인 없이 지급 {len(bad)}건" if bad else "") + (f" · 승인 후 미지급 {len(unpaid)}건" if unpaid else ""),
                 dict(구성={f"{s}/{'지급' if p else '미지급'}": n for (s, p), n in c.items()}, 승인없이지급=bad, 승인후미지급=unpaid),
-                status="이상 없음" if ok else "확인할 거리", sources=["rebate"], signal=not ok)
+                status="이상 없음" if ok else "확인할 거리", sources=["rebate"], signal=not ok, agencies=who)
 
 
 def c_approver_split():
+    """승인 권한 (블라인드 1회차: '한 부서뿐인가'만 보던 규칙 → 정해진 승인 부서 밖 승인도 봄)."""
+    designated = _judge()["approver"]
     rows = [r for r in _read("rebate") if r["approval_status"] == "승인"]
     c = Counter(r["approver"] for r in rows)
+    other = [r for r in rows if r["approver"] != designated]
     single = len(c) == 1
-    return _ans(f"승인 {len(rows)}건의 승인자: " + ", ".join(f"{k} {v}건" for k, v in c.items())
-                + (" → 한 부서가 모두 승인 (지급을 요청·정산하는 부서와 같음)" if single else ""),
-                dict(승인자=dict(c)), status="확인할 거리" if single else "확인됨", sources=["rebate"], signal=single)
+    ag = sorted({r["agency_id"] for r in other})
+    text = f"승인 {len(rows)}건의 승인자: " + ", ".join(f"{k} {v}건" for k, v in c.items())
+    if other:
+        text += (f" → 정해진 승인 부서({designated}) 밖 승인 {len(other)}건 ({', '.join(ag)}): 권한 없는 승인 또는 "
+                 "이해관계 부서의 자기 승인 가능성 (권한표 확인)")
+    if single:
+        text += " → 한 부서가 모두 승인 (지급을 요청·정산하는 부서와 같음)"
+    return _ans(text, dict(승인자=dict(c), 정해진승인부서=designated, 부서밖승인=[r["rebate_id"] for r in other]),
+                status="확인할 거리" if (single or other) else "확인됨", sources=["rebate"], signal=bool(single or other),
+                agencies=ag, flags=["정해진 승인 부서는 diag_questions.json judge.approver [예시값]"])
 
 
 def c_eligible_pay():
@@ -570,12 +636,17 @@ def c_eligible_pay():
     bad = sorted({r["agency_id"] for r in rows if not elig.get(r["agency_id"], False)})
     return _ans(("점검함 · 이상 없음: " if not bad else "확인할 거리: ") + f"장려금 {len(rows)}건 중 마스터 비대상 대리점 {len(bad)}곳",
                 dict(건수=len(rows), 비대상지급=bad, 대상수=sum(elig.values())),
-                status="이상 없음" if not bad else "확인할 거리", sources=["rebate", "agency"], signal=bool(bad))
+                status="이상 없음" if not bad else "확인할 거리", sources=["rebate", "agency"], signal=bool(bad), agencies=bad)
 
 
 def c_policy_gap():
     d = facts()["d"]
-    c = policy._card(d, policy.Policy())
+    try:
+        c = policy._card(d, policy.Policy())
+    except ZeroDivisionError:
+        bad = [a for a in d["agencies"] if any(not d["sales"][a][m] for m in policy.PERIODS)]
+        return _ans(f"C안 시뮬레이션 계산 불가: 실적이 0인 달이 있는 대리점 {', '.join(bad)} (자료 이상 → Q6-3)",
+                    dict(자료이상=bad), status="자료 이상", sources=["rebate"], agencies=bad)
     tot_c = sum(c["pay"].values())
     over = sum(1 for a in d["agencies"] if d["R"][a] > c["pay"][a])
     return _ans(f"2026H1 결재 장려금 {_w(d['tot_r'])} vs C안 시뮬레이션 {_w(tot_c)} (차이 {_w(d['tot_r'] - tot_c)}). "
@@ -586,41 +657,27 @@ def c_policy_gap():
 
 def c_order_ratio_loo():
     J = _judge()
-    F = facts()
     v = agency_metrics()["주문÷실적(2년)"]["v"]
-    out = []
-    for a in F["A"]:
-        others = [v[b] for b in F["A"] if b != a]
-        med = st.median(others)
-        mad = st.median(abs(x - med) for x in others) * 1.4826
-        z = (v[a] - med) / mad if mad else 0
-        if abs(z) >= J["outlier_z"]:
-            out.append(dict(대리점=a, 값=v[a], 나머지중앙=med, z=z))
-    return _ans(f"2년 주문(반기 평균)÷실적 {min(v.values()):.2f}~{max(v.values()):.2f} (중앙값 {st.median(v.values()):.2f}). "
+    out = _loo(v, J["outlier_z"])
+    vv = [x for x in v.values() if x is not None]
+    return _ans(f"2년 주문(반기 평균)÷실적 {min(vv):.2f}~{max(vv):.2f} (중앙값 {st.median(vv):.2f}). "
                 f"그 대리점을 뺀 나머지와 비교(하나 빼기, |z|≥{J['outlier_z']}): 벗어난 곳 {len(out)}곳"
-                + (" → 부풀림 흔적 없음" if not out else ""),
-                dict(최소=min(v.values()), 최대=max(v.values()), 벗어남=out), status="이상 없음" if not out else "확인할 거리",
-                flags=["주문은 실적의 약 4분의 1 표본"], sources=["orders", "rebate"], signal=bool(out))
+                + (": " + ", ".join(f"{o['대리점']} {o['값']:.2f}" for o in out) if out else " → 부풀림 흔적 없음"),
+                dict(최소=min(vv), 최대=max(vv), 벗어남=out), status="이상 없음" if not out else "확인할 거리",
+                flags=["주문은 실적의 약 4분의 1 표본"], sources=["orders", "rebate"], signal=bool(out),
+                agencies=[o["대리점"] for o in out])
 
 
 def c_volatility():
     J = _judge()
-    F = facts()
     v = agency_metrics()["월 실적 변동성"]["v"]
-    out = []
-    for a in F["A"]:
-        others = [v[b] for b in F["A"] if b != a and v[b] is not None]
-        med = st.median(others)
-        mad = st.median(abs(x - med) for x in others) * 1.4826
-        z = (v[a] - med) / mad if mad and v[a] is not None else 0
-        if z >= J["outlier_z"]:
-            out.append(dict(대리점=a, 값=v[a], 나머지중앙=med, z=z))
-    return _ans(f"월 실적 변화율의 흔들림(표준편차) 중앙값 {_p(st.median(x for x in v.values() if x is not None))}. "
-                f"나머지보다 크게 흔들리는 곳(z≥{J['outlier_z']}) {len(out)}곳"
+    out = _loo(v, J["outlier_z"], upper_only=True)
+    med = st.median(x for x in v.values() if x is not None)
+    return _ans(f"월 실적 변화율의 흔들림(표준편차) 중앙값 {_p(med)}. 나머지보다 크게 흔들리는 곳(z≥{J['outlier_z']}) {len(out)}곳"
                 + (": " + ", ".join(f"{o['대리점']} {_p(o['값'])}" for o in out) if out else ""),
-                dict(중앙값=st.median(x for x in v.values() if x is not None), 벗어남=out),
-                status="확인할 거리" if out else "이상 없음", flags=["정황이며 부정 판단 아님 (M6)", "6개월 자료"],
-                sources=["rebate"], signal=bool(out))
+                dict(중앙값=med, 벗어남=out), status="확인할 거리" if out else "이상 없음",
+                flags=["정황이며 부정 판단 아님 (M6)", "6개월 자료"], sources=["rebate"], signal=bool(out),
+                agencies=[o["대리점"] for o in out])
 
 
 def c_shipment_link():
@@ -637,14 +694,25 @@ def c_shipment_link():
 
 
 def c_deposit_account():
+    """입금 계좌 ↔ 마스터 계좌. 다른 대리점의 마스터 계좌면 그 대리점을 특정한다 (블라인드 1회차 보완)."""
     acct = {r["agency_id"]: r["bank_account_no"] for r in _read("agency")}
+    owner = defaultdict(list)
+    for a, b in acct.items():
+        owner[b].append(a)
     rows = _read("deposit")
-    diff = [dict(입금=r["deposit_id"], 대리점=r["agency_id"]) for r in rows if acct.get(r["agency_id"]) != r["bank_account_no"]]
+    diff = []
+    for r in rows:
+        if acct.get(r["agency_id"]) != r["bank_account_no"]:
+            others = [a for a in owner.get(r["bank_account_no"], []) if a != r["agency_id"]]
+            diff.append(dict(입금=r["deposit_id"], 대리점=r["agency_id"], 계좌주인=others))
+    def line(x):
+        return f"{x['입금']}({x['대리점']}" + (f" ← {'·'.join(x['계좌주인'])} 계좌" if x["계좌주인"] else ", 마스터에 없는 계좌") + ")"
+    ag = sorted({x["대리점"] for x in diff} | {o for x in diff for o in x["계좌주인"]})
     return _ans(f"입금 {len(rows)}건 중 마스터 계좌와 다른 계좌 {len(diff)}건"
-                + (": " + ", ".join(f"{x['입금']}({x['대리점']})" for x in diff) if diff else " → 이상 없음"),
+                + (": " + ", ".join(line(x) for x in diff) if diff else " → 이상 없음"),
                 dict(건수=len(rows), 다름=diff), status="확인할 거리" if diff else "이상 없음",
                 flags=["마스터 현재 값 기준 (계좌 변경 이력은 앱의 정보변경 화면)", "정황이며 부정 판단 아님 (M6)"],
-                sources=["deposit", "agency"], signal=bool(diff))
+                sources=["deposit", "agency"], signal=bool(diff), agencies=ag)
 
 
 def c_rebate_vs_opex():
@@ -661,6 +729,147 @@ def c_rebate_vs_opex():
                 flags=["처리 방식에 따라 이익률 진단(Q1-1)이 달라짐"], sources=["income", "rebate"])
 
 
+def c_product_margin():
+    """제품 × 월 매출총이익률이 그 제품 자기 추세보다 최근 3개월 크게 낮은가 (반기·합산에 묻히는 급락)."""
+    gap_min = _judge()["product_gpm_gap"]
+    rows = _read("income")
+    by = defaultdict(dict)
+    oploss = defaultdict(list)
+    for r in rows:
+        rev, gp = int(r["revenue_krw"]), int(r["gross_profit_krw"])
+        if rev:
+            by[r["product_id"]][r["period_ym"]] = gp / rev
+        if int(r["operating_profit_krw"]) < 0:
+            oploss[r["product_id"]].append(r["period_ym"])
+    mix = facts()["d"]["all_mix"]
+    out = []
+    for p, s in sorted(by.items()):
+        ms = sorted(s)
+        if len(ms) < 12:
+            continue
+        hist, last = ms[:-3], ms[-3:]
+        lr = st.linear_regression(range(len(hist)), [s[m] for m in hist])
+        pred = st.mean(lr.intercept + lr.slope * (len(hist) + i) for i in range(3))
+        act = st.mean(s[m] for m in last)
+        # 새 영업손실: 최근 3개월에 손실이 있고 그 앞 6개월에는 없었음 (늘 손실인 제품은 '급변'이 아님)
+        new_loss = [m for m in last if m in oploss[p]] if not any(m in oploss[p] for m in hist[-6:]) else []
+        if act - pred <= -gap_min or new_loss:
+            out.append(dict(제품=p, 최근3개월=act, 추세예상=pred, 차이=act - pred, 영업손실월=new_loss, 대리점취급=p in mix))
+    return _ans(("제품별 매출총이익률이 자기 추세보다 최근 3개월 "
+                 f"{gap_min * 100:.0f}%p 넘게 낮거나 새로 영업손실이 난 제품: ")
+                + (", ".join(f"{o['제품']}{'(대리점 취급)' if o['대리점취급'] else ''} {_p(o['최근3개월'], 1)} vs 추세 {_p(o['추세예상'], 1)}"
+                             + (f", 새 영업손실 {len(o['영업손실월'])}개월" if o['영업손실월'] else "") for o in out) if out else "없음"),
+                dict(제품=out), status="확인할 거리" if out else "이상 없음", signal=bool(out),
+                flags=["반기·제품 합산(Q1-2)에 묻히는 제품 하나의 급락을 따로 봄", "기준 [예시값] judge.product_gpm_gap"],
+                sources=["income", "orders"])
+
+
+def c_duplicate_pay():
+    rows = _read("rebate")
+    c = Counter((r["agency_id"], r["period_ym"]) for r in rows)
+    dup = [dict(대리점=a, 귀속월=m, 건수=n, 건=[r["rebate_id"] for r in rows if (r["agency_id"], r["period_ym"]) == (a, m)])
+           for (a, m), n in sorted(c.items()) if n > 1]
+    return _ans(("점검함 · 이상 없음: " if not dup else "확인할 거리: ")
+                + f"같은 대리점·같은 귀속월 장려금이 2건 이상인 경우 {len(dup)}건"
+                + (": " + ", ".join(f"{x['대리점']} {x['귀속월']} ({'·'.join(x['건'])})" for x in dup) if dup else ""),
+                dict(중복=dup), status="확인할 거리" if dup else "이상 없음", sources=["rebate"], signal=bool(dup),
+                agencies=sorted({x["대리점"] for x in dup}))
+
+
+def c_pay_timing():
+    """지급 시기: 귀속월이 끝나기 전 지급(마감 전) · 그 귀속월의 정기 지급일(가장 많은 날)과 다른 날 지급."""
+    rows = [r for r in _read("rebate") if r["payment_date"][:2] == "20"]
+    regular = {}
+    for m in sorted({r["period_ym"] for r in rows}):
+        regular[m] = Counter(r["payment_date"] for r in rows if r["period_ym"] == m).most_common(1)[0][0]
+    early = [r for r in rows if r["payment_date"][:7] <= r["period_ym"]]
+    off = [r for r in rows if r["payment_date"] != regular[r["period_ym"]] and r not in early]
+    def ln(r):
+        return f"{r['rebate_id']}({r['agency_id']} {r['period_ym']}분 {r['payment_date']})"
+    text = (f"마감 전 지급(귀속월 안에 지급) {len(early)}건" + (": " + ", ".join(ln(r) for r in early) if early else "")
+            + f" · 정기 지급일 밖 지급 {len(off)}건" + (": " + ", ".join(ln(r) for r in off) if off else ""))
+    bad = early + off
+    return _ans(("점검함 · 이상 없음: " if not bad else "확인할 거리: ") + text,
+                dict(정기지급일=regular, 마감전=[r["rebate_id"] for r in early], 정기밖=[r["rebate_id"] for r in off]),
+                status="확인할 거리" if bad else "이상 없음", sources=["rebate"], signal=bool(bad),
+                agencies=sorted({r["agency_id"] for r in bad}))
+
+
+def c_row_rate():
+    """건별(월) 장려율: 100% 초과는 무조건, 아니면 같은 달 다른 대리점과 하나 빼기 비교."""
+    J = _judge()
+    rows = _read("rebate")
+    hard, soft = [], []
+    by_m = defaultdict(dict)
+    for r in rows:
+        s, x = int(r["sales_performance_krw"]), int(r["rebate_amount_krw"])
+        if s <= 0:
+            continue
+        if x / s > 1:
+            hard.append(dict(건=r["rebate_id"], 대리점=r["agency_id"], 귀속월=r["period_ym"], 장려율=x / s))
+        by_m[r["period_ym"]][r["rebate_id"]] = x / s
+    who = {r["rebate_id"]: (r["agency_id"], r["period_ym"]) for r in rows}
+    for m, vals in by_m.items():
+        for o in _loo(vals, J["outlier_z"] * 2, upper_only=True):      # 같은 달 장려율은 G-01 때문에 넓음 → 기준 두 배
+            if o["대리점"] not in {h["건"] for h in hard}:
+                soft.append(dict(건=o["대리점"], 대리점=who[o["대리점"]][0], 귀속월=m, 장려율=o["값"], z=o["z"]))
+    bad = hard + soft
+    return _ans(("점검함 · 이상 없음: " if not bad else "확인할 거리: ")
+                + f"장려금이 실적보다 큰 건(장려율 100% 초과) {len(hard)}건, 같은 달 다른 곳보다 크게 높은 건 {len(soft)}건"
+                + (": " + ", ".join(f"{x['건']}({x['대리점']} {x['귀속월']} {_p(x['장려율'], 1)})" for x in bad) if bad else ""),
+                dict(초과100=hard, 크게높음=soft), status="확인할 거리" if bad else "이상 없음", sources=["rebate"],
+                signal=bool(bad), agencies=sorted({x["대리점"] for x in bad}), flags=["입력 오류·한도 초과 점검 (결재 전 막을 규칙 후보)"])
+
+
+def c_registration():
+    """마스터 등록일 ↔ 첫 거래(주문·장려금 귀속월·채권 청구). 등록 전 거래가 있으면 확인할 거리."""
+    reg = {r["agency_id"]: r["registered_date"] for r in _read("agency")}
+    first = {}
+    def upd(a, dt, src):
+        if a in reg and (a not in first or dt < first[a][0]):
+            first[a] = (dt, src)
+    for r in _read("orders"):
+        if r["agency_id"] != "NONE":
+            upd(r["agency_id"], r["order_date"], "주문")
+    for r in _read("rebate"):
+        upd(r["agency_id"], r["period_ym"] + "-01", "장려금 귀속월")
+    for r in _read("ar"):
+        if r["agency_id"] != "NONE":
+            upd(r["agency_id"], r["invoice_date"], "채권 청구")
+    bad = [dict(대리점=a, 등록일=reg[a], 첫거래=first[a][0], 자료=first[a][1]) for a in sorted(first) if first[a][0] < reg[a]]
+    unknown = sorted(a for a in {r["agency_id"] for r in _read("rebate")} if a not in reg)
+    return _ans(("점검함 · 이상 없음: " if not (bad or unknown) else "확인할 거리: ")
+                + f"마스터 등록일보다 앞선 거래가 있는 대리점 {len(bad)}곳"
+                + (": " + ", ".join(f"{x['대리점']} 등록 {x['등록일']} · 첫 {x['자료']} {x['첫거래']}" for x in bad) if bad else "")
+                + (f" · 마스터에 없는 대리점 지급 {', '.join(unknown)}" if unknown else ""),
+                dict(등록전거래=bad, 마스터없음=unknown), status="확인할 거리" if (bad or unknown) else "이상 없음",
+                sources=["agency", "orders", "rebate", "ar"], signal=bool(bad or unknown),
+                agencies=sorted({x["대리점"] for x in bad} | set(unknown)), flags=["② 마스터 관리 ↔ 영업·정산 인계"])
+
+
+def c_data_quality():
+    """장려금 자료 자체의 이상: 빠진 달·실적 0·음수. 다른 계산이 멈추지 않도록 먼저 드러낸다."""
+    rows = _read("rebate")
+    months = defaultdict(set)
+    zero, neg = [], []
+    for r in rows:
+        months[r["agency_id"]].add(r["period_ym"])
+        s, x = int(r["sales_performance_krw"]), int(r["rebate_amount_krw"])
+        if s == 0:
+            zero.append(r["rebate_id"])
+        if s < 0 or x < 0:
+            neg.append(r["rebate_id"])
+    full = set(policy.PERIODS)
+    short = {a: sorted(full - ms) for a, ms in months.items() if full - ms}
+    bad = bool(short or zero or neg)
+    return _ans(("점검함 · 이상 없음: " if not bad else "확인할 거리: ")
+                + f"1~6월 중 빠진 달이 있는 대리점 {len(short)}곳"
+                + (" (" + ", ".join(f"{a}: {len(m)}개월 없음" for a, m in sorted(short.items())) + ")" if short else "")
+                + f" · 실적 0 {len(zero)}건 · 음수 {len(neg)}건",
+                dict(빠진달=short, 실적0=zero, 음수=neg), status="확인할 거리" if bad else "이상 없음", sources=["rebate"],
+                signal=bad, agencies=sorted(short), flags=["빠진 달이 있는 대리점은 성장·추세 계산에서 왜곡될 수 있음"])
+
+
 CALCS: dict[str, Callable[[], dict]] = {
     "channel_profit": c_channel_profit, "cost_trend": c_cost_trend, "cost_passthrough": c_cost_passthrough,
     "growth": c_growth, "rate_response": c_rate_response, "mix_gap": c_mix_gap,
@@ -670,6 +879,9 @@ CALCS: dict[str, Callable[[], dict]] = {
     "eligible_pay": c_eligible_pay, "policy_gap": c_policy_gap, "order_ratio_loo": c_order_ratio_loo,
     "volatility": c_volatility, "shipment_link": c_shipment_link, "deposit_account": c_deposit_account,
     "rebate_vs_opex": c_rebate_vs_opex,
+    # 블라인드 1회차 뒤 추가 (12/07)
+    "product_margin": c_product_margin, "duplicate_pay": c_duplicate_pay, "pay_timing": c_pay_timing,
+    "row_rate": c_row_rate, "registration": c_registration, "data_quality": c_data_quality,
 }
 
 
@@ -680,13 +892,27 @@ def answer(qid: str) -> dict:
         a = _no_data(base_need) if base_need else CALCS[q["calc"]]()
     except FileNotFoundError as e:
         a = _ans(f"자료 없음: {e}", status="자료 없음")
+    except Exception as e:  # noqa: BLE001 - 한 질문의 계산 오류가 진단 전체를 멈추면 안 됨 (블라인드 1회차 교훈)
+        a = _ans(f"계산 오류: {type(e).__name__}: {e} — 자료 이상 가능성 (Q6-3 참고)", status="계산 오류",
+                 flags=["엔진 보완 필요"])
     return {**q, **a}
+
+
+def overlap(questions: list[dict]) -> list[dict]:
+    """한 대리점이 신호 있는 질문 여러 개에 함께 짚였는지 (부서별로 따로 보던 신호를 한 줄로, 핵심 확장 ①)."""
+    hit = defaultdict(list)
+    for q in questions:
+        if q.get("신호"):
+            for a in q.get("대리점", []):
+                hit[a].append(q["id"])
+    return sorted(({"대리점": a, "질문": qs, "수": len(qs)} for a, qs in hit.items() if len(qs) >= 2),
+                  key=lambda x: (-x["수"], x["대리점"]))
 
 
 def run(with_scan: bool = True) -> dict:
     """질문 전체 + 자동 훑기. 화면·AI가 같은 결과를 쓴다."""
     qs = [answer(q["id"]) for q in config()["questions"]]
-    out = dict(questions=qs, 기준=f"{policy.PERIODS[0]}~{policy.LAST} · 채권 {policy.AR_ASOF}",
+    out = dict(questions=qs, 겹침=overlap(qs), 기준=f"{policy.PERIODS[0]}~{policy.LAST} · 채권 {policy.AR_ASOF}",
                판정기준=_judge(), 원칙="정황은 부정 판단이 아님(M6) · AI는 추천, 결정은 권한 있는 사람(M1~M4)")
     if with_scan:
         out["scan"] = scan()

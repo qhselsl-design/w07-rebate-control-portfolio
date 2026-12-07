@@ -7,7 +7,7 @@ from unittest import mock
 
 from w07 import diag_engine as de, policy
 
-STATUS = {"확인됨", "이상 없음", "확인할 거리", "현업 질문", "자료 없음"}
+STATUS = {"확인됨", "이상 없음", "확인할 거리", "현업 질문", "자료 없음", "자료 이상"}   # "계산 오류"는 원본에서 나오면 안 됨
 
 
 @unittest.skipUnless(policy.available(), "정책 계산용 원본 없음")
@@ -21,9 +21,9 @@ class DiagEngineTest(unittest.TestCase):
         return self.q[qid]["값"]
 
     def test_config_wired(self):
-        """질문표 설정의 계산 이름이 모두 엔진에 있고, 22개 질문이 모두 답을 낸다."""
+        """질문표 설정의 계산 이름이 모두 엔진에 있고, 28개 질문이 모두 답을 낸다 (블라인드 1회차 뒤 6개 추가)."""
         qs = de.config()["questions"]
-        self.assertEqual(len(qs), 22)
+        self.assertEqual(len(qs), 28)
         self.assertTrue(all(q["calc"] in de.CALCS for q in qs))
         self.assertEqual(sum(q["priority"] == "상" for q in qs), 6)
         for q in self.res["questions"]:
@@ -105,6 +105,47 @@ class DiagEngineTest(unittest.TestCase):
         self.assertEqual(de.judge(True, big, True), "확정")
         self.assertEqual(de.judge(True, big, None), "가설")       # R11 반복 확인 불가 → 가설까지
         self.assertEqual(de.judge(True, 1, True), "가설")
+
+    def test_new_checks_clean_on_original(self):
+        """블라인드 1회차 뒤 추가한 점검은 원본에서 모두 이상 없음 (헛경보 없음)."""
+        for qid in ("Q1-4", "Q5-5", "Q5-6", "Q5-7", "Q6-3", "Q7-4"):
+            self.assertEqual(self.q[qid]["상태"], "이상 없음", qid)
+
+    def test_fixed_rules(self):
+        """Q3-1은 하나 빼기로 G-01 세 곳을 이름으로 짚고, Q7-2는 계좌 주인을 특정, 겹침은 G-01 세 곳."""
+        self.assertEqual(set(self.q["Q3-1"]["대리점"]), {"D-011", "D-024", "D-037"})
+        self.assertEqual(self.v("Q7-2")["다름"][0]["계좌주인"], ["D-011", "D-037"])
+        self.assertEqual({x["대리점"] for x in self.res["겹침"]}, {"D-011", "D-024", "D-037"})
+        self.assertEqual(self.res["scan"]["오류"], [])
+
+    def test_rebate_row_checks_with_bad_rows(self):
+        """중복·반려 지급·마감 전 지급·장려율 100% 초과·빠진 달·부서 밖 승인을 심으면 각 점검이 잡는다."""
+        real = de._read
+        rows = [dict(r) for r in real("rebate")]
+        base = next(r for r in rows if r["agency_id"] == "D-028" and r["period_ym"] == "2026-03")
+        dup = dict(base, rebate_id="RB-T1", payment_date="2026-04-21")
+        early = next(r for r in rows if r["period_ym"] == "2026-06")
+        early.update(approval_status="승인", approver="영업지원팀", payment_date="2026-06-26")
+        big = next(r for r in rows if r["agency_id"] == "D-021" and r["period_ym"] == "2026-02")
+        big["rebate_amount_krw"] = str(int(big["sales_performance_krw"]) * 2)
+        other = next(r for r in rows if r["agency_id"] == "D-048" and r["approval_status"] == "승인")
+        other["approver"] = "영업2팀"
+        rows = [r for r in rows if not (r["agency_id"] == "D-002" and r["period_ym"] == "2026-04")] + [dup]
+        with mock.patch.object(de, "_read", lambda k: tuple(rows) if k == "rebate" else real(k)):
+            a = {q: de.answer(q) for q in ("Q5-2", "Q5-5", "Q5-6", "Q5-7", "Q6-3")}
+        self.assertIn("D-048", a["Q5-2"]["대리점"])
+        self.assertEqual(a["Q5-5"]["대리점"], ["D-028"])
+        self.assertIn("RB-T1", a["Q5-6"]["값"]["정기밖"])
+        self.assertIn(early["rebate_id"], a["Q5-6"]["값"]["마감전"])
+        self.assertIn("D-021", a["Q5-7"]["대리점"])
+        self.assertIn("D-002", a["Q6-3"]["대리점"])
+        for q in a.values():
+            self.assertEqual(q["상태"], "확인할 거리", q["id"])
+
+    def test_calc_error_does_not_stop_run(self):
+        with mock.patch.dict(de.CALCS, {"growth": lambda: 1 / 0}):
+            a = de.answer("Q2-1")
+        self.assertEqual(a["상태"], "계산 오류")
 
     def test_missing_file_is_reported(self):
         real = de._read
