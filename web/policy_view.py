@@ -163,7 +163,7 @@ def diag_result() -> dict:
 
 @bp.get("/policy/diag")
 def diag_view():
-    """채널 진단 (진단 에이전트, 12/08): 주제별 판 8개 + AI 해석 요약. 숫자는 w07.diag_panels 결과 그대로."""
+    """채널 진단 (진단 에이전트, 12/08): 주제별 판 8개 + 진단 요약(판별 결과 → AI 해석·대응). 숫자는 w07.diag_panels 결과 그대로."""
     r = _gate()
     if not policy.available():
         return render_template("policy_diag.html", top=TOP, subs=SUBS, sub="채널 진단", stage=STAGE, stages=shell.STAGES,
@@ -173,7 +173,7 @@ def diag_view():
     d = diag_result()
     return render_template("policy_diag.html", top=TOP, subs=SUBS, sub="채널 진단", stage=STAGE, stages=shell.STAGES,
                            view="policy_diag", missing=False, role=r,
-                           screen=Markup(diag_panels_html.embed(d["panels"], d["interp"])), grades=d["out"]["등급수"])
+                           screen=Markup(diag_panels_html.embed(d["panels"], reads=d["reads"])), grades=d["out"]["등급수"])
 
 
 @bp.get("/policy/criteria")

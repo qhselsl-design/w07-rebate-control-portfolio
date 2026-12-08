@@ -22,7 +22,8 @@ def compute() -> dict:
     """파일 없이 계산만 (앱 화면용). 카드 한 번 → 판·해석."""
     out = da.run(discover=True)
     cards = {c["코드"]: c for c in out["카드"]}
-    return dict(panels=diag_panels.panels(cards), interp=diag_interpret.write(out), out=out)
+    ps = diag_panels.panels(cards)
+    return dict(panels=ps, interp=diag_interpret.write(out), reads=diag_interpret.read_panels(ps), out=out)
 
 
 def run(out_dir: Optional[Path] = None, day: Optional[str] = None) -> dict:
@@ -32,17 +33,19 @@ def run(out_dir: Optional[Path] = None, day: Optional[str] = None) -> dict:
     cards = {c["코드"]: c for c in out["카드"]}
     ps = diag_panels.panels(cards)
     interp = diag_interpret.write(out)
+    reads = diag_interpret.read_panels(ps)          # 화면 맨 위 진단 요약: 판별 결과 → AI 해석·대응 (사용자 12/08)
     files = {
         "화면": out_dir / f"진단화면_{day}.html",
         "문서": out_dir / f"진단에이전트_결과_{day}.md",
         "판": out_dir / f"진단판_{day}.json",
     }
     out_dir.mkdir(parents=True, exist_ok=True)
-    files["화면"].write_text(diag_panels_html.page(ps, "대리점 채널 진단", interp), encoding="utf-8")
+    files["화면"].write_text(diag_panels_html.page(ps, "대리점 채널 진단", reads=reads), encoding="utf-8")
     files["문서"].write_text(da.report_md(out, interp), encoding="utf-8")
-    files["판"].write_text(json.dumps(dict(판=ps, 해석=interp["memo"], 해석검증=interp["check"]["ok"], 등급수=out["등급수"]),
+    files["판"].write_text(json.dumps(dict(판=ps, 해석=interp["memo"], 해석검증=interp["check"]["ok"],
+                                          판해석={str(k): v for k, v in reads["reads"].items()}, 판해석검증=reads["check"]["ok"], 등급수=out["등급수"]),
                                      ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    return dict(files=files, panels=ps, interp=interp, out=out)
+    return dict(files=files, panels=ps, interp=interp, reads=reads, out=out)
 
 
 if __name__ == "__main__":  # pragma: no cover

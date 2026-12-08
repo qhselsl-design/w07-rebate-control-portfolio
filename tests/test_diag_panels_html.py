@@ -24,10 +24,33 @@ class ScreenTest(unittest.TestCase):
         cls.html = h.page(cls.ps)
 
     def test_one_card_per_panel_with_grade_pills(self):
-        self.assertEqual(self.html.count('<div class="pn'), len(self.ps))
+        self.assertEqual(self.html.count('<div class="pn'), len(self.ps) + 1)   # 맨 위 진단 요약 + 판
         self.assertEqual(self.html.count('class="pn key"'), 1)            # 판 3만 강조
         self.assertIn('pill ok">T0-1 확정', self.html)
-        self.assertEqual(self.html.count('class="wn"'), len(self.ps))
+        self.assertEqual(self.html.count('class="wn"'), len(self.ps) + 1)
+
+    def test_summary_result_then_ai_read(self):
+        """12/08 사용자: 진단 요약 = 판마다 '분석 결과' → 'AI 해석'(무슨 뜻 → 대응). 예: 장려율을 올려도 실적이 늘지 않음 → 실적 증가율 연동."""
+        from w07 import diag_interpret as di
+        self.assertTrue(all(p.get("요약") for p in self.ps))
+        r = di.read_panels(self.ps)
+        self.assertEqual(sorted(r["reads"]), [p["번호"] for p in self.ps])
+        self.assertTrue(r["check"]["ok"], r["check"]["problems"])
+        html = h.page(self.ps, reads=r)
+        self.assertEqual(html.count("분석 결과:"), len(self.ps))
+        self.assertEqual(html.count("AI 해석:"), len(self.ps))
+        self.assertIn("장려율을 올려도 실적이 늘지 않음", html)
+        self.assertIn("실적 증가율", r["reads"][6][1])
+        self.assertLess(html.index("진단 요약"), html.index("1 대리점 특성"))
+
+    def test_read_check_catches_bad_ai(self):
+        from w07 import diag_interpret as di
+        inp = di.read_inputs(self.ps)
+        bad = [dict(번호=x["번호"], 해석="장려금이 이익의 99.9%를 가져갑니다", 대응="지급을 줄입니다") for x in inp]
+        ck = di.check_reads(bad, inp)
+        self.assertFalse(ck["ok"])
+        self.assertTrue(any("99.9%" in p for p in ck["problems"]))
+        self.assertTrue(any("확인이 아님" in p for p in ck["problems"]))        # 판단 보류인데 단정
 
     def test_g01_rows_marked_and_bars_for_rates(self):
         self.assertIn('class="g01"', self.html)
@@ -38,7 +61,7 @@ class ScreenTest(unittest.TestCase):
 @unittest.skipUnless(_ready(), "통합표·원본 없음")
 class RunTest(unittest.TestCase):
     def test_one_command_makes_screen_report_and_panels(self):
-        """명령 하나(diag_run)로 화면·문서·판 JSON을 같은 카드에서 만든다. 화면 맨 위에 AI 해석 요약."""
+        """명령 하나(diag_run)로 화면·문서·판 JSON을 같은 카드에서 만든다. 화면 맨 위에 분석별 진단 요약 (12/08: AI 해석 글 대신)."""
         import json
         import tempfile
         from pathlib import Path
@@ -47,7 +70,7 @@ class RunTest(unittest.TestCase):
             r = diag_run.run(Path(t), day="20990101")
             self.assertTrue(all(p.is_file() for p in r["files"].values()))
             html = r["files"]["화면"].read_text(encoding="utf-8")
-            self.assertIn("진단 요약 (AI 해석)", html)
+            self.assertIn("AI 해석:", html)
             self.assertLess(html.index("진단 요약"), html.index("1 대리점 특성"))
             j = json.loads(r["files"]["판"].read_text(encoding="utf-8"))
             self.assertEqual(len(j["판"]), 8)

@@ -140,6 +140,104 @@ def _clean(got: Any) -> Optional[dict]:
 
 # ---------------------------------------------------------------- 실행
 
+# ---------------------------------------------------------------- 판별 해석 (사용자 12/08)
+# 화면 맨 위 '진단 요약': 판마다 분석 결과 한 줄 → AI 해석(무슨 뜻인지) → 대응(기준을 어떻게 고칠지).
+# 예: '장려율을 올려도 실적이 늘지 않음' → '장려율에 실적 증가율 연동 필요'. 입력은 판의 결과 줄과 등급뿐.
+
+READ_PROMPT = "r1-20261208"
+READ_SYSTEM = """당신은 화장품 제조사 대리점 판매장려금 진단의 분석 결과를 경영진에게 풀어 주는 보조자입니다. 쉬운 한국어 합쇼체로 씁니다.
+받은 '판' 목록의 판마다 두 문장을 씁니다.
+- 해석: 그 결과가 장려금 지급 기준에 무슨 뜻인지 한 문장.
+- 대응: 지급 기준을 어떻게 바꾸면 좋을지(또는 무엇을 먼저 확인할지) 한 문장.
+규칙:
+1) 숫자는 받은 결과 문장에 있는 것만 씁니다. 새로 계산하지 않습니다. 숫자 없이 써도 됩니다.
+2) 등급을 지킵니다. '확정'은 단정해도 됩니다. '가설'은 "~일 수 있습니다", 대응은 "검토합니다". '판단 보류'·'현업 질문'은 결론을 내지 말고 대응에 무엇을 '확인'할지 씁니다.
+3) 지급 기준(대상·지급률·상한·성장 조건·제품·연체 보류·주기)만 다룹니다. 승인·계좌·관련자 같은 통제 내용과 부정 단정 낱말은 쓰지 않습니다. G-01은 정황이며 부정 판단이 아닙니다.
+4) 결정은 경영진이 합니다. 대응은 추천으로 씁니다.
+답: {"reads": [{"번호": 판 번호, "해석": "...", "대응": "..."}]} — 받은 판마다 하나씩."""
+READ_SCHEMA = {"type": "object", "properties": {"reads": {"type": "array", "items": {"type": "object", "properties": {
+    "번호": {"type": "integer"}, "해석": {"type": "string"}, "대응": {"type": "string"}}, "required": ["번호", "해석", "대응"]}}},
+    "required": ["reads"]}
+
+# AI를 못 부를 때 쓰는 규칙 문장 — 판 결과(등급)에서 바로 나오는 말만
+READ_RULES = {
+    1: ("규모나 주력 제품 같은 대리점 유형에 따라 장려금을 다르게 줄 근거는 아직 없습니다.",
+        "유형별 차등은 미루고 모든 대상에 같은 기준을 씁니다. 곳 수가 늘면 다시 확인합니다."),
+    2: ("지금 장려금이 대리점 주문을 시장만큼 키우고 있다는 증거는 없습니다.",
+        "장려금 일부를 '시장보다 더 큰 성장'에 붙이는 성장 가산을 검토하고, 대상 감소 여부는 1년 자료로 다시 확인합니다."),
+    3: ("매출에 고정된 장려율이 이익의 대부분을 가져가 대리점 채널에 남는 몫이 작습니다.",
+        "기본율을 매출이 아니라 매출총이익에 연동하고, 장려금과 할인을 합친 부담에 상한을 둡니다."),
+    4: ("장려금만 보면 대리점이 받는 혜택이 실제보다 작게 보입니다.",
+        "지급 기준의 상한을 정할 때 장려금과 단가 할인을 합친 '총 혜택'으로 봅니다."),
+    5: ("장려금이 주문을 지켜 주는 효과는 확인되지 않았습니다.",
+        "대상을 넓히거나 줄이기 전에 비대상을 고른 이유를 현업에 확인합니다."),
+    6: ("높은 장려율이 성장을 사지 못하고, 이미 있는 실적에 대한 보상이 되고 있을 수 있습니다.",
+        "기본율은 모두 같게 두고, 더 주는 몫은 실적 증가율(시장보다 더 큰 성장)에 연동하는 방안을 검토합니다."),
+    7: ("G-01 3곳만 다른 기준으로 장려금을 받는 것처럼 보일 수 있습니다 (정황이며 부정 판단 아님).",
+        "모든 대상에 같은 산식을 쓰는 방안을 검토하고, 지금의 높은 장려율에는 소명을 받습니다."),
+    8: ("원가가 오를수록 장려금 부담이 커지는 구조라 회사가 환율 위험을 혼자 떠안습니다.",
+        "기본율을 반기마다 매출총이익률로 다시 계산해 원가 상승을 장려금에도 나눕니다."),
+}
+_NUM = re.compile(r"[+\-−]?\d+(?:[.,]\d+)?%?")
+
+
+def read_inputs(ps: list[dict]) -> list[dict]:
+    return [dict(번호=p["번호"], 분석=p["제목"], 결과=p["요약"]["글"], 등급=p["요약"]["등급"]) for p in ps if p.get("요약")]
+
+
+def check_reads(reads: list[dict], inp: list[dict]) -> dict:
+    """판 수·숫자(결과 문장에 있는 것만)·금지 낱말·등급(판단 보류면 대응에 '확인')."""
+    by = {x["번호"]: x for x in inp}
+    problems = []
+    if sorted(r.get("번호") for r in reads) != sorted(by):
+        problems.append("판 수가 맞지 않음")
+    for r in reads:
+        src = by.get(r.get("번호"))
+        if not src:
+            continue
+        text = f"{r.get('해석', '')} {r.get('대응', '')}"
+        known = set(_NUM.findall(src["결과"] + " " + src["분석"]))
+        extra = [n for n in _NUM.findall(text) if n not in known and not re.fullmatch(r"G-0?1|\d", n)]
+        if extra:
+            problems.append(f"판 {src['번호']}: 결과에 없는 숫자 {', '.join(extra[:3])}")
+        hit = [w for w in BANNED if w in text]
+        if hit:
+            problems.append(f"판 {src['번호']}: 쓰지 않는 낱말 {', '.join(hit)}")
+        if src["등급"] not in GRADE_OK and "확인" not in r.get("대응", ""):
+            problems.append(f"판 {src['번호']}: {src['등급']}인데 대응이 확인이 아님")
+    return dict(ok=not problems, problems=problems)
+
+
+def read_panels(ps: list[dict]) -> dict:
+    """판별 해석. 결과: reads({번호: (해석, 대응)}), source, note, check."""
+    inp = read_inputs(ps)
+    reads, source, note = None, "", ""
+    if config.AI_MODE == "gemini" and inp:
+        model = f"Gemini {config.GEMINI_MODEL}"
+        key = verify.cache_key("진단 판 해석", dict(판=inp, _prompt=READ_PROMPT), model)
+        path = config.AI_CACHE_DIR / f"{key}.json"
+        try:
+            if path.exists():
+                got, source = json.loads(path.read_text(encoding="utf-8")).get("answer"), "Gemini(저장한 답)"
+            else:
+                got, source = ai._call(READ_SYSTEM, json.dumps({"판": inp}, ensure_ascii=False), READ_SCHEMA), "Gemini"
+            reads = [dict(번호=int(r["번호"]), 해석=str(r["해석"]).strip(), 대응=str(r["대응"]).strip()) for r in got["reads"]]
+        except Exception as e:  # noqa: BLE001 — 실패하면 규칙 문장으로
+            note, reads = f"AI 호출 실패({type(e).__name__}) → 규칙 문장으로 대신", None
+        if reads is not None:
+            chk = check_reads(reads, inp)
+            if not chk["ok"]:
+                note, reads = "AI 해석이 검증에 떨어짐(" + "; ".join(chk["problems"][:3]) + ") → 규칙 문장으로 대신", None
+            elif source == "Gemini":
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({"kind": "진단 판 해석", "model": model, "prompt": READ_PROMPT, "answer": {"reads": reads}},
+                                           ensure_ascii=False, indent=1), encoding="utf-8")
+    if reads is None:
+        reads = [dict(번호=x["번호"], 해석=READ_RULES[x["번호"]][0], 대응=READ_RULES[x["번호"]][1]) for x in inp if x["번호"] in READ_RULES]
+        source = "규칙 문장(AI 없이)"
+    return dict(reads={r["번호"]: (r["해석"], r["대응"]) for r in reads}, source=source, note=note, check=check_reads(reads, inp))
+
+
 def write(out: Optional[dict] = None) -> dict:
     """AI 해석. 결과: memo(5부분), sections, check, source, model, note, inputs."""
     out = out or da.run()

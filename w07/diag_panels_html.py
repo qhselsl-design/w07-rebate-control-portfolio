@@ -29,6 +29,9 @@ table.wrap td{white-space:normal;vertical-align:top;text-align:left}
 tr.g01 td{color:var(--text-danger)}
 tr.sum td{font-weight:500}
 .k{margin:8px 0 0;padding-left:16px;line-height:1.6}
+.k.sm li{margin-bottom:8px}
+.rs{color:var(--text-secondary)}
+.ai{margin-top:2px;padding:4px 8px;border-left:3px solid var(--border-danger);background:var(--bg-neutral);border-radius:4px}
 .sub{font-size:12px;color:var(--text-secondary);margin-top:10px}
 .wn{font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.5}
 .bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 16px;margin-top:6px}
@@ -134,20 +137,41 @@ def memo_html(interp: dict) -> str:
             f'정황은 부정 판단 아님(M6)</div></div>')
 
 
-def body(ps: list[dict], interp: Optional[dict] = None) -> str:
+def summary_html(ps: list[dict], reads: Optional[dict] = None) -> str:
+    """진단 요약 (사용자 12/08): 판마다 '분석 결과' 한 줄 → 'AI 해석'(무슨 뜻인지 → 어떻게 고칠지). reads = diag_interpret.read_panels."""
+    rd = (reads or {}).get("reads", {})
+    items = []
+    for p in ps:
+        if not p.get("요약"):
+            continue
+        s = p["요약"]
+        li = (f'<li><b>{html.escape(p["제목"])}</b> <span class="pill {GRADE_CLS.get(s["등급"], "ho")}">{html.escape(s["코드"])} {html.escape(s["등급"])}</span>'
+              f'<div class="rs">분석 결과: {_e(s["글"])}</div>')
+        if p["번호"] in rd:
+            a, b = rd[p["번호"]]
+            li += f'<div class="ai">⇒ AI 해석: {_e(a)} <b>대응:</b> {_e(b)}</div>'
+        items.append(li + "</li>")
+    src = f' · AI 해석 작성: {html.escape(reads["source"])}{" (" + html.escape(reads["note"]) + ")" if reads.get("note") else ""}' if reads else ""
+    return (f'<div class="pn"><div class="hd"><span class="tt">진단 요약</span></div>'
+            f'<div class="q">판마다 분석 결과와 AI 해석(무슨 뜻인지 → 지급 기준을 어떻게 고칠지). 확정은 근거가 확실한 것, 가설·판단 보류는 더 확인이 필요한 것</div>'
+            f'<ul class="k sm">{"".join(items)}</ul><div class="wn">AI는 추천, 결정은 권한 있는 사람(M1~M4) · 정황은 부정 판단 아님(M6){src}</div></div>')
+
+
+def body(ps: list[dict], interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:
+    top = memo_html(interp) if interp else (summary_html(ps, reads) if any(p.get("요약") for p in ps) else "")
     return (f'<style>{CSS}</style><h2 class="sr-only" style="position:absolute;left:-9999px">대리점 채널 진단 화면: 주제별 판 {len(ps)}개</h2>'
-            f'<div class="w">{memo_html(interp) if interp else ""}{"".join(panel_html(p) for p in ps)}</div>')
+            f'<div class="w">{top}{"".join(panel_html(p) for p in ps)}</div>')
 
 
-def embed(ps: list[dict], interp: Optional[dict] = None) -> str:
+def embed(ps: list[dict], interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:
     """앱 화면 안에 끼우는 조각: 색 변수를 .w 안에만 두어 앱 스타일과 안 섞임."""
     scoped = ROOT.replace(":root", ".w").replace("body{", ".w-unused{")
-    return f"<style>{scoped}.w{{max-width:none}}</style>" + body(ps, interp)
+    return f"<style>{scoped}.w{{max-width:none}}</style>" + body(ps, interp, reads)
 
 
-def page(ps: list[dict], title: str = "대리점 채널 진단", interp: Optional[dict] = None) -> str:
+def page(ps: list[dict], title: str = "대리점 채널 진단", interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            f"<title>{html.escape(title)}</title><style>{ROOT}</style></head><body>{body(ps, interp)}</body></html>")
+            f"<title>{html.escape(title)}</title><style>{ROOT}</style></head><body>{body(ps, interp, reads)}</body></html>")
 
 
 if __name__ == "__main__":  # pragma: no cover
