@@ -178,17 +178,17 @@ def diag_view():
 
 @bp.get("/policy/criteria")
 def criteria_view():
-    """지급 기준안 (12/08): 후보 에이전트(w07.criteria_candidates — 진단을 읽고 계산 도구를 써 가며 규칙 조각을 조합) 판 +
-    기준 항목 상태·경영진이 고를 숫자(w07.criteria_agent). 화면에는 카드 코드 대신 질문 글 (사용자 12/08)."""
+    """지급 기준안 (12/08): 후보 에이전트(w07.criteria_candidates — 진단 결과를 규칙 조각으로, 계산 도구를 써 가며 조합).
+    사용자 12/08: 화면에 카드 코드 대신 질문 글, 기존 안 이야기 없음."""
     r = _gate()
     ctx = dict(top=TOP, subs=SUBS, sub="지급 기준안", stage=STAGE, stages=shell.STAGES, view="policy_criteria", role=r)
     if not policy.available():
         return render_template("policy_criteria.html", missing=True, screen="", **ctx)
     if "c" not in _DIAG:
-        from w07 import criteria_agent, criteria_candidates
+        from w07 import criteria_candidates
         d = diag_result()
         cards = {c["코드"]: c for c in d["out"]["카드"]}
-        _DIAG["c"] = criteria_candidates.app_panels(cards, d["panels"], criteria_agent.panels(criteria_agent.run(cards)))
+        _DIAG["c"] = criteria_candidates.app_panels(cards, d["panels"])
     from markupsafe import Markup
     from w07 import diag_panels_html
     return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(_DIAG["c"])), **ctx)
