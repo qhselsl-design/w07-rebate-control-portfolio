@@ -47,6 +47,15 @@ class DiagAgentTest(unittest.TestCase):
         self.assertEqual(self.c["T8-2"]["등급"], "가설")          # 한 반기만 확실 → 반복성 실패
         self.assertEqual(self.c["T8-5"]["등급"], "현업 질문")      # 칸마다 10곳 미만
 
+    def test_grade_rules_unified_after_blind(self):
+        """블라인드 테스트(12/08) 뒤 맞춘 규칙: 수준 숫자는 반복 확인 대상 아님, '효과 없음'은 관측 범위 안에서만,
+        6개월 자료로는 되풀이 확인 불가, 결론을 못 뒤집는 미상 원인은 대안 설명 아님."""
+        self.assertEqual(self.c["T0-1"]["등급"], "확정")
+        self.assertEqual(self.c["T1-1"]["등급"], "확정")
+        self.assertEqual(self.c["T4-1"]["등급"], "가설")
+        self.assertIn("관측된 장려율 범위", " ".join(self.c["T4-1"]["원인후보"]))
+        self.assertEqual(self.c["T2-2"]["등급"], "가설")
+
     def test_strength_labels(self):
         self.assertEqual(self.c["T7-1"]["근거강도"], "약함")       # 정책 몫 가정
         self.assertIn("정책 가정", self.c["T7-1"]["강도이유"])

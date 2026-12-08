@@ -244,7 +244,7 @@ def c_burden_now(q):
     return R(f"장려금 ÷ 매출총이익 {pct(v, sign=False)} (장려금 {won(b['rebate'])}, 대리점 매출총이익 추정 {won(b['gross_profit'])}, "
              f"장려금 후 남는 이익 {won(b['gross_profit'] - b['rebate'])}). "
              f"기준 {pct(J()['burden_high'], 0, False)} 이상이면 부담 큼",
-             values=dict(rebate_to_gp=v), census=True, repeat=False, signal=v >= J()["burden_high"], flags=["추정", "한 기간"],
+             values=dict(rebate_to_gp=v), census=True, repeat=None, signal=v >= J()["burden_high"], flags=["추정", "한 기간"],  # 수준(한 시점 집계)은 반복 확인 대상 아님
              causes=["장려율이 이익률과 무관하게 고정", "대리점 제품 이익률 하락"], sources=["정책 계산 함수"])
 
 
@@ -321,7 +321,7 @@ def c_cost_decomp(q):
     krw = [p for p in carried() if next((r["material_currency"] for r in T("product_cost_month") if r["product_id"] == p), "") == "KRW"]
     parts.append(f"KRW 원료 제품({'·'.join(krw)})은 주원료 단가 변동 없음")
     return R(" / ".join(parts), values=vals, census=True, repeat=True, size_ok=bool(big), signal=bool(big),
-             alt=["기타 원가(주원료 밖) 증가의 원인은 자료 없음"], flags=["현업 모름"],
+             flags=["현업 모름"],   # 기타 원가 원인 미상은 결론(주원료 단가 영향)을 뒤집지 않음 → 대안 설명 아님 (블라인드 12/08)
              causes=["주원료 외화 단가 상승", "환율 상승", "기타 원가 증가(원인 미상)"])
 
 
@@ -429,7 +429,7 @@ def c_season_agency(q):
              "→ 계절이 안 보이는 것은 대리점 수요가 아니라 장려금 실적 자료 쪽 (이유는 현업 질문, 정황 ≠ 부정 M6)",
              values=dict(orders=orders, expected=exp, actual=act, amp_expected=amp_e, amp_actual=amp_a, r=rc),
              test=dict(설명="실적 흔들림 < 기대의 절반, 모양 상관 < 0.3", 통과=none),
-             repeat=None, signal=not none, flags=["주문 표본", "한 기간"],
+             repeat=False, signal=not none, flags=["주문 표본", "한 기간"],  # 실적 6개월 → 해마다 되풀이 확인 불가 (블라인드 12/08)
              causes=["제품 계절은 있음(기초 확실, 색조·바디 약함)", "실적 집계 방식(모름)"])
 
 
@@ -588,7 +588,7 @@ def c_rate_response(q):
              f"(중간 50% {pct(q1, 2, False)} ~ {pct(q3, 2, False)})",
              values=dict(r=r, ci=(lo, hi), n=len(xs), span=span),
              test=dict(설명=f"효과 없음 시험: 범위 {lo:+.2f} ~ {hi:+.2f}", 통과=nul), repeat=None, signal=False if nul else None,
-             flags=flags, alt=["장려율 폭이 좁아 효과가 숨었을 가능성"] if span < J()["rate_span_narrow"] else [])
+             flags=flags, alt=["'효과 없음'은 관측된 장려율 범위 안에서만 — 크게 올렸을 때는 모름"])
 
 
 def c_rate_spread(q):

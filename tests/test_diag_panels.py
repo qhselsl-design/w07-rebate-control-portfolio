@@ -12,10 +12,10 @@ class PanelsTest(unittest.TestCase):
     def setUpClass(cls):
         cls.ps = dp.panels()
 
-    def test_seven_panels_in_user_order(self):
+    def test_panels_in_user_order(self):
         self.assertEqual([p["제목"] for p in self.ps],
                          ["대리점 특성", "매출 추이", "장려금 지급 후 공헌이익", "대리점 vs 직거래", "장려금 대상 vs 비대상",
-                          "지급률별 실적 성장", "취급 제품 구성 · 환율 위험"])
+                          "지급률별 실적 성장", "대리점별 장려율 (G-01을 따로 보는 이유)", "취급 제품 구성 · 환율 위험"])
         for p in self.ps:
             self.assertTrue(p["표"]["행"] and p["핵심"] and p["근거"] and p["주의"], p["제목"])
             for r in p["표"]["행"]:
@@ -26,10 +26,11 @@ class PanelsTest(unittest.TestCase):
         for w in ("가동률", "클레임", "생산 여유", "승인자", "계좌", "관련자"):
             self.assertNotIn(w, text)
         self.assertNotIn("T5-5", [q["code"] for q in da.config()["questions"]])
-        self.assertNotRegex(text, r"D-\d{3}")                    # 대리점별 값 안 보임
+        others = json.dumps([p for p in self.ps if p["번호"] != 7], ensure_ascii=False)
+        self.assertNotRegex(others, r"D-\d{3}")                  # 대리점별 값은 판 7에서만 (사용자 요청)
 
     def test_carried_products_only(self):
-        rows = self.ps[6]["표"]["행"]
+        rows = self.ps[7]["표"]["행"]
         self.assertEqual([r[0] for r in rows], list(da.carried()))
         self.assertEqual(rows[0][5], "USD")
 
@@ -39,12 +40,29 @@ class PanelsTest(unittest.TestCase):
         self.assertTrue(any("G-01" in w for w in p["주의"]))
         self.assertTrue(any("판관비" in w for w in p["주의"]))
 
+    def test_g01_shown_separately(self):
+        """비교 묶음: 대상(G-01 제외) · G-01 · 비대상 · 직거래. G-01은 정황(M6) 표시."""
+        self.assertEqual(self.ps[3]["표"]["열"], ["항목", "대상(G-01 제외)", "G-01", "비대상", "직거래"])
+        self.assertIn("G-01", self.ps[4]["표"]["열"])
+        for p in self.ps[:7]:
+            self.assertTrue(any("소명 필요" in w for w in p["주의"]), p["제목"])
+        rows = self.ps[6]["표"]["행"]
+        g = [r for r in rows if r[1] == "G-01"]
+        self.assertEqual(len(g), 3)
+        self.assertTrue(all(float(r[3]) > 3 for r in g))          # 나머지와 표준편차 3배 넘게 떨어짐
+        self.assertEqual(rows[:3], g)                             # 장려율 가장 높은 3곳
+
+    def test_same_gpm_across_panels(self):
+        """블라인드 지적: 판 3과 판 5의 대상 매출총이익률이 같아야 한다."""
+        self.assertEqual(self.ps[2]["표"]["행"][0][2], self.ps[4]["표"]["행"][4][1])
+
     def test_blind_strips_grades_and_readings(self):
         b = dp.blind(self.ps)
         text = json.dumps(b, ensure_ascii=False)
         self.assertNotIn("핵심", b[0])
         for g in ("확정", "가설", "판단 보류"):
             self.assertNotIn(f'"등급": "{g}"', text)
+        self.assertNotIn("판정", json.dumps([p["표2"] for p in b if p["표2"]], ensure_ascii=False))
 
 
 if __name__ == "__main__":
