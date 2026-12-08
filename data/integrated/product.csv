@@ -1,0 +1,7 @@
+﻿product_id,product_name,revenue_share_pct,market_growth_pct,ext_category_growth_pct,market_matches_external,agency_carried,agency_order_share,production_line,utilization_pct,capacity_snapshot,confirmed_claims_all,confirmed_claims_12m,main_material_id,material_currency,material_region,revenue_2026H1_krw,gpm_2024H1,gpm_2026H1
+PL-01,기초,30.0,3.0,3.0,True,True,0.309231,F1,85.0,2026-06-30,3,2,M-A,USD,해외,74709078193,0.28,0.19514
+PL-02,더마,20.0,18.0,18.0,True,False,0.0,F1,97.0,2026-06-30,50,47,M-B,USD,해외,50784576030,0.32,0.23056
+PL-03,선케어,12.0,7.0,7.0,True,False,0.0,F2,72.0,2026-06-30,2,2,M-C,KRW,국내,29587478227,0.22,0.211048
+PL-04,색조,15.0,5.0,5.0,True,True,0.432805,F1,80.0,2026-06-30,4,1,M-D,KRW,국내,38039622706,0.21,0.201064
+PL-05,헤어,13.0,-1.0,-1.0,True,False,0.0,F2,75.0,2026-06-30,4,0,M-E,USD,해외,32289115795,0.15,0.087422
+PL-06,바디,10.0,1.0,1.0,True,True,0.257964,F2,74.0,2026-06-30,1,1,M-F,KRW,국내,24907145821,0.18,0.175543

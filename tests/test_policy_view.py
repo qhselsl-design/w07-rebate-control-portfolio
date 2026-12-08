@@ -71,15 +71,33 @@ class TestPage(unittest.TestCase):
             self.assertIn(s, html)
         self.assertIn(M.man(C["june_hold"]), html)
 
+    def test_channel_diag_tab(self):
+        """12/08: 진단 에이전트 화면이 '5 정책 선택' 안 '채널 진단' 탭으로 — 판 8개 + AI 해석 요약, 정책 화면과 서로 오감."""
+        c = self._client("경영진")
+        html = c.get("/policy/diag").get_data(as_text=True)
+        for s in ("대리점 채널 진단", "<b>AI 해석</b>", "세부 확인", "한눈에 보기", "장려금 지급 후 실질 공헌이익", "장려율 구간별 비교", "/policy", "M6"):
+            self.assertIn(s, html)
+        self.assertEqual(html.count('<div class="pn'), 8)                    # 세부 판 8개 (요약은 카드)
+        self.assertIn("/policy/diag", c.get("/policy").get_data(as_text=True))
+        crit = c.get("/policy/criteria").get_data(as_text=True)
+        for s in ("진단에서 나온 규칙 조각", "AI가 조합한 후보", "후보별 결과 (계산 엔진)", "경영진이 고를 것", "AI 추천"):
+            self.assertIn(s, crit)
+        self.assertNotIn("C안", crit)
+        self.assertNotIn("에이전트가 일한 기록", crit)                       # 12/08 사용자: 기록 판 없앰
+        self.assertNotIn("현업", crit)                                       # 사용자는 기존 안을 모름 (12/08)
+        import re
+        body = re.sub(r"<style>.*?</style>", "", crit, flags=re.S)
+        self.assertEqual(re.findall(r"T\d-\d+", body.split('class="w"', 1)[1]), [])   # 화면에 카드 코드 없음 (12/08)
+
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
-        keys = ("diag", "options", "whatif", "sens", "month", "memo")
+        keys = ("diag", "options", "whatif", "sens", "month", "memo", "ask")
         for key in keys:
             self.assertIn(f'data-tab="{key}"', html)
             self.assertIn(f'id="pane-{key}"', html)
         self.assertIn('id="pane-diag" role="tabpanel" data-tab="diag">', html)  # 첫 탭(진단)만 보임
-        self.assertEqual(html.count('role="tabpanel"'), 6)
-        self.assertEqual(html.count("hidden>"), 5)
+        self.assertEqual(html.count('role="tabpanel"'), 7)  # 12/07 'AI에게 묻기' 탭 추가
+        self.assertEqual(html.count("hidden>"), 6)
         self.assertIn("/policy?share=55.7&bonus=10&cap=65&hold=30&gpm=0.1926&resp=0#whatif", html)  # C안 → What-If
         self.assertIn("/policy?share=50&", html)  # D안 → What-If
         self.assertIn("지금 역할: <b>경영진</b>", html)
@@ -92,6 +110,15 @@ class TestPage(unittest.TestCase):
         self.assertIn(M.man(wi["annual_saving"]), html)
         self.assertIn("필요한 장려금 몫", html)
         self.assertIn("확정 (경영진만)", html)  # 다른 역할은 단추가 잠김
+
+    def test_goal_company_share_inputs(self):  # 12/07 45 · 45% · 0.45 모두 45%, 안 되는 값은 가능한 범위를 알려 줌
+        c = self._client("경영진")
+        for v in ("45", "45%", "0.45"):
+            html = c.get("/policy", query_string={"goal_metric": "company_share", "goal_value": v}).get_data(as_text=True)
+            self.assertIn("필요한 장려금 몫 54.84%", html, v)
+        html = c.get("/policy", query_string={"goal_metric": "company_share", "goal_value": "30"}).get_data(as_text=True)
+        self.assertIn("가능한 범위 35% ~ 100%", html)
+        self.assertIn("이 목표는 맞출 수 없습니다", html)
 
     def test_confirm_only_exec(self):
         n0 = sum(1 for _ in open(config.SESSION_FILE, encoding="utf-8")) if config.SESSION_FILE.exists() else 0

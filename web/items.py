@@ -15,6 +15,39 @@ PASS, COND, HOLD, REJ = iv.PASS, iv.COND, iv.HOLD, iv.REJ
 BUNDLE, LIST_COLS = iv.BUNDLE, iv.LIST_COLS
 
 
+def _metric_html(aid: str, ctx: dict) -> str:
+    """12/07 건별 확인 화면의 '정산 지표 · 부정 진단 신호' 카드 (지표 문서 §5 한 줄 요약 모양). 경고는 빨갛게, 나머지는 회색."""
+    r = (ctx.get("settle_rows") or {}).get(aid)
+    sig = (ctx.get("diag") or {}).get(aid) or []
+    if not r and not sig:
+        return ""
+    warn = {k for k, _ in (r or {}).get("warn", [])}
+
+    def pct(x):
+        return "-" if x is None else f"{x * 100:.1f}%"
+
+    def cell(name, val, sub, bad):
+        return (f'<div class="w-tile"><div class="w-small">{_e(name)}</div>'
+                f'<div class="w-tnum" style="color:{"#DC2626" if bad else "#0F172A"}">{_e(val)}</div>'
+                f'<div class="w-small">{_e(sub)}</div></div>')
+    body = ""
+    if r:
+        body += ('<div class="w-tiles" style="grid-template-columns:repeat(3,1fr)">'
+                 + cell("① 장려율", pct(r["rate"]), f'중앙값 대비 {r["rate_gap"] * 100:+.1f}%p · 정책보다 {r["policy_gap"]:+,}원'
+                        if r["rate_gap"] is not None and r["policy_gap"] is not None else "-", "장려율" in warn)
+                 + cell("② 장려금 후 이익", f'{r["contrib"]:,}원' if r["contrib"] is not None else "-", f'이익률 {pct(r["margin"])} · 추정', "이익" in warn)
+                 + cell("③ ÷ 매출총이익", pct(r["share"]), "정책 몫 55.7% · 추정", False)
+                 + cell("④ 30일 초과 보류", f'{r["hold"]:,}원' if r["hold"] else "없음", "이체 때 자동", False)
+                 + cell("⑤ 주문 ÷ 실적", "-" if r["order_ratio"] is None else f'{r["order_ratio"]:.2f}', "기준선 0.23~0.28", "실적 신뢰" in warn)
+                 + '</div>')
+    if sig:
+        body += ('<div style="margin-top:8px"><b>부정 진단 신호</b> '
+                 + " ".join(f'<span class="w-chip w-yel">{_e(x)}</span>' for x in sig)
+                 + f' <span class="w-small">· 신호 {len(sig)}개 (2개 이상이면 의심 후보) · 정황이지 부정 판단 아님</span></div>')
+    return (f'<div class="w-card" style="margin-top:8px"><div class="w-card-hd"><b>정산 지표 · 부정 진단 신호</b>'
+            f'<span class="w-small">경고 기준은 예시값 · 확인할 거리 · 이익·원가율은 주문 표본 기준 추정</span></div>{body}</div>')
+
+
 def _state(S: dict, wid: str) -> dict:
     return S.setdefault(f"itst-{wid}", {"open": None, "sel": {}, "ok": []})
 
@@ -55,12 +88,14 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
         return (f'<b>{_e(names.get(l["agency_id"], l["agency_id"]))}</b> <span class="w-small">{l["agency_id"].replace("-", "‑")} · '
                 f'{int(l["period_ym"][5:])}월</span>')
 
+    warn_ = dict(ctx.get("diag") or {}, **(ctx.get("settle") or {}))  # 12/07 정산 지표 경고·부정 진단 신호 → 건별 확인 (묶음에서 뺌)
     flagged = [l for l in rows if l["rebate_id"] in want2 or l["rebate_id"] in want3 or l["agency_id"] in finds
-               or sel_of(l["rebate_id"]) != PASS]
+               or l["agency_id"] in warn_ or sel_of(l["rebate_id"]) != PASS]
     bundle = [l for l in rows if l not in flagged] if len(rows) > 5 and not stt.get("unbundled") else []
     flagged = [l for l in rows if l not in bundle]
     must = {l["rebate_id"] for l in flagged if l["rebate_id"] in want2 or l["rebate_id"] in want3
-            or l["agency_id"] in finds or (ctx.get("kinds") or {}).get(l["agency_id"]) or sel_of(l["rebate_id"]) != PASS}
+            or l["agency_id"] in finds or l["agency_id"] in warn_ or (ctx.get("kinds") or {}).get(l["agency_id"])
+            or sel_of(l["rebate_id"]) != PASS}
     whys = stt.setdefault("why", {})
 
     def pending(but=None):
@@ -83,7 +118,7 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
                        f'<span class="w-small">시스템 판정 · AI 확인 · 부서 신호 (사실만)</span></div>'
                        + (f'<div style="margin:4px 0 2px">{risk_chips(kinds, True)}</div>' if kinds else "")
                        + iv._check_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), flags_fn, won_fn)
-                       + '</div>')
+                       + '</div>' + _metric_html(l["agency_id"], ctx))
         from w07 import rollforward
         t_rf.markdown(rollforward.mini_html([l["agency_id"]], ("장려금",), f'{nm} 장려금 증감 (1~6월, 천원)'))
         with R:
@@ -141,7 +176,9 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
         n_dept = sum(1 for l in bundle if dept_of.get(l["agency_id"]))
         body = "".join(
             f'<tr><td>{label(l)}</td><td style="text-align:right;white-space:nowrap">{won_fn(l["amount"])}</td>'
-            f'<td>{flags_fn(evals.get(l["rebate_id"], {}).get("flags") or "") or "<span class=w-small>표시 없음</span>"}</td>'
+            f'<td>{flags_fn(evals.get(l["rebate_id"], {}).get("flags") or "") or "<span class=w-small>표시 없음</span>"}'
+            + "".join(f' <span class="w-chip w-red">{_e(x)}</span>' for _, x in (ctx.get("settle") or {}).get(l["agency_id"], []))
+            + '</td>'
             f'<td><span class="w-small">없음</span></td>'
             f'<td>{"<br>".join(f"<span class=w-small><b>{_e(d)}</b> {_e(t)}</span>" for d, t in dept_of.get(l["agency_id"], [])) or "<span class=w-small>없음</span>"}</td></tr>'
             for l in bundle)
@@ -169,12 +206,16 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
                     + " · ".join(f"AI 추천 {SHOW[k]} {v}" for k, v in n.items() if v)
                     + '</span></div>'
                     + ('<div class="w-small" style="margin:-4px 0 8px">건마다 <b>확인</b>을 눌러 확인할 것을 보고 처리를 정합니다. '
-                       + (f'AI가 짚지 않은 {len(bundle)}건은 묶음으로 한 번에 확인합니다(묶음을 풀 수도 있음).' if bundle else '')
+                       + (f'위험 신호(AI 확인할 점 · 정산 지표 경고 · 부정 진단 신호)가 없는 {len(bundle)}건은 묶음으로 한 번에 확인합니다(묶음을 풀 수도 있음).' if bundle else '')
                        + '</div>'))
 
         def hold_chip(rid) -> str:  # 12/07 B+: 판단 없이 '보류 예정' 표시만 (30일 초과 연체 → 이체 때 자동 보류)
             h = (ctx.get("hold") or {}).get(rid)
             return f'<span class="w-chip w-gry" title="이체 때 연체액 한도로 자동 보류 · 완납 시 다음 정산 지급">보류 예정 {h:,}원</span> ' if h else ""
+
+        def settle_chip(aid) -> str:  # 12/07 정산 지표: 기준을 벗어난 것만 빨갛게 (확인할 거리, 부정 판단 아님)
+            return "".join(f'<span class="w-chip w-red" title="영업지원팀 정산 지표 · 경고 기준은 예시값">{_e(x)}</span> ' 
+                           for _, x in (ctx.get("settle") or {}).get(aid, []))
 
         def line(l):
             rid = l["rebate_id"]
@@ -193,6 +234,9 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
                                 + (risk_chips(kinds) + " " if kinds else "")
                                 + ('<span class="w-chip w-gry">부서 신호</span>' if dept_of.get(l["agency_id"]) else "")
                                 + hold_chip(rid)
+                                + settle_chip(l["agency_id"])
+                                + "".join(f'<span class="w-chip w-yel" title="부정 진단 신호 · 정황이지 부정 판단 아님">{_e(x)}</span> '
+                                          for x in (ctx.get("diag") or {}).get(l["agency_id"], []))
                                 + f'<div class="w-small">{_e(fl) if fl and fl != "정상" else "판정 표시 없음"}</div>'))
                 if cc[2].button(("다시 확인" if done else "확인") if need else ("다시 보기" if done else "보기"),
                                 key=f"itopen-{wid}-{rid}", pri=need and not done, wide=True):
@@ -207,9 +251,11 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
                 cc = st.columns(LIST_COLS, vc=True)
                 cc[0].markdown(f'<b>나머지 {len(bundle)}곳</b><div style="white-space:nowrap">{won_fn(tot)}</div>')
                 n_hold = sum(1 for l in bundle if (ctx.get("hold") or {}).get(l["rebate_id"]))
+                n_set = sum(1 for l in bundle if (ctx.get("settle") or {}).get(l["agency_id"]))
                 cc[1].markdown(f'<span class="w-chip w-grn">{"✓ " if stt.get("bundle_ok") else "AI: "}{SHOW[PASS]}(묶음)</span>'
                                + (f' <span class="w-chip w-gry">보류 예정 {n_hold}건</span>' if n_hold else "")
-                               + '<div class="w-small">AI 확인할 점 없음 · 묶음으로 한 번에 확인 (풀어서 건별 처리 가능)</div>')
+                               + (f' <span class="w-chip w-red">정산 지표 확인 {n_set}곳</span>' if n_set else "")
+                               + '<div class="w-small">위험 신호 없음 (AI · 정산 지표 · 부정 진단) · 묶음으로 한 번에 확인 (풀어서 건별 처리 가능)</div>')
                 if cc[2].button("다시 확인" if stt.get("bundle_ok") else "확인", key=f"itbundle-{wid}",
                                 pri=not stt.get("bundle_ok"), wide=True):
                     stt["open"] = BUNDLE

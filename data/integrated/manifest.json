@@ -1,0 +1,117 @@
+{
+ "made_at": "2026-12-08T11:18:29",
+ "source_root": "04_원본데이터",
+ "as_of": "2026-06-30",
+ "sources": {
+  "rebate": {
+   "path": "01_corevia/sales/sales_rebate_payment_cv.csv",
+   "sha256": "820a4e96e2ae06b361a9b39d3de428af1c43c0a659c41e2dbd25a9b41c490ac5",
+   "rows": 240
+  },
+  "agency": {
+   "path": "01_corevia/master/m_agency_cv.csv",
+   "sha256": "10b959e3d1f13987c5da1d6cc81172de881f43b6f94e2d72267aa1e8a3f7bcc7",
+   "rows": 50
+  },
+  "orders": {
+   "path": "01_corevia/sales/sales_orders_cv.csv",
+   "sha256": "1f0d49d7aca7c4550d378fd772155e4abf213218a166902a72a71423eed26d0e",
+   "rows": 19801
+  },
+  "shipments": {
+   "path": "01_corevia/sales/sales_shipments_cv.csv",
+   "sha256": "86553f47628b0fa550af9b532b3d9ad5f1b778cc165e696544de34ae96dfed09",
+   "rows": 17987
+  },
+  "customer": {
+   "path": "01_corevia/master/m_customer_cv.csv",
+   "sha256": "451944a7bf1b77863e53c31fc222b014f84c7baa36b678ab2e6b9c8bc3701bf0",
+   "rows": 12
+  },
+  "income": {
+   "path": "01_corevia/financials/fin_income_statement_cv.csv",
+   "sha256": "c934ec99cc41dad452ae2d1772c8c537c45e70dd768cc37e71a0b5412071e14a",
+   "rows": 180
+  },
+  "ar": {
+   "path": "01_corevia/financials/fin_ar_aging_cv.csv",
+   "sha256": "b5abb8731b9711096df1651c19a80a2610aff63b2034ccb464eb430ddc1c8705",
+   "rows": 146
+  },
+  "deposit": {
+   "path": "01_corevia/financials/fin_collection_history_cv.csv",
+   "sha256": "65831ca36482ce21fa59ff7883ba64c15755280745fbf6bdc83562f7898be4fa",
+   "rows": 32
+  },
+  "product": {
+   "path": "01_corevia/master/m_product_cv.csv",
+   "sha256": "a4c6a68ca499fcd5667b45d4b4737cc7d46d430a685267e1f6eaaf54cf496bf6",
+   "rows": 6
+  },
+  "purchase": {
+   "path": "01_corevia/procurement/procurement_material_purchase_cv.csv",
+   "sha256": "5ac7befd8c08a9d34c2a5fd063b1658a25e2fdb46ad727a2e54790dcaaf3f5b6",
+   "rows": 216
+  },
+  "material": {
+   "path": "01_corevia/master/m_material_cv.csv",
+   "sha256": "be05f5dd87eaa1443e95da0322cae5007ba89579af91aa3b3b512b5b5e6b30db",
+   "rows": 6
+  },
+  "fx": {
+   "path": "05_external/fx/ext_fx_daily.csv",
+   "sha256": "8faca1e7c6f689f7cb17ce683440384ba0f4ad11a78161f8462bae411110d416",
+   "rows": 522
+  },
+  "capacity": {
+   "path": "01_corevia/production/strat_capacity_cv.csv",
+   "sha256": "d8bff0e267868a1d736dfd309dc67ae5c9a46c73d98136c406f7f9df73b99636",
+   "rows": 6
+  },
+  "claims": {
+   "path": "01_corevia/quality/qc_claims_cv.csv",
+   "sha256": "97ab9691178f36ba5e6aae5dbe3004f767187500f2ed8ad6eb604d2e11c5b248",
+   "rows": 165
+  },
+  "cust_sum": {
+   "path": "01_corevia/sales/sales_customer_summary_cv.csv",
+   "sha256": "462d365af81d77de0d5962e8ab04c598b00b027c41fef3c9cfc96c8d3a0741e8",
+   "rows": 360
+  },
+  "category": {
+   "path": "05_external/market/ext_category_growth.csv",
+   "sha256": "70b6d3eeb0a2aa45a0343c7041c14d34951d436c99d57d178f4e91932eb9f413",
+   "rows": 6
+  },
+  "industry": {
+   "path": "05_external/benchmark/ext_industry_benchmark.csv",
+   "sha256": "a9ff826c2c1ed7f17385faba34194be5e07663eb61d31f2cb6ec2e06d9e26f23",
+   "rows": 5
+  },
+  "channel_bm": {
+   "path": "05_external/benchmark/ext_channel_benchmark.csv",
+   "sha256": "4f31d30a3d9c6bbf2084d1515b84784e548a6b89cee028a2f9ec169bf3e96f57",
+   "rows": 5
+  },
+  "consumption": {
+   "path": "01_corevia/production/production_material_consumption_cv.csv",
+   "sha256": "59eda3edae91a304053d8865d67dbabb266567e7fbf5c3035bbd2768fa0d84fb",
+   "rows": 480
+  }
+ },
+ "tables": {
+  "agency_month": 610,
+  "channel_product_month": 495,
+  "ar_item": 146,
+  "constants": 16,
+  "material_fx_month": 144,
+  "product": 6,
+  "customer_month": 360,
+  "seasonal_index": 96,
+  "agency_profile": 50,
+  "benchmark": 26,
+  "qual_docs": 8,
+  "product_cost_month": 180
+ },
+ "note": "원본 읽기만. 통제용 판정 열 없음. 다시 만들기: python -m w07.integrated"
+}

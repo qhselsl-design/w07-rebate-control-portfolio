@@ -67,16 +67,16 @@ def load(s, names: dict) -> dict:
         rel = "관련자그룹" in flags
         ovd = "채권협의필요" in flags
         rows.append(dict(rid=c["rebate_id"], ag=c["agency_id"], name=names.get(c["agency_id"], c["agency_id"]),
-                         amt=c["amount"], gsum=e["group_sum"], rel=rel, ovd=ovd, overdue=e["overdue_ar"],
+                         amt=c["amount"], gsum=e["group_sum"], rel=rel, ovd=ovd, overdue=e["overdue_ar"], other=bool(flags - {"채권협의필요"}),
                          deposit="입금계좌공유정황" in flags, ai=findings.get(c["agency_id"])))
-    normal = [r for r in rows if not (r["rel"] or r["ovd"])]
+    normal = [r for r in rows if not r["other"]]  # 12/07 B+: 장기 연체 신호만 있으면 정상 묶음 (workflow와 같게)
     run = s.one("SELECT * FROM eval_run ORDER BY run_id LIMIT 1")
     works = s.one("SELECT COUNT(*) n FROM work_item WHERE title LIKE ?", (f"%{PERIOD}%",))["n"]
     return dict(rows=rows, normal=normal, run=run, works=works)
 
 
 def order(rows):
-    """이야기 순서: 관련자 → 90일 초과(AI 있음 먼저) → 정상 중 AI → 나머지, 같은 묶음 안에서는 금액 큰 순."""
+    """이야기 순서: 관련자 → 장기 연체 90일 초과(AI 있음 먼저) → 정상 중 AI → 나머지, 같은 묶음 안에서는 금액 큰 순."""
     def key(r):
         grp = 0 if r["rel"] else 1 if r["ovd"] else 2 if r["ai"] else 3
         return (grp, 0 if r["ai"] else 1, -r["amt"])
@@ -89,9 +89,10 @@ def tiles_html(d) -> str:
     rel, ovd = sum(r["rel"] for r in rows), sum(r["ovd"] and not r["rel"] for r in rows)
     ai_n = sum(1 for r in normal if r["ai"])
     t = [("#4B5563", "6월 장려금", f"{len(rows)}건", _won(sum(r['amt'] for r in rows)), "원본 적재 완료"),
-         ("#16A34A", "정상 → 묶음 승인", f"{len(normal)}건", _won(sum(r['amt'] for r in normal)), "결재자 영업지원팀"),
+         ("#16A34A", "정상 → 묶음 승인", f"{len(normal)}건", _won(sum(r['amt'] for r in normal)),
+          "결재자 영업지원팀" + (f"<br>장기 연체 {ovd}건 포함 · 30일 초과분은 이체 때 보류" if ovd else "")),
          ("#DC2626", "예외 → 건별 처리", f"{len(exc)}건", _won(sum(r['amt'] for r in exc)),
-          f"관련자 {rel}건 → 영업임원<br>90일 초과 {ovd}건 → 채권 협의"),
+          f"관련자 {rel}건 → 영업임원"),
          ("#EA8A0C", "AI 확인할 점", f"{ai_n}건", f"정상 {len(normal)}건 중", "규칙이 못 잡은 위험")]
     return '<div class="ik-tiles">' + "".join(
         f'<div class="ik-tile" style="--c:{c}"><div class="l">{l}</div><div class="n">{n}</div>'
@@ -105,7 +106,7 @@ def table_html(rows) -> str:
             rule = '<span class="ik-tag" style="color:#9D174D;border-color:#F4C2DC;background:#FDF2F8">관련자</span>' \
                    f'<span class="ik-sub">합산 {r["gsum"]:,}원</span>'
         elif r["ovd"]:
-            rule = '<span class="ik-tag" style="color:#1D4ED8;border-color:#BFD3FB;background:#EEF4FF">90일 초과 연체</span>' \
+            rule = '<span class="ik-tag" style="color:#1D4ED8;border-color:#BFD3FB;background:#EEF4FF">장기 연체 90일+</span>' \
                    f'<span class="ik-sub">{r["overdue"]:,}원</span>'
         else:
             rule = '<span class="ik-tag" style="color:#4B5563;border-color:#E3E7EE;background:#F3F5F9">표시 없음</span>'

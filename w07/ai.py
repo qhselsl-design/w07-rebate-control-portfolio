@@ -55,7 +55,7 @@ def fake_approval(facts: dict) -> dict:
     if not flags:
         conf = "높음"
         summary = (f"판정 표시가 없는 {facts['count']}건입니다. 모두 단독 대리점으로 월 {_won(facts['threshold'])} 이하, "
-                   f"90일 초과 연체·정보 변경·입금계좌 정황이 없습니다. 묶음 승인을 추천합니다.")
+                   f"장기 연체(90일 초과)·정보 변경·입금계좌 정황이 없습니다. 묶음 승인을 추천합니다.")
     else:
         conf = "중간"
         parts = []
@@ -67,7 +67,7 @@ def fake_approval(facts: dict) -> dict:
                              f"(현재 마스터 기준 재판정, 처리는 사후검토 작업에서)")
                 rules.append("R6")
         if engine.FLAG_AR in flags:
-            parts.append(f"90일 초과 연체 채권 {_won(facts['overdue_ar'])} → 이체 때 30일 초과 연체 보류(연체액 한도, 완납 시 다음 정산 지급)")
+            parts.append(f"장기 연체(90일 초과) 채권 {_won(facts['overdue_ar'])} → 참고 신호. 연체는 이체 때 30일 초과분 자동 보류(연체액 한도, 완납 시 다음 정산 지급)")
             rules.append("R7")
         if engine.FLAG_DEPOSIT in flags:
             ids = ", ".join(d["deposit_id"] for d in facts["deposits"])
@@ -119,8 +119,8 @@ def brief_approval(facts: dict, rec: str) -> dict:
         paths.extend(f"{x}: 직접 일치는 없지만 다른 구성원을 거쳐 한 그룹(전이 연결, R2)" for x in g.get("indirect", []))
     if facts.get("ar"):
         a = facts["ar"]
-        rule_facts.append(f"미수 {a['open_count']}건 {_won(a['open_amount'])} 중 90일 초과 {a['over_count']}건 "
-                          f"{_won(a['over_amount'])} → 채권 협의(CO) 동시 진행, 끝나야 지급")
+        rule_facts.append(f"미수 {a['open_count']}건 {_won(a['open_amount'])} 중 장기 연체(90일 초과) {a['over_count']}건 "
+                          f"{_won(a['over_amount'])} → 참고 신호 (연체는 이체 때 30일 초과분 자동 보류)")
     signals = []
     if facts["deposits"]:
         ids = ", ".join(d["deposit_id"] for d in facts["deposits"])
@@ -532,12 +532,14 @@ def run(kind: str, facts: dict) -> dict:
 # 결정을 막지 않는 참고 정보이고, 숫자·번호는 코드가 이력표와 다시 대조한다.
 
 POINTS_MAX = 5
-POINTS_PROMPT_VERSION = "p8d-20261130"  # p8c: 다시 쓰지 않는 범위를 규칙 '해당'으로만  # p8: 부서 신호(다른 부서 칸의 눈에 띄는 사실)도 재료로  # p7: 최종 추천(final) 추가  # p3: 해석 금지 + 1회 다시 씀, p5: 등급·순위 없이 근거 종류만, p6: 규칙 근처 후보(G46) + 동일인 판단
+POINTS_PROMPT_VERSION = "p8e-20261207"  # p8e: 30일 보류는 코드가 자동, 90일은 장기 연체 참고 신호  # p8c: 다시 쓰지 않는 범위를 규칙 '해당'으로만  # p8: 부서 신호(다른 부서 칸의 눈에 띄는 사실)도 재료로  # p7: 최종 추천(final) 추가  # p3: 해석 금지 + 1회 다시 씀, p5: 등급·순위 없이 근거 종류만, p6: 규칙 근처 후보(G46) + 동일인 판단
 POINT_KINDS = ["시점 위험", "규모 위험", "관계 위험", "마스터 변경", "지난 회차 처리 결과", "금액·매출 흐름", "기타"]
 SAME_PERSON = ["동명이인 예상", "동일인 가능성", "판단 보류"]  # 관계 위험에만 (11/23)
 
 POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 검토자입니다. 담당자가 바로 읽을 한국어로 씁니다.
-회사 규칙(금액 기준, 관련자 그룹 합산, 90일 초과 연체 채권, 정보 변경 보류 등)은 이미 코드가 판정했습니다.
+회사 규칙(금액 기준, 관련자 그룹 합산, 장기 연체(90일 초과) 신호, 정보 변경 보류 등)은 이미 코드가 판정했습니다.
+연체 보류는 코드가 이체 때 자동으로 합니다(약정일 지나 30일 초과 연체 → 연체액 한도, 완납 시 다음 정산 지급). 보류 자체는 확인할 점으로 다시 쓰지 않습니다.
+'90일 초과 규칙'은 보류와 별개인 장기 연체 참고 신호입니다.
 당신의 일은 규칙에는 걸리지 않았지만 담당자가 확인해 볼 만한 점을 찾는 것입니다.
 
 [재료]

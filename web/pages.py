@@ -82,7 +82,7 @@ def _claims(st, S, s, today):
                                e["group_members"] or "단독", ""),
                               ("필요 승인권자", e["required_approver"],
                                "그룹 월 합산 " + ui.man(e["group_sum"]) + (" · 200만원 초과" if e["required_approver"] == config.TEAM_SALES_EXEC else "")),
-                              ("90일 초과 연체(그룹)", ui.man(od) if od else "없음", "채권 검토 필요" if od else "채권 문제 없음",
+                              ("장기 연체 90일 초과(그룹)", ui.man(od) if od else "없음", "참고 신호 · 30일 초과분은 이체 때 보류" if od else "장기 연체 없음",
                                "bad" if od else "ok")])
                     + '<div style="margin-top:10px">판정 표시 ' + (" ".join(ui.chip(ui.FLAG_WORDS.get(f, f), "yel") for f in flag_list)
                                                                   if flag_list else ui.chip("정상", "grn")) + '</div>'))

@@ -1,0 +1,470 @@
+{
+  "_설명": "경영진 질문표 설정 (docs/경영진질문표_초안_20261207.md v1.1). 질문을 추가·삭제·우선순위 변경할 때 이 파일만 고친다. calc는 w07/diag_engine.py CALCS에 등록된 계산 이름. 새 계산이 필요하면 엔진에 함수를 추가하고 승인 후 여기에 연결한다(③ 규칙 키우기). 12/07 블라인드 1회차 뒤 질문 6개 추가(Q1-4·Q5-5·Q5-6·Q5-7·Q6-3·Q7-4), 판정 규칙 Q3-1·Q5-2 보완. 12/07 질문표 v2: 섹터(A 경영진 진단 = 지급기준 근거, B 통제)와 섹터 번호(code) 추가, 신규 질문 14개. 문서: docs/진단질문표_경영진기준근거·통제_20261207.md. 12/08: 진단 에이전트는 섹터 A만 출력(통제 제외), A 카드의 위험 줄 제거, A2-5(지급 한도 규모)는 통제 B1-9로 옮김.",
+  "judge": {
+    "_설명": "판정 기준 [예시값 — 경영진(M1) 승인 전]. 설정표 §7",
+    "rare": 0.05,
+    "amount_ratio": 0.01,
+    "outlier_z": 3.5,
+    "draws": 2000,
+    "seed": 7,
+    "small_group": 10,
+    "approver": "영업지원팀",
+    "product_gpm_gap": 0.01,
+    "capacity_high": 0.9
+  },
+  "questions": [
+    {
+      "id": "Q1-1",
+      "area": "이익",
+      "q": "대리점 채널은 장려금 후에도 이익이 남는가? (채널 전체 금액 · 대리점별)",
+      "calc": "channel_profit",
+      "priority": "상",
+      "decision": "기본율 방식·수준(P1·P2), 1곳 상한(P5), 채널 유지 판단",
+      "code": "A0-1",
+      "sector": "A0"
+    },
+    {
+      "id": "Q1-2",
+      "area": "이익",
+      "q": "원가 흐름이 바뀌고 있는가? 원인은 무엇인가?",
+      "calc": "cost_trend",
+      "priority": "상",
+      "decision": "이익 연동 기본율 유지 또는 전환(P1)",
+      "code": "A0-2",
+      "sector": "A0"
+    },
+    {
+      "id": "A0-3",
+      "code": "A0-3",
+      "sector": "A0",
+      "q": "회사 이익률이 업계 평균과 비교해 어느 수준인가?",
+      "calc": "industry_gpm",
+      "priority": "중",
+      "decision": "장려금을 늘릴 여유의 바깥 기준"
+    },
+    {
+      "id": "Q1-3",
+      "area": "이익",
+      "q": "원가 상승을 누가 떠안는가?",
+      "calc": "cost_passthrough",
+      "priority": "중",
+      "decision": "이익 연동 근거 강화",
+      "code": "A0-4",
+      "sector": "A0"
+    },
+    {
+      "id": "Q4-4",
+      "area": "회수·자금",
+      "q": "장려금 지급이 자금 흐름에 부담인가?",
+      "calc": "cash_burden",
+      "priority": "중",
+      "decision": "지급 시기 조정",
+      "code": "A0-5",
+      "sector": "A0"
+    },
+    {
+      "id": "Q7-3",
+      "area": "부서 간 연결",
+      "q": "장려금이 손익 어디에 잡히는가?",
+      "calc": "rebate_vs_opex",
+      "priority": "중",
+      "decision": "이익률 진단 방식",
+      "code": "A0-6",
+      "sector": "A0"
+    },
+    {
+      "id": "A1-1",
+      "code": "A1-1",
+      "sector": "A1",
+      "q": "장려금 대상과 비대상은 주문 추이가 다른가?",
+      "calc": "eligible_orders",
+      "priority": "상",
+      "decision": "대상 범위를 넓히거나 좁힐지"
+    },
+    {
+      "id": "A1-2",
+      "code": "A1-2",
+      "sector": "A1",
+      "q": "대상과 비대상은 취급 제품과 연체가 다른가?",
+      "calc": "eligible_profile",
+      "priority": "상",
+      "decision": "대상 선정에 회수 조건을 넣을지"
+    },
+    {
+      "id": "A1-3",
+      "code": "A1-3",
+      "sector": "A1",
+      "q": "거래 기간(등록 연도)에 따라 장려율·이익률·성장·연체가 다른가?",
+      "calc": "tenure",
+      "priority": "중",
+      "decision": "신규 대리점 조건"
+    },
+    {
+      "id": "Q3-1",
+      "area": "공정",
+      "q": "장려율이 대리점 사이에 일관적인가?",
+      "calc": "rate_spread",
+      "priority": "상",
+      "decision": "정해진 식 도입(P1)",
+      "code": "A2-1",
+      "sector": "A2"
+    },
+    {
+      "id": "A2-2",
+      "code": "A2-2",
+      "sector": "A2",
+      "q": "실적 규모가 큰 곳일수록 장려율이 높은가?",
+      "calc": "size_rate",
+      "priority": "중",
+      "decision": "규모 구간(누진) 기준"
+    },
+    {
+      "id": "Q2-2",
+      "area": "성장",
+      "q": "장려금을 더 주면 실적이 느는가?",
+      "calc": "rate_response",
+      "priority": "중",
+      "decision": "성장 가산 크기, 가산 총액 상한(P6)",
+      "code": "A2-3",
+      "sector": "A2"
+    },
+    {
+      "id": "Q3-3",
+      "area": "공정",
+      "q": "장려금이 소수에 몰리는가?",
+      "calc": "rebate_concentration",
+      "priority": "중",
+      "decision": "1곳 상한(P5)",
+      "code": "A2-4",
+      "sector": "A2"
+    },
+    {
+      "id": "Q2-1",
+      "area": "성장",
+      "q": "대리점 실적이 계절·시장만큼 크는가?",
+      "calc": "growth",
+      "priority": "상",
+      "decision": "성장 가산 여부·기준(P3·P4)",
+      "code": "A3-1",
+      "sector": "A3"
+    },
+    {
+      "id": "A3-2",
+      "code": "A3-2",
+      "sector": "A3",
+      "q": "성장 기준선을 무엇으로 할까? (계절 / 제품 시장 / 직거래)",
+      "calc": "growth_baseline",
+      "priority": "상",
+      "decision": "성장 가산의 기준선(P3·P4)"
+    },
+    {
+      "id": "A3-3",
+      "code": "A3-3",
+      "sector": "A3",
+      "q": "직거래 기준선 안에 큰 고객 한 곳의 변동이 섞여 있지 않은가?",
+      "calc": "direct_customer",
+      "priority": "중",
+      "decision": "직거래 기준선 보정"
+    },
+    {
+      "id": "A4-1",
+      "code": "A4-1",
+      "sector": "A4",
+      "q": "대리점 장려금 후 이익률은 어디서 나빠졌는가? (장려율 / 원가 / 제품 구성)",
+      "calc": "margin_decomp",
+      "priority": "상",
+      "decision": "이익률 하한 조건, 무엇에 연동할지"
+    },
+    {
+      "id": "A4-2",
+      "code": "A4-2",
+      "sector": "A4",
+      "q": "제품별 이익률 수준과 추세는?",
+      "calc": "product_level",
+      "priority": "중",
+      "decision": "제품별 장려율 차등"
+    },
+    {
+      "id": "Q5-4",
+      "area": "통제",
+      "q": "결재액이 정책 시뮬레이션(C안) 계산액과 얼마나 다른가?",
+      "calc": "policy_gap",
+      "priority": "중",
+      "decision": "차이 사유 기록 의무",
+      "code": "A4-3",
+      "sector": "A4"
+    },
+    {
+      "id": "Q2-3",
+      "area": "성장",
+      "q": "격차 중 장려금으로 못 푸는 부분은?",
+      "calc": "mix_gap",
+      "priority": "중",
+      "decision": "장려금 밖 과제로 분리 (제품 구성)",
+      "code": "A5-1",
+      "sector": "A5"
+    },
+    {
+      "id": "A5-2",
+      "code": "A5-2",
+      "sector": "A5",
+      "q": "대리점 취급 제품은 시장 성장·이익률이 어떤가?",
+      "calc": "agency_products",
+      "priority": "상",
+      "decision": "제품별 가중 대상"
+    },
+    {
+      "id": "A5-3",
+      "code": "A5-3",
+      "sector": "A5",
+      "q": "장려금으로 더 팔게 할 제품을 생산·품질이 받쳐 주는가?",
+      "calc": "capacity_quality",
+      "priority": "중",
+      "decision": "가중을 줄 수 있는 제품의 조건"
+    },
+    {
+      "id": "Q4-1",
+      "area": "회수·자금",
+      "q": "연체 대리점에 장려금이 나가는가?",
+      "calc": "hold_overdue",
+      "priority": "상",
+      "decision": "연체 보류(P8)",
+      "code": "A6-1",
+      "sector": "A6"
+    },
+    {
+      "id": "Q4-2",
+      "area": "회수·자금",
+      "q": "대리점 연체가 회사 평균보다 나쁜가?",
+      "calc": "overdue_vs_direct",
+      "priority": "중",
+      "decision": "보류 기준 일수",
+      "code": "A6-2",
+      "sector": "A6"
+    },
+    {
+      "id": "A6-3",
+      "code": "A6-3",
+      "sector": "A6",
+      "q": "대리점 회수 기간이 업계 평균과 비교해 어떤가?",
+      "calc": "collection_days",
+      "priority": "중",
+      "decision": "보류 기준 일수"
+    },
+    {
+      "id": "Q4-3",
+      "area": "회수·자금",
+      "q": "연체가 소수에 몰려 있는가?",
+      "calc": "overdue_concentration",
+      "priority": "중",
+      "decision": "개별 관리 대상 지정",
+      "code": "A6-4",
+      "sector": "A6"
+    },
+    {
+      "id": "Q5-1",
+      "area": "통제",
+      "q": "승인된 건만 지급됐는가?",
+      "calc": "approval_pay",
+      "priority": "중",
+      "decision": "지급 차단 규칙",
+      "code": "B1-1",
+      "sector": "B1"
+    },
+    {
+      "id": "Q5-2",
+      "area": "통제",
+      "q": "승인 권한이 분리돼 있는가?",
+      "calc": "approver_split",
+      "priority": "상",
+      "decision": "승인 분리 (추가 장치)",
+      "code": "B1-2",
+      "sector": "B1"
+    },
+    {
+      "id": "Q5-3",
+      "area": "통제",
+      "q": "대상이 아닌 곳에 지급됐는가?",
+      "calc": "eligible_pay",
+      "priority": "중",
+      "decision": "지급 차단 규칙",
+      "code": "B1-3",
+      "sector": "B1"
+    },
+    {
+      "id": "Q5-5",
+      "area": "통제",
+      "q": "같은 대리점·같은 달 장려금이 두 번 나갔는가?",
+      "calc": "duplicate_pay",
+      "priority": "중",
+      "decision": "중복 지급 차단 규칙 · 환수",
+      "code": "B1-4",
+      "sector": "B1"
+    },
+    {
+      "id": "Q5-6",
+      "area": "통제",
+      "q": "마감 전이나 정기 지급일 밖에 지급됐는가?",
+      "calc": "pay_timing",
+      "priority": "중",
+      "decision": "지급일 통제 · 마감 확인",
+      "code": "B1-5",
+      "sector": "B1"
+    },
+    {
+      "id": "Q5-7",
+      "area": "통제",
+      "q": "건별 장려율이 한도를 넘거나 같은 달 다른 곳보다 크게 높은가?",
+      "calc": "row_rate",
+      "priority": "중",
+      "decision": "결재 전 한도 점검",
+      "code": "B1-6",
+      "sector": "B1"
+    },
+    {
+      "id": "B1-8",
+      "code": "B1-8",
+      "sector": "B1",
+      "q": "월 한도 초과(관련자 합산) 지급에 영업임원 승인이 있는가?",
+      "calc": "limit_approval",
+      "priority": "상",
+      "decision": "승인 권한 · 한도 합산 적용"
+    },
+    {
+      "id": "A2-5",
+      "code": "B1-9",
+      "sector": "B1",
+      "q": "지급 한도 규정(월 한도, 관련자 합산)과 실제 지급 규모는 어떤 관계인가?",
+      "calc": "limit_scale",
+      "priority": "중",
+      "decision": "구간 상한을 결재 한도와 맞출지"
+    },
+    {
+      "id": "Q6-1",
+      "area": "데이터 신뢰",
+      "q": "장려금 실적이 주문 기록과 맞는가?",
+      "calc": "order_ratio_loo",
+      "priority": "중",
+      "decision": "실적 확인 요청",
+      "code": "B2-1",
+      "sector": "B2"
+    },
+    {
+      "id": "Q6-2",
+      "area": "데이터 신뢰",
+      "q": "실적이 들쭉날쭉한 곳이 있는가?",
+      "calc": "volatility",
+      "priority": "중",
+      "decision": "확인 대상 지정 (M6)",
+      "code": "B2-2",
+      "sector": "B2"
+    },
+    {
+      "id": "Q6-3",
+      "area": "데이터 신뢰",
+      "q": "장려금 자료에 빠진 달·0·음수가 있는가?",
+      "calc": "data_quality",
+      "priority": "중",
+      "decision": "자료 보완 요청",
+      "code": "B2-3",
+      "sector": "B2"
+    },
+    {
+      "id": "Q1-4",
+      "area": "이익",
+      "q": "제품 하나의 이익률이 자기 추세보다 갑자기 떨어졌는가?",
+      "calc": "product_margin",
+      "priority": "중",
+      "decision": "제품별 장려율 재검토(P1 e)",
+      "code": "B2-5",
+      "sector": "B2"
+    },
+    {
+      "id": "Q7-1",
+      "area": "부서 간 연결",
+      "q": "장려금 실적에 대응하는 출고가 있는가?",
+      "calc": "shipment_link",
+      "priority": "상",
+      "decision": "현업 질문 → 연결 키 마련",
+      "code": "B3-1",
+      "sector": "B3"
+    },
+    {
+      "id": "Q7-2",
+      "area": "부서 간 연결",
+      "q": "입금 계좌가 마스터와 같은가?",
+      "calc": "deposit_account",
+      "priority": "중",
+      "decision": "확인 요청 (M6)",
+      "code": "B3-2",
+      "sector": "B3"
+    },
+    {
+      "id": "Q7-4",
+      "area": "부서 간 연결",
+      "q": "마스터 등록일보다 앞선 거래가 있는가?",
+      "calc": "registration",
+      "priority": "중",
+      "decision": "마스터 정정 · 등록 전 거래 확인",
+      "code": "B3-3",
+      "sector": "B3"
+    },
+    {
+      "id": "Q3-2",
+      "area": "공정",
+      "q": "관련자 묶음의 장려율·이익률이 다른 곳과 다른가?",
+      "calc": "related_group",
+      "priority": "중",
+      "decision": "판정 단위 = 관련자 그룹(P7)",
+      "code": "B4-1",
+      "sector": "B4"
+    }
+  ],
+  "sectors": {
+    "_설명": "섹터: A = 경영진 진단(지급기준을 바꾸기 위한 대리점 채널 상황·문제 분석, 결정자 경영진) — run()['진단'] / diagnose()가 A만 낸다. B = 통제(지급 건·자료 점검)는 진단 에이전트 출력에 넣지 않는다(사용자 12/08: 통제는 원하지 않음). A 카드에는 전제(A0) 한 줄만 붙는다.",
+    "A0": {
+      "name": "전제 — 장려금을 줄 여유",
+      "screen": "경영진"
+    },
+    "A1": {
+      "name": "대상 선정",
+      "screen": "경영진"
+    },
+    "A2": {
+      "name": "지급률 구간",
+      "screen": "경영진"
+    },
+    "A3": {
+      "name": "성장 조건",
+      "screen": "경영진"
+    },
+    "A4": {
+      "name": "수익성 상한",
+      "screen": "경영진"
+    },
+    "A5": {
+      "name": "제품 가중",
+      "screen": "경영진"
+    },
+    "A6": {
+      "name": "연체 보류",
+      "screen": "경영진"
+    },
+    "B1": {
+      "name": "승인·지급",
+      "screen": "통제"
+    },
+    "B2": {
+      "name": "자료 신뢰",
+      "screen": "통제"
+    },
+    "B3": {
+      "name": "부서 간 연결",
+      "screen": "통제"
+    },
+    "B4": {
+      "name": "관련자 정황",
+      "screen": "통제"
+    }
+  }
+}
