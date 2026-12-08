@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 from typing import Optional
 
@@ -39,6 +40,22 @@ tr.sum td{font-weight:500}
 .bar{height:8px;border-radius:4px;background:var(--bg-neutral);position:relative}
 .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:#888780}
 .bar i.hot{background:#D85A30}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:10px}
+.cd{border:0.5px solid var(--border);border-radius:10px;padding:12px 14px;background:var(--surface-2);display:flex;flex-direction:column}
+.cd.red{border-left:4px solid #DC2626}
+.cd h4{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--text-secondary);display:flex;justify-content:space-between;gap:6px;align-items:flex-start}
+.big{font-size:15px;font-weight:700;line-height:1.4;color:var(--text-primary)}
+.nt{font-size:12px;color:var(--text-secondary);margin-top:6px;line-height:1.55;flex:1}
+.dt{margin-top:10px;align-self:flex-start;font-size:12px;padding:4px 12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-neutral);color:var(--text-primary);cursor:pointer}
+.dt[aria-expanded="true"]{background:#2563EB;color:#fff;border-color:#2563EB}
+.sec{font-size:15px;font-weight:700;margin:18px 0 4px}
+.cg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:12px;margin-top:8px}
+.cw{border:0.5px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface-2)}
+.cm{font-weight:700;font-size:13px;margin-bottom:2px}
+.ct{font-size:11px;color:var(--text-secondary)}
+.cv{position:relative;height:220px;margin-top:4px}
+.pn .cg{margin-top:10px}
+.pd .pn{border-top:3px solid #2563EB}
 """
 
 # 단독 파일로 열 때 쓰는 색 (위젯 안에서는 바깥 변수가 이김)
@@ -97,15 +114,23 @@ def _bars(items: list[tuple[str, float, str, bool]], cols: int = 2) -> str:
     return f'<div class="bars" style="grid-template-columns:repeat({cols},minmax(0,1fr))">{rows}</div>'
 
 
-def panel_html(p: dict) -> str:
-    pills = "".join(f'<span class="pill {GRADE_CLS.get(e["등급"], "ho")}">{html.escape(e["코드"])} {html.escape(e["등급"])}</span>' for e in p["근거"][:3])
+def panel_html(p: dict, charts: Optional[list] = None) -> str:
+    seen, pl = set(), []
+    for e in p["근거"][:3]:                              # 카드 코드(T4-2) 대신 등급만, 질문은 마우스를 올리면 (사용자 12/08)
+        if e["등급"] not in seen:
+            seen.add(e["등급"])
+            pl.append(f'<span class="pill {GRADE_CLS.get(e["등급"], "ho")}" title="{html.escape(e.get("질문", ""))}">{html.escape(e["등급"])}</span>')
+    pills = "".join(pl)
     diag = p.get("종류", "진단") == "진단"               # 판 3·7 특별 모양은 진단 판에만 (지급기준 판은 표만)
     key = p.get("강조", diag and p["번호"] in KEY_PANELS)
     out = [f'<div class="pn{" key" if key else ""}"><div class="hd"><span class="tt">{p["번호"]} {html.escape(p["제목"])}</span>'
            f"<span>{pills}</span></div>", f'<div class="q">{html.escape(p["답하는질문"])}</div>']
+    if charts:                                           # 세부내역 그래프 (사용자 12/08) — 표 위에
+        out.append(chart_grid(charts, f"dc-{p['번호']}"))
     if diag and p["번호"] == 7:                          # 장려율 구간별 곳 수 막대, G-01 구간 강조
         items = [(r[0], int(r[1]), f"{r[1]}곳", "G-01" in r[2]) for r in p["표"]["행"]]
-        out.append('<div class="sub">장려율 구간별 곳 수 (붉은 막대 = G-01)</div>' + _bars(items, 1))
+        if not charts:
+            out.append('<div class="sub">장려율 구간별 곳 수 (붉은 막대 = G-01)</div>' + _bars(items, 1))
         out.append(_table(p["표"], "22%"))
         out.append(_table(p["표2"], "44%", mark_g01=False))
         out.append(_table(p.get("표3"), "44%", mark_g01=False))
@@ -115,7 +140,10 @@ def panel_html(p: dict) -> str:
     if diag and p["번호"] == 3 and p.get("표3"):         # 반기 부담 추이 막대
         items = [(r[0], _pct(r[2]) or 0, r[2], i == len(p["표3"]["행"]) - 1) for i, r in enumerate(p["표3"]["행"])]
         out.append(f'<div class="sub">판관비 가정별 실적 공헌이익률 (어느 줄도 결론 아님)</div>' + _table(p["표2"], "40%"))
-        out.append(f'<div class="sub">{html.escape(p["표3"]["열"][2])}</div>' + _bars(items, 1))
+        if not charts:
+            out.append(f'<div class="sub">{html.escape(p["표3"]["열"][2])}</div>' + _bars(items, 1))
+        else:
+            out.append(_table(p["표3"], "40%"))
     elif not (diag and p["번호"] == 7):
         for t in ("표2", "표3"):
             if p.get(t):
@@ -157,8 +185,78 @@ def summary_html(ps: list[dict], reads: Optional[dict] = None) -> str:
             f'<ul class="k sm">{"".join(items)}</ul><div class="wn">AI는 추천, 결정은 권한 있는 사람(M1~M4) · 정황은 부정 판단 아님(M6){src}</div></div>')
 
 
+CHART_JS = "https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"
+
+
+def chart_html(c: dict, cid: str) -> str:
+    """그래프 한 칸: (메시지) · 제목 · 캔버스 · 주. 그리는 것은 아래 DRAW 스크립트 (정책 선택 그래프와 같은 Chart.js)."""
+    spec = html.escape(json.dumps({k: c[k] for k in ("종류", "x", "계열", "단위", "강조")}, ensure_ascii=False), quote=True)
+    msg = (f'<div class="cm">{html.escape(c["메시지"])} <span class="pill {GRADE_CLS.get(c.get("근거", ""), "ho")}">{html.escape(c.get("근거", ""))}</span></div>'
+           if c.get("메시지") else "")
+    return (f'<div class="cw">{msg}<div class="ct">{_e(c["제목"])}</div><div class="cv"><canvas id="{cid}" data-c="{spec}" role="img" '
+            f'aria-label="{html.escape(c["제목"])}"></canvas></div>' + (f'<div class="wn">{_e(c["주"])}</div>' if c.get("주") else "") + "</div>")
+
+
+def chart_grid(cs: list[dict], prefix: str) -> str:
+    return '<div class="cg">' + "".join(chart_html(c, f"{prefix}-{i}") for i, c in enumerate(cs)) + "</div>"
+
+
+DRAW = """<script>(function(){
+var BLUE='#2563EB',RED='#DC2626',GRAY='#94A3B8',PAL=[BLUE,'#64748B',RED,'#D97706','#0D9488'];
+function f(v,u){if(v==null)return '';if(u==='%')return (Math.round(v*10)/10)+'%';if(u==='만')return v>=1e4?(v/1e4).toFixed(2)+'억':Math.round(v).toLocaleString()+'만';if(u==='곳')return v+'곳';return ''+v;}
+function col(l,hot){l=Array.isArray(l)?l.join(' '):''+l;if(hot.indexOf(l)>=0||l.indexOf('G-01')===0)return RED;if(l.indexOf('시장')===0||l.indexOf('직거래')===0)return GRAY;return BLUE;}
+var labels={id:'vl',afterDatasetsDraw:function(ch){var c=ch.ctx,u=ch.options.plugins.vl.u,many=ch.data.datasets.length>1&&ch.config.type==='line';if(many)return;
+ c.save();c.font='11px sans-serif';c.fillStyle='#334155';
+ ch.data.datasets.forEach(function(ds,i){ch.getDatasetMeta(i).data.forEach(function(el,j){var v=ds.data[j];if(v==null)return;var t=f(v,u);
+  if(ch.options.indexAxis==='y'){c.textBaseline='middle';c.textAlign=v<0?'right':'left';c.fillText(t,el.x+(v<0?-4:4),el.y);}
+  else{c.textAlign='center';c.textBaseline=v<0?'top':'bottom';c.fillText(t,el.x,el.y+(v<0?4:-4));}});});c.restore();}};
+function make(el){var s=JSON.parse(el.getAttribute('data-c')),ks=Object.keys(s['계열']),line=s['종류']==='line',one=ks.length===1;
+ var ds=ks.map(function(k,i){var d=s['계열'][k];var cl=one?(line?BLUE:s.x.map(function(x){return col(x,s['강조']);})):(k.indexOf('G-01')===0?RED:(k.indexOf('직거래')===0?GRAY:PAL[i%PAL.length]));
+  return {label:k,data:d,backgroundColor:cl,borderColor:line?cl:undefined,borderWidth:line?2:0,pointRadius:line?3:0,tension:0,maxBarThickness:40,spanGaps:true};});
+ var vax={beginAtZero:!line,grace:'15%',ticks:{callback:function(v){return f(Math.round(v*100)/100,s['단위']);},maxTicksLimit:6},grid:{color:'#eef2f7'}};
+ var cax={grid:{display:false},ticks:{font:{size:10},autoSkip:false,maxRotation:0}};
+ var xl=s.x.map(function(x){x=''+x;var i=x.indexOf(' (');if(i>0)return [x.slice(0,i),x.slice(i+1)];i=x.indexOf(' ~ ');return i>0?[x.slice(0,i)+' ~',x.slice(i+3)]:x;});
+ new Chart(el,{type:line?'line':'bar',data:{labels:xl,datasets:ds},options:{responsive:true,maintainAspectRatio:false,indexAxis:s['종류']==='hbar'?'y':'x',
+  scales:s['종류']==='hbar'?{x:vax,y:cax}:{y:vax,x:cax},plugins:{legend:{display:!one,labels:{boxWidth:10,font:{size:11}}},vl:{u:s['단위']},
+  tooltip:{callbacks:{label:function(c){return c.dataset.label+': '+f(c.raw,s['단위']);}}}}},plugins:[labels]});el._made=1;}
+function draw(root){if(!window.Chart)return;root.querySelectorAll('canvas[data-c]').forEach(function(el){if(!el._made&&el.offsetParent)make(el);});}
+document.querySelectorAll('.w .dt').forEach(function(b){b.addEventListener('click',function(){var d=document.getElementById(b.getAttribute('aria-controls'));
+ var open=d.hidden;d.hidden=!open;b.setAttribute('aria-expanded',open?'true':'false');b.textContent=open?'세부 닫기 ▴':'세부 확인 ▾';
+ if(open){draw(d);d.scrollIntoView({behavior:'smooth',block:'start'});}});});
+function go(){draw(document);var h=location.hash.slice(1),b=h&&document.querySelector('.w .dt[aria-controls="'+h+'"]');if(b&&b.getAttribute('aria-expanded')!=='true')b.click();}if(window.Chart)go();else window.addEventListener('load',go);
+})();</script>"""
+
+
+def cards_html(ps: list[dict], reads: Optional[dict] = None) -> str:
+    """진단 요약 = 판마다 카드 (사용자 12/08: 정책 선택 진단 카드처럼 제목 + 굵은 한 줄, '세부 확인'을 누르면 그 판이 열림)."""
+    rd = (reads or {}).get("reads", {})
+    cs = []
+    for p in ps:
+        s = p.get("요약")
+        if not s:
+            continue
+        n = p["번호"]
+        ai = (f'<b>AI 해석</b> {_e(rd[n][0])} <b>대응</b> {_e(rd[n][1])}' if n in rd else f"분석 결과: {_e(s['글'])}")
+        cs.append(f'<div class="cd{" red" if n in KEY_PANELS or "G-01" in s.get("굵게", "") else ""}"><h4><span>{n} {html.escape(p["제목"])}</span>'
+                  f'<span class="pill {GRADE_CLS.get(s["등급"], "ho")}">{html.escape(s["등급"])}</span></h4>'
+                  f'<div class="big">{_e(s.get("굵게") or s["글"])}</div><div class="nt">{ai}</div>'
+                  f'<button type="button" class="dt" aria-expanded="false" aria-controls="dp-{n}">세부 확인 ▾</button></div>')
+    src = f' · AI 해석 작성: {html.escape(reads["source"])}{" (" + html.escape(reads["note"]) + ")" if reads.get("note") else ""}' if reads else ""
+    return (f'<div class="sec">진단 요약</div><div class="q">판마다 분석 결과(굵은 줄)와 AI 해석·대응. 확정은 근거가 확실한 것, 가설·판단 보류는 더 확인이 필요한 것 · '
+            f'\'세부 확인\'을 누르면 그 판의 표·그래프가 열림</div><div class="cards">{"".join(cs)}</div>'
+            f'<div class="wn">AI는 추천, 결정은 권한 있는 사람(M1~M4) · 정황은 부정 판단 아님(M6){src}</div>')
+
+
 def body(ps: list[dict], interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:
-    top = memo_html(interp) if interp else (summary_html(ps, reads) if any(p.get("요약") for p in ps) else "")
+    if not interp and any(p.get("요약") for p in ps):      # 채널 진단: 요약 카드 → 한눈 그래프 → (누르면) 세부 판
+        from . import diag_charts
+        det = diag_charts.by_panel(ps)
+        ov = diag_charts.overview(ps)
+        top = cards_html(ps, reads) + (f'<div class="sec">한눈에 보기</div>{chart_grid(ov, "dc-o")}' if ov else "")
+        pans = "".join(f'<div class="pd" id="dp-{p["번호"]}" hidden>{panel_html(p, det.get(p["번호"]))}</div>' for p in ps)
+        return (f'<style>{CSS}</style><h2 class="sr-only" style="position:absolute;left:-9999px">대리점 채널 진단 화면: 요약 카드 {len(ps)}개</h2>'
+                f'<div class="w">{top}{pans}</div><script src="{CHART_JS}"></script>{DRAW}')
+    top = memo_html(interp) if interp else ""
     return (f'<style>{CSS}</style><h2 class="sr-only" style="position:absolute;left:-9999px">대리점 채널 진단 화면: 주제별 판 {len(ps)}개</h2>'
             f'<div class="w">{top}{"".join(panel_html(p) for p in ps)}</div>')
 

@@ -24,10 +24,43 @@ class ScreenTest(unittest.TestCase):
         cls.html = h.page(cls.ps)
 
     def test_one_card_per_panel_with_grade_pills(self):
-        self.assertEqual(self.html.count('<div class="pn'), len(self.ps) + 1)   # 맨 위 진단 요약 + 판
+        import re
+        self.assertEqual(self.html.count('<div class="pn'), len(self.ps))       # 세부 판 (요약은 카드)
         self.assertEqual(self.html.count('class="pn key"'), 1)            # 판 3만 강조
-        self.assertIn('pill ok">T0-1 확정', self.html)
-        self.assertEqual(self.html.count('class="wn"'), len(self.ps) + 1)
+        self.assertIn('pill ok"', self.html)
+        self.assertEqual(re.findall(r'class="pill[^"]*"[^>]*>T\d', self.html), [])   # 배지에 카드 코드 없음 (12/08)
+
+    def test_cards_with_detail_buttons(self):
+        """12/08 사용자: 진단 요약 = 정책 선택 진단 카드처럼 제목 + 굵은 한 줄, '세부 확인'을 누르면 그 판(표·그래프)이 열림."""
+        self.assertEqual(self.html.count('class="cd'), len(self.ps))
+        self.assertEqual(self.html.count(">세부 확인 ▾</button>"), len(self.ps))
+        for p in self.ps:
+            n = p["번호"]
+            self.assertIn(f'aria-controls="dp-{n}"', self.html)
+            self.assertIn(f'<div class="pd" id="dp-{n}" hidden>', self.html)      # 처음엔 닫힘
+        self.assertIn("장려율–다음 달 실적 상관 +0.07", self.html)
+        self.assertLess(self.html.index('class="cards"'), self.html.index("한눈에 보기"))
+        self.assertLess(self.html.index("한눈에 보기"), self.html.index('id="dp-1"'))
+
+    def test_charts_only_carry_table_numbers(self):
+        """그래프 숫자는 판 표에 나온 값 그대로 (새로 지어내지 않음)."""
+        import json
+        from w07 import diag_charts as C
+        self.assertEqual((C.won("3억 1,455만 원"), C.won("2,281만 원"), C.num("−7.7%"), C.num("+3.35%")), (31455, 2281, -7.7, 3.35))
+        P = {p["번호"]: p for p in self.ps}
+        ov = C.overview(self.ps)
+        self.assertEqual(len(ov), 4)
+        burden = [C.num(r[2]) for r in P[3]["표3"]["행"]]
+        self.assertEqual(ov[1]["계열"]["장려금 ÷ 매출총이익"], burden)
+        det = C.by_panel(self.ps)
+        self.assertEqual(sorted(det), [p["번호"] for p in self.ps])                 # 판마다 그래프
+        self.assertEqual(det[7][0]["계열"]["곳 수"], [float(v) for v in P[7]["그래프"]["계열"]["곳 수"]])
+        n = sum(len(v) for v in det.values()) + len(ov)
+        self.assertEqual(self.html.count("data-c="), n)
+        self.assertIn("chart.umd.min.js", self.html)
+        for c in ov + [c for v in det.values() for c in v]:
+            self.assertTrue(all(x is not None for vs in c["계열"].values() for x in vs), c["제목"])
+            json.dumps(c, ensure_ascii=False)
 
     def test_summary_result_then_ai_read(self):
         """12/08 사용자: 진단 요약 = 판마다 '분석 결과' → 'AI 해석'(무슨 뜻 → 대응). 예: 장려율을 올려도 실적이 늘지 않음 → 실적 증가율 연동."""
@@ -37,9 +70,9 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(sorted(r["reads"]), [p["번호"] for p in self.ps])
         self.assertTrue(r["check"]["ok"], r["check"]["problems"])
         html = h.page(self.ps, reads=r)
-        self.assertEqual(html.count("분석 결과:"), len(self.ps))
-        self.assertEqual(html.count("AI 해석:"), len(self.ps))
-        self.assertIn("장려율을 올려도 실적이 늘지 않음", html)
+        self.assertEqual(html.count("<b>AI 해석</b>"), len(self.ps))
+        self.assertEqual(html.count("<b>대응</b>"), len(self.ps))
+        self.assertIn("장려율을 올려도 실적이 늘지 않음", html)               # 세부 판 핵심·요약 글
         self.assertIn("실적 증가율", r["reads"][6][1])
         self.assertLess(html.index("진단 요약"), html.index("1 대리점 특성"))
 
@@ -54,7 +87,7 @@ class ScreenTest(unittest.TestCase):
 
     def test_g01_rows_marked_and_bars_for_rates(self):
         self.assertIn('class="g01"', self.html)
-        self.assertEqual(self.html.count('class="hot"'), 1 + 1)           # 판 7 G-01 구간 + 판 3 마지막 반기
+        self.assertEqual(self.html.count('class="hot"'), 0)               # 예전 CSS 막대는 그래프로 바뀜 (12/08)
         self.assertNotIn(" 원<", self.html)                                # 금액은 한 단위로 줄임
 
 
@@ -70,7 +103,7 @@ class RunTest(unittest.TestCase):
             r = diag_run.run(Path(t), day="20990101")
             self.assertTrue(all(p.is_file() for p in r["files"].values()))
             html = r["files"]["화면"].read_text(encoding="utf-8")
-            self.assertIn("AI 해석:", html)
+            self.assertIn("<b>AI 해석</b>", html)
             self.assertLess(html.index("진단 요약"), html.index("1 대리점 특성"))
             j = json.loads(r["files"]["판"].read_text(encoding="utf-8"))
             self.assertEqual(len(j["판"]), 8)
