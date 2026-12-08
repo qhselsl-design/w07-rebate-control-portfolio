@@ -75,8 +75,32 @@ class IntegratedTest(unittest.TestCase):
     def test_no_control_columns(self):
         """통제용 판정 열(관련자 묶음·계좌 일치·승인자)은 통합표에 없다 (사용자 12/08)."""
         cols = set().union(*(set(rows[0]) for rows in self.t.values()))
-        for bad in ("group", "unit", "related", "bank_account", "approver"):
+        for bad in ("group", "related", "bank_account", "approver"):
             self.assertFalse(any(bad in c for c in cols), bad)
+        self.assertFalse(cols & {"unit", "unit_id", "unit_of", "judge_unit"})     # 판정 단위(관련자 합산) 열 없음
+
+    def test_added_tables_12_08(self):
+        """추가 표 5개(원료·환율, 제품, 직거래 고객, 계절 지수, 대리점 프로필)와 ② 수량·단가·취급 열."""
+        cp = self.t["channel_product_month"]
+        self.assertEqual(_num(cp, "order_qty"), _num(_raw("orders"), "order_qty"))
+        carried = {r["product_id"] for r in cp if r["agency_carried"] == "True"}
+        self.assertEqual(carried, {"PL-01", "PL-04", "PL-06"})
+        mf = self.t["material_fx_month"]
+        self.assertEqual(_num(mf, "amount_krw"), _num(_raw("purchase"), "amount_krw"))
+        pr = {r["product_id"]: r for r in self.t["product"]}
+        self.assertEqual(len(pr), 6)
+        self.assertTrue(all(r["market_matches_external"] == "True" for r in pr.values()))   # 내부 마스터 = 외부 제품군
+        self.assertEqual(pr["PL-01"]["material_currency"], "USD")
+        self.assertEqual({p for p, r in pr.items() if r["agency_carried"] == "True"}, carried)
+        cm = self.t["customer_month"]
+        self.assertEqual(len(cm), len(_raw("cust_sum")))
+        si = [r for r in self.t["seasonal_index"] if r["product_id"] == "회사전체"]
+        self.assertEqual(len(si), 12)
+        self.assertAlmostEqual(sum(float(r["index_avg"]) for r in si) / 12, 1.0, places=4)
+        ap = self.t["agency_profile"]
+        self.assertEqual(len(ap), 50)
+        self.assertEqual(sum(1 for r in ap if r["size_tier"]), 40)
+        self.assertEqual(_num(ap, "rebate_2026H1_krw"), _num(_raw("rebate"), "rebate_amount_krw"))
 
     def test_manifest_records_sources(self):
         m = json.loads((self.dir / "manifest.json").read_text(encoding="utf-8"))
