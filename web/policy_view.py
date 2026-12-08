@@ -161,6 +161,13 @@ def diag_result() -> dict:
     return _DIAG["r"]
 
 
+def _grades(n: dict) -> dict:
+    """화면 등급 수 — '현업 질문'은 판단 보류에 합침 (사용자 12/08)."""
+    out = {k: v for k, v in n.items() if k != "현업 질문"}
+    out["판단 보류"] = out.get("판단 보류", 0) + n.get("현업 질문", 0)
+    return out
+
+
 @bp.get("/policy/diag")
 def diag_view():
     """채널 진단 (진단 에이전트, 12/08): 주제별 판 8개 + 진단 요약(판별 결과 → AI 해석·대응). 숫자는 w07.diag_panels 결과 그대로."""
@@ -173,7 +180,7 @@ def diag_view():
     d = diag_result()
     return render_template("policy_diag.html", top=TOP, subs=SUBS, sub="채널 진단", stage=STAGE, stages=shell.STAGES,
                            view="policy_diag", missing=False, role=r,
-                           screen=Markup(diag_panels_html.embed(d["panels"], reads=d["reads"])), grades=d["out"]["등급수"])
+                           screen=Markup(diag_panels_html.embed(d["panels"], reads=d["reads"])), grades=_grades(d["out"]["등급수"]))
 
 
 @bp.get("/policy/criteria")

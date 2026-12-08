@@ -426,7 +426,7 @@ def c_season_agency(q):
              + f" → {'따름: ' + ', '.join(follows) if follows else '약하게 같은 방향이나 확실하지 않음'}. "
              f"② 대리점 장려금 실적 2026년 1~6월 " + " / ".join(f"{x / 1e8:.2f}" for x in perf)
              + f"억 원 — 제품 구성(취급 3개 주문 비중)으로 기대되는 흔들림 {pct(amp_e)}에 비해 실제 {pct(amp_a)}, 모양 상관 {rc:+.2f}. "
-             "→ 계절이 안 보이는 것은 대리점 수요가 아니라 장려금 실적 자료 쪽 (이유는 현업 질문, 정황 ≠ 부정 M6)",
+             "→ 계절이 안 보이는 것은 대리점 수요가 아니라 장려금 실적 자료 쪽 (이유는 확인 필요, 정황 ≠ 부정 M6)",
              values=dict(orders=orders, expected=exp, actual=act, amp_expected=amp_e, amp_actual=amp_a, r=rc),
              test=dict(설명="실적 흔들림 < 기대의 절반, 모양 상관 < 0.3", 통과=none),
              repeat=False, signal=not none, flags=["주문 표본", "한 기간"],  # 실적 6개월 → 해마다 되풀이 확인 불가 (블라인드 12/08)

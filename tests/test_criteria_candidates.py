@@ -124,7 +124,7 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(len(r["결과"]), 1 + len(r["제안"]["후보"]))           # 지금(재량) + 후보
         ps = K.panels(r)
         self.assertEqual([p["제목"] for p in ps], ["진단에서 나온 규칙 조각", "AI가 조합한 후보", "후보별 결과 (계산 엔진)",
-                                                   "에이전트가 일한 기록", "경영진이 고를 것 · 현업에 물을 것"])
+                                                   "경영진이 고를 것"])
         from w07 import diag_panels_html as H
         html = re.sub(r"<style>.*?</style>", "", H.page(ps), flags=re.S)
         self.assertEqual(re.findall(r"\bT\d-\d+\b", html), [])                  # 화면에 카드 코드 없음
