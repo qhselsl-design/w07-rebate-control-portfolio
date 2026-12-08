@@ -14,7 +14,7 @@ class PanelsTest(unittest.TestCase):
 
     def test_panels_in_user_order(self):
         self.assertEqual([p["제목"] for p in self.ps],
-                         ["대리점 특성", "매출 추이", "장려금 지급 후 공헌이익", "대리점 vs 직거래", "장려금 대상 vs 비대상",
+                         ["대리점 특성", "매출 추이", "장려금 지급 후 실질 공헌이익", "대리점 vs 직거래", "장려금 대상 vs 비대상",
                           "지급률별 실적 성장", "대리점별 장려율 (G-01을 따로 보는 이유)", "취급 제품 구성 · 환율 위험"])
         for p in self.ps:
             self.assertTrue(p["표"]["행"] and p["핵심"] and p["근거"] and p["주의"], p["제목"])
@@ -31,8 +31,9 @@ class PanelsTest(unittest.TestCase):
 
     def test_carried_products_only(self):
         rows = self.ps[7]["표"]["행"]
-        self.assertEqual([r[0] for r in rows], list(da.carried()))
-        self.assertEqual(rows[0][5], "USD")
+        self.assertEqual([r[0] for r in rows[:3]], list(da.carried()))
+        self.assertIn("달러", rows[0][3])
+        self.assertEqual([r[0] for r in self.ps[7]["표3"]["행"]], list(da.carried()))
 
     def test_contribution_ties_to_policy(self):
         """G-01을 빼서 경영진 화면 수치와 다르다는 것을 주의에 밝힘."""
@@ -51,6 +52,19 @@ class PanelsTest(unittest.TestCase):
         self.assertEqual(len(g), 3)
         self.assertTrue(all(float(r[3]) > 3 for r in g))          # 나머지와 표준편차 3배 넘게 떨어짐
         self.assertEqual(rows[:3], g)                             # 장려율 가장 높은 3곳
+
+    def test_real_contribution_with_opex_scenarios(self):
+        """실질 공헌이익 (원본 정의 §1.4 구조): 단가 할인 반영, 판관비는 가정 4줄 + 손익 0이 되는 비율 (사용자 12/08)."""
+        p = self.ps[2]
+        self.assertIn("실질 공헌이익", p["제목"])
+        self.assertTrue(any("calculation_definitions" in w for w in p["주의"]))
+        sc = p["표2"]["행"]
+        self.assertEqual([r[0][0] for r in sc[:4]], ["A", "B", "C", "D"])
+        self.assertIn("손익이 0", sc[4][0])
+        self.assertTrue(all(r[1] == sc[0][1] for r in sc[:4]))     # 직거래는 가정과 무관
+        self.assertAlmostEqual(dp.opex_rate(), 0.14, places=4)
+        self.assertIn("agency_opex", da.config()["field_questions"])
+        self.assertEqual(self.ps[2]["표"]["행"][0][6], self.ps[4]["표"]["행"][5][1])   # 판 3·5 같은 값
 
     def test_same_gpm_across_panels(self):
         """블라인드 지적: 판 3과 판 5의 대상 매출총이익률이 같아야 한다."""

@@ -17,6 +17,17 @@ from . import diag_agent as da, policy
 
 HALVES = ("2024H2", "2025H1", "2025H2", "2026H1")
 G01_NOTE = "G-01: 정황이며 부정 판단 아님, 소명 필요(M6)"
+
+
+def g01_ref() -> str:
+    """판 1~6 공통 한 줄: G-01을 따로 보는 이유 (2차 블라인드: 판 7을 먼저 안 읽으면 이유를 모름)."""
+    rv = _rate_vals()
+    g1 = set(da.g01())
+    rest = [v for a, v in rv.items() if a not in g1]
+    mu, sd = st.mean(rest), st.stdev(rest)
+    z = sorted((rv[a] - mu) / sd for a in g1)
+    return (f"G-01(3곳)을 따로 보는 이유: 장려율이 나머지 {len(rest)}곳보다 표준편차 {z[0]:.0f}~{z[-1]:.0f}배 높아 묶음 통계를 흔듦 (판 7). "
+            "묶음은 경영진 화면 표시 그대로. 정황이며 부정 판단 아님, 소명 필요(M6)")
 pct, won = da.pct, da.won
 
 
@@ -110,8 +121,8 @@ def _ev(cards: dict, *codes: str) -> list[dict]:
 
 
 def P(no: int, title: str, ask: str, cols: list[str], rows: list[list], key: list[str], ev: list[dict], warn: list[str],
-      table2: Optional[dict] = None, chart=None) -> dict:
-    return dict(번호=no, 제목=title, 답하는질문=ask, 표=dict(열=cols, 행=rows), 표2=table2, 핵심=key, 근거=ev, 주의=warn, 그래프=chart)
+      table2: Optional[dict] = None, chart=None, table3: Optional[dict] = None) -> dict:
+    return dict(번호=no, 제목=title, 답하는질문=ask, 표=dict(열=cols, 행=rows), 표2=table2, 표3=table3, 핵심=key, 근거=ev, 주의=warn, 그래프=chart)
 
 
 def _rate_vals() -> dict[str, float]:
@@ -136,10 +147,10 @@ def p1_profile(cards) -> dict:
     labels = ["곳 수", "규모(상·중·하)", "주력 제품", "거래 기간 중앙", "최근 1년 주문 중앙", "장려율 중앙(2026H1)", "30일 넘은 연체 있는 곳"]
     return P(1, "대리점 특성", "대리점은 어떤 곳들인가?", ["항목", "대상(G-01 제외)", "G-01", "비대상"],
              [[l] + [c[k][i] for k in g] for i, l in enumerate(labels)],
-             [f"대상 {c['대상'][0]}곳 · G-01 {c['G-01'][0]}곳 · 비대상 {c['비대상'][0]}곳. G-01은 3곳 모두 주력 PL-04이고 장려율 중앙 {c['G-01'][5]} (대상 {c['대상'][5]}).",
+             [f"대상 {c['대상'][0]}곳 · G-01 {c['G-01'][0]}곳 · 비대상 {c['비대상'][0]}곳. 주력 제품은 세 묶음 모두 PL-04가 가장 많음.",
               f"최근 1년 주문 중앙: 대상 {c['대상'][4]} vs 비대상 {c['비대상'][4]} — 대상이 큰 편이나 여러 조합 보정 뒤 판단 보류 (T9-1)."],
              _ev(cards, "T8-5", "T9-1", "T4-2"),
-             ["규모 구분은 대상만 있음", "주력 제품 × 규모로 겹치면 칸마다 10곳 미만 → 유형 결론 못 냄 (T8-5)", G01_NOTE])
+             ["규모 구분은 대상만 있음", "주력 제품 × 규모로 겹치면 칸마다 10곳 미만 → 유형 결론 못 냄 (T8-5)", g01_ref()])
 
 
 def p2_trend(cards) -> dict:
@@ -157,37 +168,82 @@ def p2_trend(cards) -> dict:
               f"vs 시장 {pct(t31['market'], 2)}/년 — 시장보다 느린 묶음: {', '.join(k for k, v in yo.items() if v is not None and v < t31['market'])}"
               + (f"; 빠른 묶음: {', '.join(k for k, v in yo.items() if v is not None and v >= t31['market'])} (3곳뿐이라 시험 못 함)" if any(v is not None and v >= t31['market'] for v in yo.values()) else "") + ".",
               f"대상만 다시 뽑으면 범위 {pct(t31['ci'][0])} ~ {pct(t31['ci'][1])} → 0을 넘나들어 대상이 줄었다고 단정 못 함 (T3-1).",
-              f"대리점 장려금 실적(G-01 포함) 2026년 1~6월 {won(perf[0])} → {won(perf[-1])}: 6개월 동안 흔들림이 작음 — 해마다 되풀이되는지는 자료가 6개월뿐이라 모름 (T2-2)."],
+              f"장려금 기준 매출 실적(대리점 전체) 2026년 1~6월 {won(perf[0])} → {won(perf[-1])}: 6개월 동안 흔들림이 작음 — 해마다 되풀이되는지는 자료가 6개월뿐이라 모름 (T2-2)."],
              _ev(cards, "T3-1", "T8-1", "T2-2"),
              ["주문은 실적의 약 1/4 표본 (현업 답 모름 → 흐름 대표로 가정)", "장려금 실적은 2026H1 6개월만 있음",
-              "직거래 주문은 대리점의 수백 배 — 대리점 채널은 회사 전체에서 작음", G01_NOTE],
-             table2=dict(열=["월 (2026)"] + [f"{m}월" for m in range(1, 7)], 행=[["대리점 장려금 실적"] + [won(x) for x in perf]]))
+              "직거래 주문은 대리점의 수백 배 — 대리점 채널은 회사 전체에서 작음", g01_ref()],
+             table2=dict(열=["월 (2026)"] + [f"{m}월" for m in range(1, 7)], 행=[["장려금 기준 매출 실적 (대리점 전체)"] + [won(x) for x in perf]]))
+
+
+def opex_rate() -> float:
+    """손익계산서 판관비 ÷ 매출 (취급 제품, 2026H1). 손익계산서는 직거래 매출만 담음(T0-5)."""
+    o = r = 0.0
+    for x in da.T("channel_product_month"):
+        if x["channel"] == "회사_손익" and x["product_id"] in da.carried() and da.half(x["ym"]) == "2026H1":
+            o += da.f(x["opex_krw"]) or 0
+            r += da.f(x["revenue_krw"]) or 0
+    return o / r
+
+
+def price_gap(cards, channel: str) -> float:
+    """주문 단가가 직거래보다 낮은 정도 (제품별 월 중앙의 중앙, T3-2)."""
+    v = cards["T3-2"]["값"]
+    return st.median(v[f"{p}|{channel}"]["gap"] for p in da.carried() if f"{p}|{channel}" in v)
+
+
+def real_cm(cards, name: str, ids: Optional[list[str]]) -> dict:
+    """실질 공헌이익 (원본 calculation_definitions §1.4 구조를 대리점에 적용, 판관비 전).
+    = 매출 − 매출원가(직거래 단가 기준 원가율을 할인된 단가로 환산) − 장려금(채널수수료 자리).
+    쿠폰 자리 = 단가 할인, 광고·물류·반품 = 자료 없음(0)."""
+    if name == "직거래":
+        g, _ = gpm("직거래")
+        return dict(gpm0=g, gap=0.0, gpm=g, rate=0.0, cm=g, S=None)
+    gap = price_gap(cards, "대리점_비대상" if name == "비대상" else "대리점_대상")
+    g0, _ = gpm(name, ids)
+    g = 1 - (1 - g0) / (1 + gap)
+    m = money(ids)
+    rate = m["rate"] if m else 0.0
+    return dict(gpm0=g0, gap=gap, gpm=g, rate=rate, cm=g - rate, S=m["S"] if m else None)
+
+
+OPEX_SCEN = (("A", 0.0, "판관비는 직거래에만"), ("B", 0.25, "직거래의 1/4"), ("C", 0.5, "직거래의 절반"), ("D", 1.0, "직거래와 같은 비율"))
 
 
 def p3_contribution(cards) -> dict:
     g = groups()
-    rows = []
-    for name, ids in (("대상(G-01 제외)", g["대상"]), ("G-01", g["G-01"]), ("대상 전체(G-01 포함)", g["대상"] + g["G-01"])):
-        m = money(ids)
-        rows.append([name, won(m["S"]), pct(m["gpm"], 1, False), pct(m["rate"], 2, False), pct(m["after"], 1, False), won(m["GP"] - m["R"]), pct(m["burden"], 1, False)])
-    for name, ids in (("비대상", g["비대상"]), ("직거래", None)):
-        v, _ = gpm(name, ids)
-        rows.append([name, "실적 자료 없음" if ids else "—", pct(v, 1, False), "0.00%" if ids else "—", pct(v, 1, False), "—", "—"])
-    a, g1, al = money(g["대상"]), money(g["G-01"]), money(g["대상"] + g["G-01"])
+    named = (("대상(G-01 제외)", "대상", g["대상"]), ("G-01", "G-01", g["G-01"]), ("대상 전체(G-01 포함)", "대상", g["대상"] + g["G-01"]),
+             ("비대상", "비대상", g["비대상"]), ("직거래", "직거래", None))
+    cm = {lab: real_cm(cards, key, ids) for lab, key, ids in named}
+    rows = [[lab, won(c["S"]) if c["S"] else ("실적 자료 없음" if lab == "비대상" else "—"), pct(c["gpm0"], 1, False),
+             pct(c["gap"], 1) if c["gap"] else "0", pct(c["gpm"], 1, False), pct(c["rate"], 2, False) if c["rate"] else "0",
+             pct(c["cm"], 1, False), won(c["S"] * c["cm"]) if c["S"] else "—"] for lab, c in cm.items()]
+    op = opex_rate()
+    cols4 = ("직거래", "대상(G-01 제외)", "G-01", "비대상")
+    scen = [[f"{k}. 대리점 판관비 {pct(op * x, 1, False)} ({t})"] +
+            [pct(cm[c]["cm"] - (op if c == "직거래" else op * x), 1) for c in cols4] for k, x, t in OPEX_SCEN]
+    scen.append(["손익이 0이 되는 대리점 판관비 (매출 대비)", "—"] +
+                [f"{pct(cm[c]['cm'], 1, False)} (직거래의 {cm[c]['cm'] / op:.0%})" for c in cols4[1:]])
     halves = policy.diagnosis()["burden"]["halves"]
-    t2 = dict(열=["반기", "매출총이익률(대상 구성)", "장려금 ÷ 매출총이익 (장려율 고정)", "회사에 남는 몫"],
-              행=[[h["half"], pct(h["gpm"], 1, False), pct(h["fixed_rebate_to_gp"], 1, False), pct(h["fixed_company_margin"], 2, False)] for h in halves])
-    return P(3, "장려금 지급 후 공헌이익", "장려금을 주고 나면 채널에 이익이 얼마나 남나?",
-             ["묶음", "실적(매출) 2026H1", "매출총이익률(추정)", "장려금 ÷ 매출", "장려금 후 이익률", "장려금 후 이익", "장려금 ÷ 매출총이익"], rows,
-             [f"대상(G-01 제외): 매출총이익률 {pct(a['gpm'], 1, False)} 중 장려금 {pct(a['rate'], 2, False)} → 남는 이익률 {pct(a['after'], 1, False)} "
-              f"(장려금이 매출총이익의 {pct(a['burden'], 1, False)}).",
-              f"G-01은 장려금이 매출총이익의 {pct(g1['burden'], 1, False)} — 남는 이익률 {pct(g1['after'], 1, False)}. G-01을 넣으면 전체가 {pct(al['burden'], 1, False)} (경영진 화면 값).",
-              f"장려율이 고정이라 매출총이익률이 내리면 부담이 커짐: {pct(halves[0]['fixed_rebate_to_gp'], 1, False)}({halves[0]['half']}) → "
-              f"{pct(halves[-1]['fixed_rebate_to_gp'], 1, False)}({halves[-1]['half']}) (T0-2)."],
-             _ev(cards, "T0-1", "T0-2", "T7-1"),
-             ["공헌이익 = 매출총이익 − 장려금 (채널별 판관비 자료 없음)", "매출총이익률은 추정 (대상·G-01: 실적 × 대리점별 제품 원가율, 비대상·직거래: 주문 구성)",
-              "대리점 주문 단가가 직거래보다 약 2% 낮은 점(T3-2)은 회사 제품 원가율에 이미 섞여 있어 따로 빼지 않음", "비대상은 실적 자료가 없어 금액 비교 못 함", G01_NOTE],
-             table2=t2)
+    rate_fixed = policy.diagnosis()["burden"]["current_rate"]
+    t3 = dict(열=["반기", "매출총이익률 (대리점 구성, 직거래 단가)", f"장려금 ÷ 매출총이익 (장려율 {pct(rate_fixed, 2, False)} 고정 계산)"],
+              행=[[h["half"], pct(h["gpm"], 1, False), pct(h["fixed_rebate_to_gp"], 1, False)] for h in halves])
+    a, g1, d = cm["대상(G-01 제외)"], cm["G-01"], cm["직거래"]
+    return P(3, "장려금 지급 후 실질 공헌이익", "장려금과 할인을 주고 나면 채널에 이익이 얼마나 남나? 직거래와 비교하면?",
+             ["묶음", "장려금 기준 매출 실적 2026H1", "매출총이익률 (직거래 단가 기준)", "단가 할인", "할인 반영 매출총이익률",
+              "장려금 ÷ 매출", "실질 공헌이익률 (판관비 전)", "실질 공헌이익 (판관비 전)"], rows,
+             [f"대상(G-01 제외): 매출총이익률 {pct(a['gpm0'], 1, False)} → 단가 할인 반영 {pct(a['gpm'], 1, False)} → 장려금 {pct(a['rate'], 2, False)} 빼면 "
+              f"실질 공헌이익률 {pct(a['cm'], 1, False)} (판관비 전).",
+              f"직거래는 판관비 {pct(op, 0, False)}를 빼면 {pct(d['cm'] - op, 1, False)} — 대상 대리점(판관비가 직거래에만 든다고 볼 때 {pct(a['cm'], 1, False)})과 비슷함. "
+              f"직거래 판관비 자리를 대리점에서는 장려금 + 할인이 대신하는 셈.",
+              f"대리점에도 판관비가 매출의 {pct(a['cm'], 1, False)} 넘게 들면(직거래의 {a['cm'] / op:.0%}) 대상 대리점은 손해. "
+              f"G-01은 {pct(g1['cm'], 1, False)}(직거래의 {g1['cm'] / op:.0%})만 들어도 손해 — 대리점에 드는 회사 비용은 현업 답 모름."],
+             _ev(cards, "T0-1", "T0-2", "T3-2", "T7-1"),
+             ["식: 원본 calculation_definitions §1.4 실질 공헌이익의 구조를 대리점에 적용 (원 정의는 다른 계열사 커머스용) — 쿠폰 자리 = 단가 할인, 채널수수료 자리 = 장려금",
+              "광고·판촉비, 배송·반품물류비, 반품은 채널별 자료 없음 → 0으로 둠 (그만큼 높게 나옴)",
+              f"판관비는 손익계산서에 제품별 합계만 있고 매출의 {pct(op, 1, False)} 일괄 — 구성·채널 구분 없음 → 표2처럼 가정을 나눠 보임 (어느 줄도 결론 아님)",
+              "매출원가율은 직거래 손익 기준 → 대리점 할인 단가로 환산", "비대상은 실적 자료가 없어 금액 비교 못 함", g01_ref()],
+             table2=dict(열=["판관비 가정 (대리점에 드는 회사 비용)"] + [f"{c} 실질 공헌이익률" for c in cols4], 행=scen),
+             table3=t3)
 
 
 def p4_direct(cards) -> dict:
@@ -203,7 +259,7 @@ def p4_direct(cards) -> dict:
     order = ("대상", "G-01", "비대상", "직거래")
     rows = [["주문 전년비 2026H1 (합계)"] + [pct(yo[k]) for k in order],
             ["주문 단가 (직거래 대비, 월 중앙)", gap("대리점_대상") + " (G-01 포함)", "대상에 포함", gap("대리점_비대상"), "기준"],
-            ["매출총이익률 (추정)"] + [pct(gp[k], 1, False) for k in order],
+            ["매출총이익률 (직거래 단가 기준, 추정)"] + [pct(gp[k], 1, False) for k in order],
             ["30일 넘은 연체 ÷ 청구액 (금액)"] + [pct(od[k], 1, False) for k in order],
             ["계절 (2~3월 저점)", "6개월 흔들림 작음", "—", "—", "있음 (PL-01 등)"]]
     return P(4, "대리점 vs 직거래", "같은 제품을 파는 채널끼리 무엇이 다른가?", ["항목", "대상(G-01 제외)", "G-01", "비대상", "직거래"], rows,
@@ -211,7 +267,7 @@ def p4_direct(cards) -> dict:
               f"연체 금액 비율: 대상 {pct(od['대상'], 1, False)}, G-01 {pct(od['G-01'], 1, False)}, 비대상 {pct(od['비대상'], 1, False)} vs 직거래 {pct(od['직거래'], 1, False)} "
               "— 대리점 전체를 곳별로 보면 직거래와 차이가 확실하지 않음 (T3-6, 판단 보류)."],
              _ev(cards, "T3-1", "T3-2", "T3-6", "T2-1", "T2-2"),
-             ["단가 비교는 채널 단위 자료라 G-01을 따로 못 뺌", "직거래는 12곳, 큰 고객 영향 확인 필요 (T3-5)", "대리점 주문은 실적 표본", G01_NOTE])
+             ["단가 비교는 채널 단위 자료라 G-01을 따로 못 뺌", "직거래는 12곳, 큰 고객 영향 확인 필요 (T3-5)", "대리점 주문은 실적 표본", g01_ref()])
 
 
 def p5_eligible(cards) -> dict:
@@ -220,22 +276,22 @@ def p5_eligible(cards) -> dict:
     ym = {k: yoy_median(v) for k, v in g.items()}
     gp = {k: gpm(k, v)[0] for k, v in g.items()}
     m = {k: money(v) for k, v in g.items()}
+    rc = {k: real_cm(cards, k, v) for k, v in g.items()}
     rows = [["곳 수 (주문 있는 곳)"] + [f"{len(g[k])} ({ym[k][1]})" for k in order],
             ["주문 전년비 2026H1 (합계)"] + [pct(_yoy(_sum_orders(g[k], "2026H1"), _sum_orders(g[k], "2025H1"))) for k in order],
             ["주문 전년비 (곳별 중앙)"] + [pct(ym[k][0]) for k in order],
             ["장려율 (장려금 ÷ 실적)"] + [pct(m[k]["rate"], 2, False) if m[k] else "0.00%" for k in order],
-            ["매출총이익률 (추정)"] + [pct(gp[k], 1, False) for k in order],
-            ["장려금 후 이익률"] + [pct(m[k]["after"] if m[k] else gp[k], 1, False) for k in order],
+            ["매출총이익률 (직거래 단가 기준, 추정)"] + [pct(gp[k], 1, False) for k in order],
+            ["실질 공헌이익률 (판관비 전, 판 3)"] + [pct(rc[k]["cm"], 1, False) for k in order],
             ["30일 넘은 연체 ÷ 청구액 (곳별 중앙)"] + [pct(overdue_median(g[k]), 1, False) for k in order]]
     p = cards["T3-3"]["값"]["p"]
     return P(5, "장려금 대상 vs 비대상", "장려금을 받는 곳이 실적·주문·성장·이익에서 다른가? (장려금이 필요한가)",
              ["항목", "대상(G-01 제외)", "G-01", "비대상"], rows,
              [f"주문 전년비 곳별 중앙: 대상 {pct(ym['대상'][0])} vs 비대상 {pct(ym['비대상'][0])} — 차이는 크지만 비대상 {ym['비대상'][1]}곳이라 우연 확률 "
               f"{p:.2f} → 장려금이 주문을 지켜 준다고 말할 수 없음 (T3-3, 판단 보류).",
-              f"장려금 후 이익률: 대상 {pct(m['대상']['after'], 1, False)}, G-01 {pct(m['G-01']['after'], 1, False)}, 비대상 {pct(gp['비대상'], 1, False)} (장려금 없음, 추정).",
-              f"G-01 연체 비율 곳별 중앙 {pct(overdue_median(g['G-01']), 1, False)} — 대상 {pct(overdue_median(g['대상']), 1, False)}보다 높음 (3곳이라 시험 못 함)."],
+              f"실질 공헌이익률(판관비 전): 대상 {pct(rc['대상']['cm'], 1, False)} vs 비대상 {pct(rc['비대상']['cm'], 1, False)} — 비대상은 장려금이 없어 같은 매출에서 더 남김 (추정)."],
              _ev(cards, "T3-3", "T3-4", "T3-1", "T9-1"),
-             ["비대상 10곳(주문 있는 곳 7곳), G-01 3곳 → 근거 약함", "비대상은 장려금 실적 자료가 없어 주문만 비교", "선후 모름: 대상이라 큰지, 커서 대상인지", G01_NOTE])
+             ["비대상 10곳(주문 있는 곳 7곳), G-01 3곳 → 근거 약함", "비대상은 장려금 실적 자료가 없어 주문만 비교", "선후 모름: 대상이라 큰지, 커서 대상인지", g01_ref()])
 
 
 def p6_rate(cards) -> dict:
@@ -261,11 +317,11 @@ def p6_rate(cards) -> dict:
     lo, hi = rows[0][2].split(" ~ ")[0], rows[2][2].split(" ~ ")[1]
     return P(6, "지급률별 실적 성장", "장려율이 높은 곳이 더 크는가?",
              ["장려율 구간", "곳 수", "장려율 범위", "실적 2026H1", "주문 전년비 중앙", "실적 2분기÷1분기 중앙", "장려금 ÷ 매출총이익"], rows,
-             [f"장려율 높은 구간 vs 낮은 구간 주문 전년비 차 {pct(diff)}, 우연 확률 {p:.2f} → 구간 차이 확실하지 않음.",
-              f"달마다 보면 장려율과 다음 달 실적 증감의 상관 {t41['r']:+.3f} → 관측된 범위({lo} ~ {hi}) 안에서는 장려율을 올려도 실적이 늘지 않음 (T4-1, 가설).",
-              f"G-01은 장려율이 가장 높지만 주문 전년비 중앙 {pct(yo['G-01'])}, 장려금이 매출총이익의 {rows[3][6]}."],
+             [f"달마다 보면 장려율과 다음 달 실적 증감의 상관 {t41['r']:+.3f} → 관측된 범위({lo} ~ {hi}) 안에서는 장려율을 올려도 실적이 늘지 않음 (T4-1, 가설).",
+              "장려율이 높은 구간일수록 장려금이 매출총이익을 더 가져감 (표 맨 오른쪽 열).",
+              f"구간별 주문 전년비는 들쭉날쭉하고 높은·낮은 구간 차이는 우연 확률 {p:.2f} → 판단 보류 (차이로 읽지 말 것)."],
              _ev(cards, "T4-1", "T4-6", "T4-2", "T4-3"),
-             ["구간마다 12~13곳, G-01 3곳", "장려율 폭 좁음 → 크게 올렸을 때는 모름", G01_NOTE], table2=t2)
+             ["구간마다 12~13곳, G-01 3곳", "장려율 폭 좁음 → 크게 올렸을 때는 모름", g01_ref()], table2=t2)
 
 
 def p7_rate_by_agency(cards) -> dict:
@@ -301,34 +357,38 @@ def p7_rate_by_agency(cards) -> dict:
 
 
 def p8_product(cards) -> dict:
+    """2차 블라인드: 원가 분해 용어가 어려움(읽기 2점) → 본표는 '환율 → 장려금 부담' 중심, 분해는 표3(자세히)으로."""
     v11, v13, mk = cards["T1-1"]["값"], cards["T1-3"]["값"], cards["T5-1"]["값"]["market"]
     names = {r["product_id"]: r for r in da.T("product")}
-    rows = []
-    for p in da.carried():
-        c = v11[p]
-        rows.append([p, pct(v13["weights"][p], 0, False), pct(mk[p], 0), f"{pct(c['gpm0'], 1, False)} → {pct(c['gpm1'], 1, False)} ({pct(c['gpm1'] - c['gpm0'], 1)}p)",
-                     pct(c["mat_share"], 0, False), names[p].get("material_currency", ""),
-                     (pct(c["price"], 1) + "p" if abs(c["price"]) >= 0.0005 else "0.0%p") + (f" (환율 몫 {pct(c['fx_share'], 0, False)})" if "fx_share" in c else ""),
-                     pct(c["usage"], 1) + "p", pct(c["other"], 1) + "p"])
     sc = v13["scenarios"]
     s1, s10 = sc.get("0.01") or sc[0.01], sc.get("0.1") or sc[0.1]
     base = cards["T0-1"]["값"]["rebate_to_gp"]
     mix = cards["T5-3"]["값"]["mix"]
-    t2 = dict(열=["상황", "대리점 구성 이익률", "장려금 ÷ 매출총이익"],
-              행=[["지금 (G-01 포함, 경영진 화면)", "—", pct(base, 1, False)], ["환율 +1%", pct(s1["gpm"], 2, False), pct(s1["burden"], 1, False)],
-                  ["환율 +10%", pct(s10["gpm"], 2, False), pct(s10["burden"], 1, False)],
-                  ["대리점 구성 시장 성장 − 회사 구성 (연)", pct(mix, 2) + "p", "장려금으로 못 푸는 부분"]])
+    t2 = dict(열=["환율", "대리점 구성 매출총이익률", "장려금 ÷ 매출총이익 (G-01 포함)"],
+              행=[["지금", "—", pct(base, 1, False)], ["+1%", pct(s1["gpm"], 2, False), pct(s1["burden"], 1, False)],
+                  ["+10%", pct(s10["gpm"], 2, False), pct(s10["burden"], 1, False)]])
+    rows, t3 = [], []
+    for p in da.carried():
+        c = v11[p]
+        cur = names[p].get("material_currency", "")
+        rows.append([p, pct(v13["weights"][p], 0, False), pct(mk[p], 0), "달러 (환율 영향 받음)" if cur == "USD" else "원화",
+                     f"{pct(c['gpm0'], 1, False)} → {pct(c['gpm1'], 1, False)}"])
+        t3.append([p, pct(c["mat_share"], 0, False), (pct(c["price"], 1) + "p" if abs(c["price"]) >= 0.0005 else "0.0%p")
+                   + (f" (환율 몫 {pct(c['fx_share'], 0, False)})" if "fx_share" in c else ""), pct(c["usage"], 1) + "p", pct(c["other"], 1) + "p",
+                   pct(c["gpm1"] - c["gpm0"], 1) + "p"])
+    rows.append(["대리점 구성 전체", "100%", pct(cards["T3-1"]["값"]["market"], 2) + " (회사 구성보다 " + pct(mix, 2) + "p)", "—", "—"])
     p1 = v11["PL-01"]
-    return P(8, "취급 제품 구성 · 환율 위험", "대리점이 파는 제품 구성은 어떤가? 어느 제품이 장려금 부담을 키우나?",
-             ["제품", "대리점 주문 비중", "외부 시장 성장", "이익률 2024H1 → 2026H1", "주원료 ÷ 원가", "주원료 통화", "주원료 단가 영향", "사용량 영향", "기타 원가 영향"], rows,
-             [f"PL-01만 주원료가 달러: 이익률 {pct(p1['gpm0'], 1, False)} → {pct(p1['gpm1'], 1, False)} = 주원료 단가 {pct(p1['price'], 1)}p "
-              f"(환율 몫 약 {pct(p1['fx_share'], 0, False)}) + 사용량 {pct(p1['usage'], 1)}p + 기타 {pct(p1['other'], 1)}p.",
-              f"환율 +10%면 대리점 구성 이익률 {pct(s10['gpm'], 2, False)}, 장려금 ÷ 매출총이익 {pct(base, 1, False)} → {pct(s10['burden'], 1, False)} "
-              "— 장려율이 매출 정률로 고정이라 환율로 오른 원가가 그대로 장려금 부담이 됨.",
+    return P(8, "취급 제품 구성 · 환율 위험", "대리점이 파는 제품 구성은 어떤가? 환율이 장려금 부담을 얼마나 키우나?",
+             ["제품", "대리점 주문 비중", "외부 시장 성장 (연)", "주원료 값", "매출총이익률 2024H1 → 2026H1"], rows,
+             [f"환율이 10% 오르면 장려금 ÷ 매출총이익 {pct(base, 1, False)} → {pct(s10['burden'], 1, False)} — 장려율이 매출의 일정 비율이라 "
+              "환율로 오른 원가가 그대로 장려금 부담이 됨.",
+              f"원인은 PL-01 (대리점 주문의 {pct(v13['weights']['PL-01'], 0, False)}): 주원료를 달러로 사서 매출총이익률이 "
+              f"{pct(p1['gpm0'], 1, False)} → {pct(p1['gpm1'], 1, False)}. 주원료 값 상승이 {pct(p1['price'], 1)}p, 그중 약 {pct(p1['fx_share'], 0, False)}가 환율.",
               f"대리점 제품 구성의 시장 성장은 회사 구성보다 {pct(mix, 2)}p 느림 → 장려금으로 못 푸는 부분 (T5-3)."],
              _ev(cards, "T1-1", "T1-3", "T5-1", "T5-3", "T5-2"),
-             ["원가 기준 시점은 2024H1 (환율 기준월 2024-07, 다른 판은 2024H2부터)", "환율 효과는 '환율이 오른 만큼 주원료 단가가 오른다' 가정",
-              "기타 원가 구성은 현업 답 모름", "원가는 생산 투입 기록에서 계산하지만 생산 내용은 다루지 않음"], table2=t2)
+             ["원가 기준 시점은 2024H1 (환율 기준월 2024-07), 다른 판은 2024H2부터", "환율 효과는 '환율이 오른 만큼 주원료 값이 오른다' 가정",
+              "분해 합계와 이익률 변화는 반올림으로 0.1%p 다를 수 있음", "기타 원가 구성은 현업 답 모름", "원가는 생산 투입 기록에서 계산하지만 생산 내용은 다루지 않음"],
+             table2=t2, table3=dict(열=["제품 (자세히)", "주원료 ÷ 원가", "주원료 값 영향", "주원료 사용량 영향", "기타 원가 영향", "합계 (이익률 변화)"], 행=t3))
 
 
 PANELS = (p1_profile, p2_trend, p3_contribution, p4_direct, p5_eligible, p6_rate, p7_rate_by_agency, p8_product)
@@ -348,7 +408,7 @@ def blind(ps: list[dict]) -> list[dict]:
             i = t["열"].index("판정")
             return dict(열=[c for j, c in enumerate(t["열"]) if j != i], 행=[[c for j, c in enumerate(r) if j != i] for r in t["행"]])
         return t
-    return [dict(번호=p["번호"], 제목=p["제목"], 답하는질문=p["답하는질문"], 표=p["표"], 표2=strip(p["표2"]), 주의=p["주의"],
+    return [dict(번호=p["번호"], 제목=p["제목"], 답하는질문=p["답하는질문"], 표=p["표"], 표2=strip(p["표2"]), 표3=strip(p.get("표3")), 주의=p["주의"],
                  시험=[dict(코드=e["코드"], 질문=e["질문"], 확실성=e["확실성"]) for e in p["근거"]]) for p in ps]
 
 
