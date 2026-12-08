@@ -119,6 +119,25 @@ class IntegratedTest(unittest.TestCase):
         rfp = next(r for r in qd if "rfp_c201" in r["path"])
         self.assertEqual(rfp["agency_carried_products"], "PL-01")
 
+    def test_product_cost_month(self):
+        """⑬ 원가 구성: 원료 원가 합 = 생산 투입 × 적용 단가, 원가 합 = 손익, 외화 원료 분해가 단가 변동과 맞음 (정의 1.1)."""
+        pc = self.t["product_cost_month"]
+        cons = _raw("consumption")
+        self.assertAlmostEqual(sum(float(r["material_cost_krw"] or 0) for r in pc),
+                               sum(float(r["consumed_qty"]) * float(r["applied_unit_cost_krw"]) for r in cons), delta=len(pc))
+        self.assertEqual(_num(pc, "cogs_krw"), _num(_raw("income"), "cogs_krw"))
+        for r in pc:
+            if r["material_cost_krw"]:
+                self.assertEqual(int(r["material_cost_krw"]) + int(r["other_cost_krw"]), int(r["cogs_krw"]))
+        base = {r["product_id"]: float(r["applied_unit_cost_krw"]) for r in pc if r["ym"] == it.FX_BASE_YM}
+        usd = [r for r in pc if r["material_currency"] == "USD" and r["fx_impact_per_unit"]]
+        self.assertTrue(usd)
+        for r in usd:
+            total = float(r["applied_unit_cost_krw"]) - base[r["product_id"]]
+            parts = float(r["fx_impact_per_unit"]) + float(r["unit_price_impact_per_unit"]) + float(r["residual_per_unit"])
+            self.assertAlmostEqual(total, parts, delta=1)
+            self.assertLess(abs(float(r["residual_per_unit"])), 0.01 * float(r["applied_unit_cost_krw"]))   # 정의 1.1: 잔차 1% 미만
+
     def test_manifest_records_sources(self):
         m = json.loads((self.dir / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(set(m["sources"]), set(it.SRC))

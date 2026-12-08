@@ -50,6 +50,7 @@ SRC = {
     "category": "05_external/market/ext_category_growth.csv",
     "industry": "05_external/benchmark/ext_industry_benchmark.csv",
     "channel_bm": "05_external/benchmark/ext_channel_benchmark.csv",
+    "consumption": "01_corevia/production/production_material_consumption_cv.csv",
 }
 QUAL = Path(__file__).with_name("qual_sources.json")
 PRODUCTS = ("PL-01", "PL-02", "PL-03", "PL-04", "PL-05", "PL-06")
@@ -196,6 +197,69 @@ def material_fx_month(root: Path) -> list[dict]:
                         unit_price_fx=round(a["fx_amt"] / a["qty"], 4), fx_rate_applied=round(a["fxr"] / a["qty"], 4),
                         unit_price_krw=round(a["krw"] / a["qty"], 2), amount_krw=a["krw"],
                         market_usdkrw_avg=round(sum(fx[ym]) / len(fx[ym]), 2) if fx.get(ym) else None))
+    return out
+
+
+# ---------------------------------------------------------------- ⑬ 제품 × 월 원가 구성
+
+FX_BASE_YM, FX_BASE = "2024-07", 1320.0     # 원본 필수 계산 정의 1.1: Baseline 2024-07, 환율 1,320
+
+
+def product_cost_month(root: Path) -> list[dict]:
+    """손익 원가를 '주원료(생산 투입 기록 × 적용 단가)'와 '기타 원가'로 나눈다.
+    원본 정의: COGS는 production_material_consumption_cv.applied_unit_cost_krw 기준 (data_dictionary §3).
+    외화 원료는 필수 계산 정의 1.1로 단위당 환율 효과·단가 효과를 낸다 (실효환율 = 적용 단가 ÷ 외화 단가 → 잔차 0)."""
+    mat = {r["material_id"]: r for r in _rows(root, "material")}
+    carried = carried_products(root)
+    inc = {(r["product_id"], r["period_ym"]): r for r in _rows(root, "income")}
+    cons = defaultdict(lambda: dict(q=0.0, c=0.0, m=set()))
+    for r in _rows(root, "consumption"):
+        a = cons[(r["product_id"], r["consumption_date"][:7])]
+        q = float(r["consumed_qty"])
+        a["q"] += q
+        a["c"] += q * float(r["applied_unit_cost_krw"])
+        a["m"].add(r["material_id"])
+    pf = defaultdict(lambda: [0.0, 0.0])
+    for r in _rows(root, "purchase"):
+        k = (r["material_id"], r["purchase_date"][:7])
+        pf[k][0] += float(r["qty"]) * float(r["unit_price_fx"])
+        pf[k][1] += float(r["qty"])
+    fxm = defaultdict(list)
+    for r in _rows(root, "fx"):
+        fxm[r["date"][:7]].append(float(r["usdkrw_close"]))
+
+    def fxp(m, ym):
+        v = pf.get((m, ym))
+        return v[0] / v[1] if v and v[1] else None
+
+    base_unit = {}
+    for (p, ym), a in cons.items():
+        if ym == FX_BASE_YM and a["q"]:
+            base_unit[p] = a["c"] / a["q"]
+    out = []
+    for (p, ym) in sorted(inc):
+        i, a = inc[(p, ym)], cons.get((p, ym))
+        m = sorted(a["m"])[0] if a and a["m"] else None
+        cur = mat.get(m, {}).get("currency")
+        rev, cogs = int(i["revenue_krw"]), int(i["cogs_krw"])
+        mc = round(a["c"]) if a else None
+        unit = a["c"] / a["q"] if a and a["q"] else None
+        row = dict(product_id=p, ym=ym, agency_carried=p in carried, main_material_id=m, material_currency=cur,
+                   revenue_krw=rev, cogs_krw=cogs, material_cost_krw=mc, other_cost_krw=None if mc is None else cogs - mc,
+                   material_share_of_cogs=None if mc is None else round(mc / cogs, 4),
+                   material_to_revenue=None if mc is None else round(mc / rev, 4),
+                   consumed_qty=None if not a else round(a["q"], 2), applied_unit_cost_krw=None if unit is None else round(unit, 2),
+                   unit_price_fx=None, effective_fx=None, usdkrw_close_avg=round(sum(fxm[ym]) / len(fxm[ym]), 2) if fxm.get(ym) else None,
+                   fx_impact_per_unit=None, unit_price_impact_per_unit=None, residual_per_unit=None)
+        if cur == "USD" and unit is not None:
+            f, fb = fxp(m, ym), fxp(m, FX_BASE_YM)
+            if f and fb and p in base_unit:
+                eff = unit / f
+                row.update(unit_price_fx=round(f, 4), effective_fx=round(eff, 2),
+                           fx_impact_per_unit=round(f * (eff - FX_BASE), 2),
+                           unit_price_impact_per_unit=round((f - fb) * FX_BASE, 2),
+                           residual_per_unit=round(unit - base_unit[p] - f * (eff - FX_BASE) - (f - fb) * FX_BASE, 2))
+        out.append(row)
     return out
 
 
@@ -431,7 +495,7 @@ def constants(root: Path) -> list[dict]:
 TABLES = {"agency_month": agency_month, "channel_product_month": channel_product_month, "ar_item": ar_item,
           "constants": constants, "material_fx_month": material_fx_month, "product": product,
           "customer_month": customer_month, "seasonal_index": seasonal_index, "agency_profile": agency_profile,
-          "benchmark": benchmark, "qual_docs": qual_docs}
+          "benchmark": benchmark, "qual_docs": qual_docs, "product_cost_month": product_cost_month}
 
 
 def build(root: Optional[str] = None, out: Optional[Path] = None) -> dict:
