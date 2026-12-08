@@ -22,7 +22,7 @@ class DiagAgentTest(unittest.TestCase):
 
     def test_every_question_has_a_card(self):
         codes = [q["code"] for q in da.config()["questions"]]
-        self.assertEqual(set(self.c), set(codes))
+        self.assertEqual({k for k in self.c if not k.startswith("T9")}, set(codes))
         for c in self.out["카드"]:
             self.assertNotIn("계산 오류", c["현상"], c["코드"])
             for k in ("현상", "기준항목", "방향", "근거강도", "판정상태", "등급"):
@@ -103,6 +103,81 @@ class DiagAgentTest(unittest.TestCase):
         ctx = self.c["T3-2"]["맥락"]
         news = [x for x in ctx if x["확정"] == "미확정 보도"]
         self.assertTrue(all("판단 근거 아님" in x["쓰임"] for x in news))
+
+    # ------------------------------------------------------------ 발견 층 (T9)
+
+    def test_discovery_corrects_for_many_comparisons(self):
+        """여러 조합을 훑으면 우연히 튀는 것이 생김 → BH 보정. 사람 검토 전이라 최고 '가설'."""
+        d = self.out["발견"]
+        self.assertGreaterEqual(d["훑은조합"], 30)
+        t9 = [c for c in self.out["카드"] if c["코드"].startswith("T9")]
+        self.assertEqual(len(t9), d["후보"])
+        for c in t9:
+            self.assertIn(c["등급"], ("가설", "판단 보류"))
+            self.assertIn("자동 발견 — 사람 검토 전", c["원인후보"])
+            self.assertIn("보정 후", c["확실성"])
+            self.assertNotIn("G-01", c["현상"])
+            self.assertNotRegex(c["현상"], r"D-\d{3}")      # R13: 대리점별 값 안 보임
+            if c["값"]["q"] > da.J()["p_max"]:
+                self.assertEqual(c["등급"], "판단 보류")
+        if d["보정후남음"] == 0:
+            self.assertFalse(any(c["등급"] == "가설" for c in t9))
+
+    def test_bh_correction(self):
+        from w07 import diag_discover as dd
+        q = dd.bh([0.01, 0.04, 0.03, 0.5])
+        self.assertAlmostEqual(q[0], 0.04)
+        self.assertAlmostEqual(q[2], 0.04 * 4 / 3, places=6)
+        self.assertTrue(all(a >= b for a, b in zip(q, [0.01, 0.04, 0.03, 0.5])))
+
+    def test_discovery_uses_no_control_attributes(self):
+        from w07 import diag_discover as dd
+        names = " ".join(dd.attrs()) + " ".join(dd.metrics())
+        for w in ("관련자", "계좌", "승인", "그룹"):
+            self.assertNotIn(w, names)
+
+    # ------------------------------------------------------------ AI 해석 층
+
+    def test_interpret_template_passes_checks(self):
+        from w07 import diag_interpret as di
+        w = di.write(self.out)
+        self.assertTrue(w["check"]["ok"], w["check"]["problems"])
+        self.assertGreater(w["check"]["numbers"]["checked"], 10)
+        self.assertEqual(len(w["memo"]["by_item"]), len(da.config()["items"]))
+        self.assertTrue(any("대상 선정: 근거 없음" in x for x in w["memo"]["by_item"]))
+
+    def test_interpret_check_catches_errors(self):
+        from w07 import diag_interpret as di
+        f = di.facts(self.out)
+        hold = next(c["코드"] for c in self.out["카드"] if c["등급"] == "판단 보류")
+        bad = dict(headline=["장려금 ÷ 매출총이익 71.2%입니다. [T0-1]", f"결론입니다. [{hold}]"],
+                   by_item=["대상 선정: 대상을 줄입니다. [T0-9]"], watch=["횡령 정황 [T0-1]"], new_findings=[], next=[])
+        p = " ".join(di.check(bad, f)["problems"])
+        for w in ("71.2%", hold, "T0-9", "횡령"):
+            self.assertIn(w, p)
+
+    def test_interpret_ai_answer_falls_back_when_invalid(self):
+        """AI가 카드에 없는 숫자를 쓰면 규칙 문장으로 대신 (저장도 안 함)."""
+        from w07 import ai, config, diag_interpret as di
+        fake = dict(headline=["장려금이 이익의 99.9%를 먹습니다. [T0-1]"], by_item=["수익성 상한: 조건 추가 [T0-3]"],
+                    watch=[], new_findings=[], next=[])
+        with mock.patch.object(config, "AI_MODE", "gemini"), mock.patch.object(ai, "_call", return_value=fake), \
+                mock.patch.object(config, "AI_CACHE_DIR", config.AI_CACHE_DIR / "_test_never"):
+            w = di.write(self.out)
+        self.assertIn("검증에 떨어짐", w["note"])
+        self.assertEqual(w["source"], "규칙 문장(AI 없이)")
+        self.assertFalse((config.AI_CACHE_DIR / "_test_never").exists())
+
+    def test_interpret_ai_answer_kept_when_valid(self):
+        from w07 import ai, config, diag_interpret as di
+        import tempfile
+        from pathlib import Path
+        good = di.template(di.facts(self.out))
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(config, "AI_MODE", "gemini"), \
+                mock.patch.object(ai, "_call", return_value=good), mock.patch.object(config, "AI_CACHE_DIR", Path(t)):
+            w = di.write(self.out)
+            self.assertEqual(w["source"], "Gemini")
+            self.assertEqual(len(list(Path(t).glob("*.json"))), 1)
 
 
 if __name__ == "__main__":

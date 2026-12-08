@@ -917,27 +917,41 @@ def card(q: dict) -> dict:
                 맥락=qual_context(q), 값=r["values"], 출처=r["sources"] or ["통합표"])
 
 
-def run(codes: Optional[list[str]] = None) -> dict:
+def run(codes: Optional[list[str]] = None, discover: bool = True) -> dict:
+    """질문 카드(T0~T8) + 발견 층(T9, 질문 밖 자동 훑기)."""
     qs = [q for q in config()["questions"] if not codes or q["code"] in codes]
     cards = [card(q) for q in qs]
+    found = None
+    if discover and not codes:
+        from . import diag_discover
+        found = diag_discover.discover()
+        cards += found["카드"]
     by_item = defaultdict(list)
     for c in cards:
         for it in c["기준항목"]:
             if c["등급"] in ("확정", "가설"):
                 by_item[it].append(dict(코드=c["코드"], 방향=c["방향"], 등급=c["등급"], 근거강도=c["근거강도"]))
     return dict(카드=cards, 기준항목별=dict(by_item), 현업질문=config()["field_questions"],
+                발견={k: v for k, v in found.items() if k != "카드"} if found else None,
                 판정기준=config()["judge"], 등급수={g: sum(c["등급"] == g for c in cards) for g in ("확정", "가설", "판단 보류", "현업 질문", "참고")},
                 원칙="AI는 추천, 결정은 권한 있는 사람(M1~M4). 정황은 부정 판단이 아님(M6). 통제 항목 없음.")
 
 
-def report_md(out: Optional[dict] = None) -> str:
-    """엔진 출력 → 경영진용 결과 문서 (docs/진단에이전트_결과_*.md)."""
+def report_md(out: Optional[dict] = None, interp: Optional[dict] = None) -> str:
+    """엔진 출력 → 경영진용 결과 문서 (docs/진단에이전트_결과_*.md). interp = diag_interpret.write() 결과."""
     out = out or run()
     L = ["# 진단 에이전트 결과 (엔진 출력, 자동 생성)", "",
          "> `python -m w07.diag_agent --md <파일>`로 다시 만든다. 손으로 고치지 않는다.",
          "> 판정 기준은 모두 **승인 전 예시값**(M1). AI는 추천, 결정은 권한 있는 사람(M1~M4). 정황은 부정 판단이 아님(M6). 통제 항목 없음.",
-         "", "등급 수: " + ", ".join(f"{k} {v}" for k, v in out["등급수"].items()), "",
-         "## 기준 항목별 (기준 설계 에이전트 입력 — 확정·가설만)", "", "| 기준 항목 | 질문 · 등급 · 근거 강도 · 방향 |", "|---|---|"]
+         "", "등급 수: " + ", ".join(f"{k} {v}" for k, v in out["등급수"].items()), ""]
+    if interp:
+        L += [f"## AI 해석 ({interp['source']} · 숫자 대조 {interp['check']['numbers']['checked']}개 "
+              f"{'통과' if interp['check']['ok'] else '실패'})", "",
+              "> 카드만 읽고 쓴 글. 숫자는 카드에 있는 값만, 줄마다 근거 카드 코드. 등급은 바꾸지 않음." +
+              (f" {interp['note']}" if interp["note"] else ""), ""]
+        for title, lines in interp["sections"]:
+            L += [f"**{title}**", ""] + [f"- {x}" for x in lines] + [""]
+    L += ["## 기준 항목별 (기준 설계 에이전트 입력 — 확정·가설만)", "", "| 기준 항목 | 질문 · 등급 · 근거 강도 · 방향 |", "|---|---|"]
     for it in config()["items"]:
         xs = out["기준항목별"].get(it, [])
         L.append(f"| {it} | " + (" <br> ".join(f"{x['코드']} {x['등급']}·{x['근거강도']} — {x['방향']}" for x in xs) or "—") + " |")
@@ -950,7 +964,9 @@ def report_md(out: Optional[dict] = None) -> str:
         if c["주제"] != cur:
             cur = c["주제"]
             L += ["", f"## {c['코드'][:2]}. {cur}", ""]
-        L += [f"### {c['코드']} {c['질문']}",
+            if c["코드"].startswith("T9") and out.get("발견"):
+                L += [f"> {out['발견']['설명']} 후보 {out['발견']['후보']}개, 보정 뒤 남음 {out['발견']['보정후남음']}개.", ""]
+        L += [f"### {c['코드']} {c['질문']}" + (f" (기존 질문 {c['겹침']}과 겹침)" if c.get("겹침") else ""),
               f"- **등급 {c['등급']} · 근거 강도 {c['근거강도']}**" + (f" ({', '.join(c['강도이유'])})" if c["강도이유"] else "")
               + f" · 범위 {c['범위']} · 우선 {c['우선']}",
               f"- 현상: {c['현상']}",
@@ -969,7 +985,8 @@ if __name__ == "__main__":  # pragma: no cover
     import sys
     out = run()
     if len(sys.argv) > 2 and sys.argv[1] == "--md":
-        Path(sys.argv[2]).write_text(report_md(out), encoding="utf-8")
+        from . import diag_interpret
+        Path(sys.argv[2]).write_text(report_md(out, diag_interpret.write(out)), encoding="utf-8")
         print("→", sys.argv[2])
     else:
         for c in out["카드"]:
