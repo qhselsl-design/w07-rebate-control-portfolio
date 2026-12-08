@@ -167,11 +167,14 @@ SYSTEM_BLIND = SYSTEM.replace(
     "(예: 진단 반영 최소 변경, 성장에 돈을 옮기기, 할인까지 묶어 부담 줄이기)", "")
 
 
-def check(cands: list[dict], cards: dict, blind: bool = False) -> dict:
+def check(cands: list[dict], cards: dict, blind: bool = False, final: bool = True) -> dict:
+    """final=False: 반복 중 '계산' 차례 — 후보 수·추천 규칙은 끝낼 때만 봄."""
     problems = []
-    if not 3 <= len(cands) <= 5:
+    if final and not 3 <= len(cands) <= 5:
         problems.append(f"후보 수 {len(cands)}개 (3~5개)")
-    if sum(bool(c.get("추천")) for c in cands) != 1:
+    if not final and not 1 <= len(cands) <= 6:
+        problems.append(f"한 번에 계산할 후보 {len(cands)}개 (1~6개)")
+    if final and sum(bool(c.get("추천")) for c in cands) != 1:
         problems.append("추천이 하나가 아님")
     seen = set()
     for c in cands:
@@ -246,22 +249,170 @@ def propose(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Cal
     return dict(후보=cands, source=source, note=note, check=check(cands, cards), inputs=f)
 
 
+# ---------------------------------------------------------------- 에이전트 반복 고리 (12/08, 사용자: 후보 에이전트를 진짜 에이전트로)
+# AI가 도구(계산·카드 보기)를 부르고 결과를 보며 후보를 고치다가 스스로 끝낸다. 숫자는 계산 엔진, 검증은 매 차례.
+# 끝낼 조건: 최종 후보 모두 검증 통과 + 모두 한 번 이상 계산한 것 + 추천안이 제약(현행보다 총 혜택↓·실질 공헌이익↑)을 지킴.
+
+MAX_TURNS, MAX_CALC = 8, 4
+HARD = (("총 혜택이 현행보다 큼", lambda z, cur: z["total_benefit"] >= cur["total_benefit"]),
+        ("실질 공헌이익이 현행보다 작음", lambda z, cur: z["real_cm"] <= cur["real_cm"]))
+
+AGENT_RULES = """
+[에이전트 방식] 한 번에 답하지 말고 도구를 쓰며 여러 차례에 걸쳐 후보를 다듬습니다. 차례마다 JSON 하나로 답합니다:
+{"생각": 이번 차례에 무엇을 왜 하는지, "행동": "계산" | "카드" | "끝", "후보": [...] (계산·끝일 때), "코드": [...] (카드일 때)}
+- 계산: 후보 1~6개를 계산 엔진에 보냅니다. 다음 차례에 후보마다 할인 전 이익 기준 몫·평균 장려율·총 혜택 ÷ 매출총이익·실질 공헌이익률·연 절감·성장 가산 곳 수·보류 곳 수와 제약 위반·점검을 받습니다.
+- 카드: 진단 카드 코드(최대 5개)의 자세한 값을 받습니다.
+- 끝: 최종 후보 3~5개와 추천 하나. 최종 후보는 모두 이미 계산해 본 것(같은 값)이어야 합니다.
+제약: 추천 후보는 총 혜택 ÷ 매출총이익이 현행보다 낮고 실질 공헌이익률이 현행보다 높아야 합니다. 점검(몫 기준점 밖 등)은 이유를 대면 남겨도 됩니다.
+계산은 최대 {calc}번, 차례는 최대 {turns}번입니다. 계산 결과를 보고 고칠 것이 없으면 일찍 끝내도 됩니다. 이유에는 여전히 숫자를 쓰지 않습니다."""
+
+AGENT_SCHEMA = {"type": "object", "properties": {
+    "생각": {"type": "string"}, "행동": {"type": "string", "enum": ["계산", "카드", "끝"]},
+    "후보": SCHEMA["properties"]["후보"], "코드": {"type": "array", "items": {"type": "string"}}}, "required": ["생각", "행동"]}
+
+
+def agent_system(blind: bool = False) -> str:
+    return (SYSTEM_BLIND if blind else SYSTEM) + AGENT_RULES.replace("{calc}", str(MAX_CALC)).replace("{turns}", str(MAX_TURNS))
+
+
+def _sig(c: dict) -> str:
+    return json.dumps([c.get(k) for k in BLOCKS], sort_keys=True, ensure_ascii=False)
+
+
+def share_band() -> tuple[float, float]:
+    """몫 기준점: 반기별 '지금 장려율일 때 장려금 ÷ 매출총이익'의 범위 (원가 상승 전 ~ 지금)."""
+    hs = [h["fixed_rebate_to_gp"] for h in policy.diagnosis()["burden"]["halves"]]
+    return min(hs), max(hs)
+
+
+def evaluate(cands: list[dict], x: dict) -> dict:
+    """도구 '계산': 후보들을 계산 엔진으로 — 현행과 같은 정의. AI에 돌려줄 짧은 결과 + 화면용 원래 줄."""
+    rows = ca.measure(x, [(dict(key="현행", name="현행"), policy.Policy(current=True, label="현행"))]
+                      + [(dict(key=c.get("이름", "?"), name=c.get("이름", "?"), recommend=bool(c.get("추천"))), policy_of(c, x)) for c in cands])
+    cur, lo, hi = rows[0], *share_band()
+    out = []
+    for c, z in zip(cands, rows[1:]):
+        z["주의"] = [m for m, bad in HARD if bad(z, cur)]
+        z["점검"] = [] if z["equiv_share"] is None or lo - 1e-9 <= z["equiv_share"] <= hi + 1e-9 else ["몫 기준점 밖 (할인 전 기준)"]
+        out.append(dict(이름=z["name"], 할인전_기준_몫=da.pct(z["equiv_share"], 1, False) if z["equiv_share"] else "—",
+                        평균_장려율=da.pct(z["avg_rate"], 2, False), 총혜택_매출총이익=da.pct(z["total_benefit"], 1, False),
+                        실질_공헌이익률=da.pct(z["real_cm"], 1, False), 연_절감=da.won(z["annual_saving"]), 성장가산_곳=z["bonus_n"],
+                        보류_곳=z["june_hold_n"], 제약_위반=z["주의"], 점검=z["점검"]))
+    now = dict(평균_장려율=da.pct(cur["avg_rate"], 2, False), 총혜택_매출총이익=da.pct(cur["total_benefit"], 1, False),
+               실질_공헌이익률=da.pct(cur["real_cm"], 1, False), 몫_기준점=f"{da.pct(lo, 1, False)} ~ {da.pct(hi, 1, False)}")
+    return dict(현행=now, 후보=out, rows=rows)
+
+
+def card_view(cards: dict, codes: list[str]) -> list[dict]:
+    """도구 '카드 보기'."""
+    return [dict(코드=k, 등급=cards[k]["등급"], 현상=cards[k]["현상"], 확실성=cards[k]["확실성"], 값=json.dumps(cards[k]["값"], ensure_ascii=False, default=str)[:400])
+            if k in cards else dict(코드=k, 없음=True) for k in codes[:5]]
+
+
+def _gemini_caller() -> Callable[..., Any]:
+    """Gemini 차례 호출 — 차례마다 입력 전체(지금까지 기록 포함)로 저장해 다시 돌리면 같은 답 (재현)."""
+    from . import verify
+    model = f"Gemini {config.GEMINI_MODEL}"
+
+    def call(system, prompt, schema):
+        path = config.AI_CACHE_DIR / f"{verify.cache_key('후보 에이전트 차례', dict(p=prompt, s=system, v=PROMPT_VERSION), model)}.json"
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8"))["answer"]
+        got = ai._call(system, prompt, schema)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"kind": "후보 에이전트 차례", "answer": got}, ensure_ascii=False, indent=1), encoding="utf-8")
+        return got
+    return call
+
+
+def rule_agent(cards: dict, x: dict) -> dict:
+    """AI 없이: 규칙 후보를 계산 → 제약을 어긴 추천안은 몫을 0.05씩 낮춰 다시 계산 (최대 3번) → 끝."""
+    cands, log = template(cards), []
+    for n in range(1, 4):
+        ev = evaluate(cands, x)
+        log.append(dict(차례=n, 생각="후보를 계산 엔진에 보냄" if n == 1 else "제약을 어긴 추천안의 몫을 낮춰 다시 계산", 행동="계산",
+                        결과=f"{len(cands)}개 계산 · 제약 위반 {sum(bool(o['제약_위반']) for o in ev['후보'])}개"))
+        rec = next(c for c in cands if c.get("추천"))
+        bad = next(o for o in ev["후보"] if o["이름"] == rec["이름"])["제약_위반"]
+        if not bad:
+            break
+        rec["기본율"]["몫"] = round(max(0.40, rec["기본율"].get("몫", policy.SHARE) - 0.05), 3)
+    log.append(dict(차례=len(log) + 1, 생각="추천안이 제약을 지킴 → 끝", 행동="끝", 결과=f"최종 {len(cands)}개"))
+    return dict(후보=cands, rows=evaluate(cands, x)["rows"][1:], 기록=log)
+
+
+def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Callable[..., Any]] = None, blind: bool = False) -> dict:
+    """후보 에이전트. call: (system, prompt, schema) → dict 한 차례 (테스트·블라인드). 없으면 Gemini 모드면 Gemini, 아니면 규칙 에이전트."""
+    x = ca.inputs(cards)
+    if call is None and config.AI_MODE == "gemini":
+        call = _gemini_caller()
+    if call is None:
+        r = rule_agent(cards, x)
+        return dict(r, source="규칙 에이전트(AI 없이)", note="", check=check(r["후보"], cards, blind))
+    f, sysmsg = facts(cards, panels, blind), agent_system(blind)
+    hist, log, seen, ncalc, note = [], [], {}, 0, ""
+    final = None
+    for turn in range(1, MAX_TURNS + 1):
+        prompt = json.dumps(dict(진단=f, 지금까지=hist, 남은_계산=MAX_CALC - ncalc, 남은_차례=MAX_TURNS - turn + 1), ensure_ascii=False, default=str)
+        try:
+            got = call(sysmsg, prompt, AGENT_SCHEMA)
+        except Exception as e:  # noqa: BLE001
+            note = f"AI 호출 실패({type(e).__name__}, {turn}차례)"
+            break
+        act, cands = got.get("행동"), list(got.get("후보") or [])
+        if act == "계산":
+            ck = check(cands, cards, blind, final=False)
+            if ncalc >= MAX_CALC:
+                obs = dict(거절="계산 횟수를 다 씀 — 끝을 내세요")
+            elif not ck["ok"]:
+                obs = dict(검증_문제=ck["problems"])
+            else:
+                ncalc += 1
+                ev = evaluate(cands, x)
+                for c, z in zip(cands, ev["rows"][1:]):
+                    seen[_sig(c)] = z
+                obs = {k: v for k, v in ev.items() if k != "rows"}
+            res = f"{len(cands)}개 " + ("계산" if "후보" in obs else "거절: " + "; ".join(obs.get("검증_문제", [obs.get("거절", "")]))[:120])
+            if "후보" in obs:
+                res += " · " + " / ".join(f"{o['이름']}: 총 혜택 {o['총혜택_매출총이익']}, 공헌 {o['실질_공헌이익률']}, 몫 {o['할인전_기준_몫']}"
+                                           + (" ⚠" + ",".join(o["제약_위반"]) if o["제약_위반"] else "") for o in obs["후보"])
+        elif act == "카드":
+            obs, res = dict(카드=card_view(cards, list(got.get("코드") or []))), "카드 " + ", ".join((got.get("코드") or [])[:5])
+        elif act == "끝":
+            ck = check(cands, cards, blind)
+            miss = [c.get("이름", "?") for c in cands if _sig(c) not in seen]
+            rec = [c for c in cands if c.get("추천")]
+            viol = seen[_sig(rec[0])]["주의"] if len(rec) == 1 and _sig(rec[0]) in seen else []
+            probs = ck["problems"] + [f"계산 안 해 본 후보: {', '.join(miss)}"] * bool(miss) + [f"추천안 제약 위반: {', '.join(viol)}"] * bool(viol)
+            if not probs:
+                final, res = cands, f"끝 — 최종 {len(cands)}개"
+                log.append(dict(차례=turn, 생각=got.get("생각", ""), 행동=act, 결과=res))
+                break
+            obs, res = dict(끝_거절=probs), "끝 거절: " + "; ".join(probs)[:160]
+        else:
+            obs, res = dict(오류="행동은 계산·카드·끝 중 하나"), "알 수 없는 행동"
+        log.append(dict(차례=turn, 생각=got.get("생각", ""), 행동=act, 결과=res))
+        hist.append(dict(차례=turn, 생각=got.get("생각", ""), 행동=act, 보낸_후보=cands if act != "카드" else None, 결과=obs))
+    if final is None:
+        r = rule_agent(cards, x)
+        return dict(r, source="규칙 에이전트(AI 없이)", note=(note or f"AI가 {MAX_TURNS}차례 안에 끝내지 못함") + " → 규칙 에이전트로 대신",
+                    check=check(r["후보"], cards, blind), AI기록=log)
+    rows = [seen[_sig(c)] | dict(recommend=bool(c.get("추천"))) for c in final]
+    return dict(후보=final, rows=rows, 기록=log, source="AI 에이전트", note=note,
+                check=check(final, cards, blind))
+
+
 def run(cards: Optional[dict] = None, call: Optional[Callable[..., Any]] = None) -> dict:
     from . import diag_panels
     cards = cards or {c["코드"]: c for c in da.run(discover=False)["카드"]}
     ps = diag_panels.panels(cards)
-    pr = propose(cards, ps, call)
+    pr = agent(cards, ps, call)
     x = ca.inputs(cards)
-    opts = [(dict(key="현행", name="재량 지급"), policy.Policy(current=True, label="현행")),
-            (dict(key="C안", name="C안 원문"), policy.Policy(label="C안 원문"))]
-    opts += [(dict(key=c["이름"].split(".")[0], name=c["이름"], recommend=bool(c.get("추천"))), policy_of(c, x)) for c in pr["후보"]]
-    rows = ca.measure(x, opts)
-    cur = rows[0]
-    for z in rows[2:]:                                     # 계산 뒤 점검: 현행보다 나빠지는 후보는 주의
-        z["주의"] = [m for m, bad in (("총 혜택이 현행보다 큼", z["total_benefit"] > cur["total_benefit"]),
-                                    ("실질 공헌이익이 현행보다 작음", z["real_cm"] < cur["real_cm"])) if bad]
+    base = ca.measure(x, [(dict(key="현행", name="재량 지급"), policy.Policy(current=True, label="현행")),
+                          (dict(key="C안", name="C안 원문"), policy.Policy(label="C안 원문"))])
+    rows = base + pr["rows"]                                # 후보 줄은 에이전트가 계산 도구로 본 그 숫자
     return dict(제안=pr, 결과=rows, 입력=x, 카드=cards,
-                원칙="AI는 진단을 읽어 후보를 조각 조합으로 제안·추천할 뿐, 숫자는 계산 엔진, 확정은 경영진(M1). G-01은 정황, 소명 필요(M6).")
+                원칙="AI는 진단을 읽고 계산 도구를 써 가며 후보를 조각 조합으로 제안·추천할 뿐, 숫자는 계산 엔진, 확정은 경영진(M1). G-01은 정황, 소명 필요(M6).")
 
 
 # ---------------------------------------------------------------- 화면 판 (진단 화면과 같은 모양)
@@ -300,7 +451,8 @@ def panels(r: dict) -> list[dict]:
           da.pct(z["equiv_share"], 1, False) if z["equiv_share"] is not None else "—",
           da.pct(z["avg_rate"], 2, False), da.pct(z["burden"], 1, False), da.pct(z["total_benefit"], 1, False), da.pct(z["real_cm"], 1, False),
           "—" if z["current"] else won(z["annual_saving"]), "—" if z["current"] else f"{won(z['bonus'])} ({z['bonus_n']}곳)",
-          f"{won(z['june_hold'])} ({z['june_hold_n']}곳)", ", ".join(z.get("주의", [])) or ("기준" if z["current"] or z["key"] == "C안" else "문제 없음")]
+          f"{won(z['june_hold'])} ({z['june_hold_n']}곳)",
+          ", ".join(z.get("주의", []) + z.get("점검", [])) or ("기준" if z["current"] or z["key"] == "C안" else "문제 없음")]
          for z in rows]
     rz = next(z for z in rows if z.get("recommend"))
     ps.append(dict(번호=3, 종류="기준", 제목="후보별 결과 (계산 엔진)", 답하는질문="각 후보를 C안과 같은 계산으로 돌리면?",
@@ -309,6 +461,13 @@ def panels(r: dict) -> list[dict]:
                          f"성장 가산 {rz['bonus_n']}곳.",
                          "숫자는 모두 w07.policy 계산 — AI가 쓴 숫자 없음. 연 절감 = 반기 × 2, 실적 반응 없음 가정."],
                    주의=["보류는 지급 시점 이동이라 절감이 아님", "G-01은 정황이며 부정 판단 아님, 소명 필요(M6)"]))
+    lg = pr.get("기록") or []
+    ps.append(dict(번호=4, 종류="기준", 제목="에이전트가 일한 기록", 답하는질문="무엇을 계산해 보고 왜 고쳤나? (차례마다)",
+                   표=dict(열=["차례", "행동", "생각", "결과"], 행=[[str(g["차례"]), g["행동"], g["생각"], g["결과"]] for g in lg]), 표2=None, 표3=None, 그래프=None,
+                   근거=[], 핵심=[f"{len(lg)}차례 · 계산 {sum(g['행동'] == '계산' for g in lg)}번 · 카드 보기 {sum(g['행동'] == '카드' for g in lg)}번 — "
+                                 f"작성: {pr['source']}" + (f" ({pr['note']})" if pr.get("note") else "")],
+                   주의=["끝낼 조건: 최종 후보 모두 검증 통과 · 모두 계산해 본 것 · 추천안이 현행보다 총 혜택↓ 실질 공헌이익↑",
+                         f"계산 최대 {MAX_CALC}번, 차례 최대 {MAX_TURNS}번 · Gemini 모드는 차례마다 답을 저장해 다시 돌리면 같은 결과"]))
     return ps
 
 
@@ -323,7 +482,43 @@ def write(out_dir: Optional[Path] = None, day: Optional[str] = None, call=None) 
     return dict(file=path, result=r)
 
 
+class _NeedTurn(BaseException):
+    """한 차례씩 진행(step)할 때: 저장된 답을 다 쓰면 다음 차례 입력을 들고 멈춤 (에이전트의 예외 처리에 안 걸리게 BaseException)."""
+    def __init__(self, prompt: str):
+        self.prompt = prompt
+
+
+def step(state_path: Path, answer_path: Optional[Path] = None, blind: bool = True) -> dict:
+    """밖의 AI(블라인드 시험 에이전트 등)가 한 차례씩 답하게 함. 답을 쌓아 처음부터 다시 돌리므로 결과는 항상 같음(재현)."""
+    from . import diag_panels
+    st = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else dict(answers=[])
+    if answer_path:
+        st["answers"].append(json.loads(answer_path.read_text(encoding="utf-8")))
+    ans, i = st["answers"], [0]
+
+    def call(system, prompt, schema):
+        if i[0] < len(ans):
+            i[0] += 1
+            return ans[i[0] - 1]
+        raise _NeedTurn(prompt)
+    cards = {c["코드"]: c for c in da.run(discover=False)["카드"]}
+    try:
+        r = agent(cards, diag_panels.panels(cards), call, blind=blind)
+        out = dict(끝=True, source=r["source"], note=r.get("note", ""), 기록=r["기록"], 후보=r["후보"])
+    except _NeedTurn as e:
+        p = json.loads(e.prompt)
+        out = dict(끝=False, 차례=len(ans) + 1, 남은_계산=p["남은_계산"], 남은_차례=p["남은_차례"],
+                   직전_결과=p["지금까지"][-1]["결과"] if p["지금까지"] else "첫 차례 — 지시문과 진단 입력을 보고 시작")
+    st["last"] = out
+    state_path.write_text(json.dumps(st, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    return out
+
+
 if __name__ == "__main__":  # pragma: no cover
     import sys
+    if len(sys.argv) > 2 and sys.argv[1] == "step":      # python -m w07.criteria_candidates step 상태.json [답.json]
+        o = step(Path(sys.argv[2]), Path(sys.argv[3]) if len(sys.argv) > 3 else None)
+        print(json.dumps(o, ensure_ascii=False, indent=1, default=str))
+        sys.exit(0)
     w = write(Path(sys.argv[1]) if len(sys.argv) > 1 else None)
     print("화면 →", w["file"], "· 후보 작성:", w["result"]["제안"]["source"], w["result"]["제안"]["note"])
