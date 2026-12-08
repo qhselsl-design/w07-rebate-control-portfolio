@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional
 from . import ai, config, policy
 from . import criteria_agent as ca, diag_agent as da
 
-PROMPT_VERSION = "k1-20261208"
+PROMPT_VERSION = "k2-20261208"
 BANNED = ("승인자", "계좌", "관련자", "인계 누락", "부정행위", "횡령", "착복", "조작했")
 GRADE_OK = ("확정", "가설")
 
@@ -52,8 +52,8 @@ BLOCKS: dict[str, dict] = {
         카드=["T6-1", "T6-2", "T6-3"]),
 }
 HOW = {"이익 연동": "c", "할인 반영 이익 연동": "net", "총 혜택 연동": "total"}
-NOT_BLOCKS = [("장려율 구간 차등", "T4-1·T4-4: 장려율을 올려도 실적이 늘지 않고 몰림은 실적 몰림 그대로 → 조각으로 두지 않음"),
-              ("제품 가중", "T5-1 확정이나 정산 실적에 제품 구분이 없어 적용할 자료 없음 → 자료가 생기면 조각 추가"),
+NOT_BLOCKS = [("장려율 구간 차등", "장려율을 올려도 실적이 늘지 않고, 장려금 몰림은 실적 몰림 그대로 → 조각으로 두지 않음"),
+              ("제품 가중", "제품별 시장 성장 차이는 확실하나 정산 실적에 제품 구분이 없어 적용할 자료 없음 → 자료가 생기면 조각 추가"),
               ("대상 선정", "근거가 모두 판단 보류·현업 질문 → 지금 대상 40곳 그대로")]
 
 
@@ -260,10 +260,11 @@ HARD = (("총 혜택이 현행보다 큼", lambda z, cur: z["total_benefit"] >= 
 AGENT_RULES = """
 [에이전트 방식] 한 번에 답하지 말고 도구를 쓰며 여러 차례에 걸쳐 후보를 다듬습니다. 차례마다 JSON 하나로 답합니다:
 {"생각": 이번 차례에 무엇을 왜 하는지, "행동": "계산" | "카드" | "끝", "후보": [...] (계산·끝일 때), "코드": [...] (카드일 때)}
-- 계산: 후보 1~6개를 계산 엔진에 보냅니다. 다음 차례에 후보마다 할인 전 이익 기준 몫·평균 장려율·총 혜택 ÷ 매출총이익·실질 공헌이익률·연 절감·성장 가산 곳 수·보류 곳 수와 제약 위반·점검을 받습니다.
+- 계산: 후보 1~6개를 계산 엔진에 보냅니다. 다음 차례에 후보마다 할인 전 이익 기준 몫·평균 장려율·총 혜택 ÷ 매출총이익·실질 공헌이익률·연 절감·성장 가산 곳 수·보류 곳 수와 제약 위반·참고를 받습니다.
 - 카드: 진단 카드 코드(최대 5개)의 자세한 값을 받습니다.
 - 끝: 최종 후보 3~5개와 추천 하나. 최종 후보는 모두 이미 계산해 본 것(같은 값)이어야 합니다.
-제약: 추천 후보는 총 혜택 ÷ 매출총이익이 현행보다 낮고 실질 공헌이익률이 현행보다 높아야 합니다. 점검(몫 기준점 밖 등)은 이유를 대면 남겨도 됩니다.
+제약: 추천 후보는 총 혜택 ÷ 매출총이익이 현행보다 낮고 실질 공헌이익률이 현행보다 높아야 합니다.
+참고(몫이 과거 범위보다 낮음·높음)는 판단 재료일 뿐 고칠 대상이 아닙니다. 몫 크기는 경영진이 고르므로, 몫이 서로 다른 후보(과거 범위 안과 그보다 낮은 것)를 함께 내고 각각의 장단을 이유에 씁니다.
 계산은 최대 {calc}번, 차례는 최대 {turns}번입니다. 계산 결과를 보고 고칠 것이 없으면 일찍 끝내도 됩니다. 이유에는 여전히 숫자를 쓰지 않습니다."""
 
 AGENT_SCHEMA = {"type": "object", "properties": {
@@ -293,11 +294,13 @@ def evaluate(cands: list[dict], x: dict) -> dict:
     out = []
     for c, z in zip(cands, rows[1:]):
         z["주의"] = [m for m, bad in HARD if bad(z, cur)]
-        z["점검"] = [] if z["equiv_share"] is None or lo - 1e-9 <= z["equiv_share"] <= hi + 1e-9 else ["몫 기준점 밖 (할인 전 기준)"]
+        es = z["equiv_share"]                         # 12/08 사용자: 경고가 아니라 정보 — 몫 크기는 경영진이 고름
+        z["참고"] = ([] if es is None or lo - 1e-9 <= es <= hi + 1e-9
+                    else [f"몫이 과거 범위보다 {'낮음' if es < lo else '높음'} (원가 상승 전 {da.pct(lo, 1, False)} ~ 지금 {da.pct(hi, 1, False)})"])
         out.append(dict(이름=z["name"], 할인전_기준_몫=da.pct(z["equiv_share"], 1, False) if z["equiv_share"] else "—",
                         평균_장려율=da.pct(z["avg_rate"], 2, False), 총혜택_매출총이익=da.pct(z["total_benefit"], 1, False),
                         실질_공헌이익률=da.pct(z["real_cm"], 1, False), 연_절감=da.won(z["annual_saving"]), 성장가산_곳=z["bonus_n"],
-                        보류_곳=z["june_hold_n"], 제약_위반=z["주의"], 점검=z["점검"]))
+                        보류_곳=z["june_hold_n"], 제약_위반=z["주의"], 참고=z["참고"]))
     now = dict(평균_장려율=da.pct(cur["avg_rate"], 2, False), 총혜택_매출총이익=da.pct(cur["total_benefit"], 1, False),
                실질_공헌이익률=da.pct(cur["real_cm"], 1, False), 몫_기준점=f"{da.pct(lo, 1, False)} ~ {da.pct(hi, 1, False)}")
     return dict(현행=now, 후보=out, rows=rows)
@@ -402,10 +405,10 @@ def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Calla
                 check=check(final, cards, blind))
 
 
-def run(cards: Optional[dict] = None, call: Optional[Callable[..., Any]] = None) -> dict:
+def run(cards: Optional[dict] = None, call: Optional[Callable[..., Any]] = None, diag_ps: Optional[list[dict]] = None) -> dict:
     from . import diag_panels
     cards = cards or {c["코드"]: c for c in da.run(discover=False)["카드"]}
-    ps = diag_panels.panels(cards)
+    ps = diag_ps or diag_panels.panels(cards)
     pr = agent(cards, ps, call)
     x = ca.inputs(cards)
     base = ca.measure(x, [(dict(key="현행", name="재량 지급"), policy.Policy(current=True, label="현행")),
@@ -416,6 +419,26 @@ def run(cards: Optional[dict] = None, call: Optional[Callable[..., Any]] = None)
 
 
 # ---------------------------------------------------------------- 화면 판 (진단 화면과 같은 모양)
+
+def card_label(card: dict, n: int = 34) -> str:
+    """화면용 카드 이름 (12/08 사용자: 'T0-1'은 무슨 뜻인지 알기 어려움 → 질문 글로). 코드는 AI·검증·문서에만."""
+    q = re.sub(r"\s*\(.*?\)", "", card["질문"]).strip()
+    return q if len(q) <= n else q[:n].rsplit(" ", 1)[0] + "…"
+
+
+def _ev(cards: dict, codes: list[str]) -> list[dict]:
+    """판 머리 배지: 코드 대신 질문 글 + 등급."""
+    return [dict(코드=card_label(cards[x], 22), 등급=cards[x]["등급"]) for x in codes if x in cards]
+
+
+def _range(f: str, v) -> str:
+    """고를 수 있는 값을 읽기 쉽게: 0.4~0.65 → 40~65%, True·False → 있음·없음, 0·30·90 → 0·30·90일."""
+    if isinstance(v, tuple):
+        return f"{f} {v[0] * 100:g}~{v[1] * 100:g}%"
+    if f == "보류 일수":
+        return "보류 일수 " + "·".join(map(str, v)) + "일"
+    return f"{f} " + "·".join({True: "있음", False: "없음"}.get(x, str(x)) if isinstance(x, bool) else str(x) for x in v)
+
 
 def _blk(c: dict) -> list[str]:
     b, g = c["기본율"], c["성장 가산"]
@@ -430,9 +453,9 @@ def panels(r: dict) -> list[dict]:
     rec = next(c for c in cands if c.get("추천"))
     C = dict(이름="C안 원문", **{k: s["C안"] for k, s in BLOCKS.items()})
     ps = [dict(번호=1, 종류="기준", 제목="규칙 조각 — 지급 기준을 쪼갠 것", 답하는질문="후보는 이 조각을 조합해 만듦 (C안 = 네 조각의 한 조합)",
-               표=dict(열=["조각", "하는 일", "고를 수 있는 값", "C안 원문", "근거로 댈 진단 카드"],
-                      행=[[k, s["설명"], " / ".join(f"{f} {v[0]:g}~{v[1]:g}" if isinstance(v, tuple) else f"{f} {'·'.join(map(str, v))}" for f, v in s["값"].items()),
-                          _blk(C)[i], ", ".join(f"{x} {cards[x]['등급']}" for x in s["카드"] if x in cards)] for i, (k, s) in enumerate(BLOCKS.items())]),
+               표=dict(열=["조각", "하는 일", "고를 수 있는 값", "C안 원문", "근거로 댈 진단 결과"],
+                      행=[[k, s["설명"], " / ".join(_range(f, v) for f, v in s["값"].items()),
+                          _blk(C)[i], " · ".join(f"{card_label(cards[x])} ({cards[x]['등급']})" for x in s["카드"] if x in cards and cards[x]["등급"] in GRADE_OK)] for i, (k, s) in enumerate(BLOCKS.items())]),
                표2=dict(열=["조각으로 두지 않은 것", "이유"], 행=[list(t) for t in NOT_BLOCKS]), 표3=None, 그래프=None, 근거=[],
                핵심=["조각 값과 근거 카드 목록은 정해 두고, 조합은 AI가 진단을 보고 고름 → 검증 → 계산 엔진이 숫자를 냄.",
                      "C안에서 바꾼 조각은 그 조각의 확정·가설 카드를 근거로 대야 검증을 통과함 (판단 보류 카드로는 못 바꿈)."],
@@ -441,22 +464,22 @@ def panels(r: dict) -> list[dict]:
                    표=dict(열=["후보", "생각", "기본율", "성장 가산", "수익성 상한", "연체 보류", "C안에서 바꾼 조각"],
                           행=[[c["이름"] + (" (AI 추천)" if c.get("추천") else ""), c["생각"], *_blk(c), ", ".join(changed(c)) or "없음"] for c in cands]),
                    표2=None, 표3=None, 그래프=None,
-                   근거=[dict(코드=x, 등급=cards[x]["등급"]) for x in rec["근거"] if x in cards],
+                   근거=_ev(cards, rec["근거"][:3]),
                    핵심=[f"AI 추천: {rec['이름']} — {rec['이유']}"] + [f"{c['이름']}: {c['이유']}" for c in cands if not c.get("추천")],
                    주의=["검증 통과" if pr["check"]["ok"] else "검증 문제: " + "; ".join(pr["check"]["problems"][:3]), r["원칙"]]))
     cols = ["후보", "기본율", "할인 전 이익 기준 몫", "평균 장려율", "장려금 ÷ 매출총이익", "총 혜택 ÷ 매출총이익", "실질 공헌이익률 (판관비 전)", "연 절감", "성장 가산 (곳 수)",
-            "6월분 보류 (곳 수)", "계산 뒤 점검"]
+            "6월분 보류 (곳 수)", "계산 뒤 점검 · 참고"]
     won = lambda v: da.won(v) if v is not None else "—"    # noqa: E731
     t = [[z["name"] + (" (AI 추천)" if z.get("recommend") else ""), da.pct(z["base_rate"], 2, False) if z["base_rate"] is not None else "재량",
           da.pct(z["equiv_share"], 1, False) if z["equiv_share"] is not None else "—",
           da.pct(z["avg_rate"], 2, False), da.pct(z["burden"], 1, False), da.pct(z["total_benefit"], 1, False), da.pct(z["real_cm"], 1, False),
           "—" if z["current"] else won(z["annual_saving"]), "—" if z["current"] else f"{won(z['bonus'])} ({z['bonus_n']}곳)",
           f"{won(z['june_hold'])} ({z['june_hold_n']}곳)",
-          ", ".join(z.get("주의", []) + z.get("점검", [])) or ("기준" if z["current"] or z["key"] == "C안" else "문제 없음")]
+          ", ".join(z.get("주의", []) + z.get("참고", [])) or ("기준" if z["current"] or z["key"] == "C안" else "문제 없음")]
          for z in rows]
     rz = next(z for z in rows if z.get("recommend"))
     ps.append(dict(번호=3, 종류="기준", 제목="후보별 결과 (계산 엔진)", 답하는질문="각 후보를 C안과 같은 계산으로 돌리면?",
-                   표=dict(열=cols, 행=t), 표2=None, 표3=None, 그래프=None, 근거=[dict(코드="T3-2", 등급=cards["T3-2"]["등급"]), dict(코드="T0-1", 등급=cards["T0-1"]["등급"])],
+                   표=dict(열=cols, 행=t), 표2=None, 표3=None, 그래프=None, 근거=_ev(cards, ["T3-2", "T0-1"]),
                    핵심=[f"추천 {rz['name']}: 연 절감 {won(rz['annual_saving'])}, 총 혜택 {da.pct(rz['total_benefit'], 1, False)} (현행 {da.pct(rows[0]['total_benefit'], 1, False)}), "
                          f"성장 가산 {rz['bonus_n']}곳.",
                          "숫자는 모두 w07.policy 계산 — AI가 쓴 숫자 없음. 연 절감 = 반기 × 2, 실적 반응 없음 가정."],
@@ -468,6 +491,16 @@ def panels(r: dict) -> list[dict]:
                                  f"작성: {pr['source']}" + (f" ({pr['note']})" if pr.get("note") else "")],
                    주의=["끝낼 조건: 최종 후보 모두 검증 통과 · 모두 계산해 본 것 · 추천안이 현행보다 총 혜택↓ 실질 공헌이익↑",
                          f"계산 최대 {MAX_CALC}번, 차례 최대 {MAX_TURNS}번 · Gemini 모드는 차례마다 답을 저장해 다시 돌리면 같은 결과"]))
+    return ps
+
+
+def app_panels(cards: dict, diag_ps: list[dict], criteria_ps: list[dict], call=None) -> list[dict]:
+    """앱 '지급 기준안' 탭: 후보 에이전트 판 4개 + 기준 항목 상태(criteria_agent 판 1) + 경영진이 고를 숫자·현업 질문(마지막 판).
+    criteria_agent의 기본율 ①②③·항목별 판은 카드 코드가 많고 후보 에이전트와 겹쳐 뺌."""
+    ps = panels(run(cards, call, diag_ps))
+    more = [dict(criteria_ps[0], 강조=False), criteria_ps[-1]]
+    for i, p in enumerate(more, start=len(ps) + 1):
+        ps.append(dict(p, 번호=i))
     return ps
 
 

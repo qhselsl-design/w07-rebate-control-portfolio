@@ -80,8 +80,12 @@ class TestPage(unittest.TestCase):
         self.assertEqual(html.count('<div class="pn'), 9)
         self.assertIn("/policy/diag", c.get("/policy").get_data(as_text=True))
         crit = c.get("/policy/criteria").get_data(as_text=True)
-        for s in ("지급 기준안 한눈에", "기본율 선택지 비교", "AI 추천", "성장 조건", "자료 보완 후"):
+        for s in ("규칙 조각", "AI가 만든 후보", "후보별 결과 (계산 엔진)", "에이전트가 일한 기록", "지급 기준안 한눈에", "경영진이 고를 숫자",
+                  "AI 추천", "자료 보완 후"):
             self.assertIn(s, crit)
+        import re
+        body = re.sub(r"<style>.*?</style>", "", crit, flags=re.S)
+        self.assertEqual(re.findall(r"T\d-\d+", body.split('class="w"', 1)[1]), [])   # 화면에 카드 코드 없음 (12/08)
 
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
