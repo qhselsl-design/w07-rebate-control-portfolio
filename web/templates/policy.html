@@ -160,7 +160,7 @@
   {% call(c) row("2분기 성장 가산") %}{{ "—" if c.current else man(c.growth_bonus) }}{% if c.growth_bonus_units %}<div class="sm">{{ c.growth_bonus_units|length }}곳</div>{% endif %}{% endcall %}
   <tr class="grp"><td class="k" colspan="{{ cs|length + 1 }}">그대로 시행하면 — 돈이 되는 조작</td></tr>
   {% call(c) row("돈이 되는 조작") %}{% set se = side[c.key] %}{% if se is none %}<span class="sm">계산 중 (약 30초) · 새로고침</span>{% else %}<ul class="pv-holes">{% for h in se.holes %}<li><b>{{ h.key }}</b> {{ h.name.split(" (")[0] }} <span>{{ h.kinds|join("·") }}</span></li>{% else %}<li>없음</li>{% endfor %}</ul>{% endif %}{% endcall %}
-  {% call(c) row("규칙을 붙여도 남는 몫", "hl") %}{% set se = side[c.key] %}{% if se %}{{ pct(se.left_share, 0) }}{% if se.miss %}<div class="sm">못 잡음 {{ se.miss|length }}가지</div>{% endif %}{% else %}—{% endif %}{% endcall %}
+  {% call(c) row("규칙을 붙여도 남는 몫", "hl") %}{% set se = side[c.key] %}{% if se and se.total < 10000 %}—<div class="sm">조작 이득 1만원 미만</div>{% elif se %}{{ pct(se.left_share, 0) }}{% if se.miss %}<div class="sm">못 잡음 {{ se.miss|length }}가지</div>{% endif %}{% else %}—{% endif %}{% endcall %}
   {% call(c) row("(시험 합계) 조작 이득 → 남는 이득") %}{% set se = side[c.key] %}{% if se %}{{ man(se.total) }} → {{ man(se.left) }}{% else %}—{% endif %}{% endcall %}
   {% call(c) row("봉인 가상 데이터 시험") %}{% set se = side[c.key] %}{% if se and se.sealed %}<div class="sm l">남이 만든 조작 {{ se.sealed.caught }}/{{ se.sealed.cases }}건 잡음 · 정상 잘못 잡음 {{ se.sealed.wrong }}/{{ se.sealed.normal }} · 정당하지만 이상해 보이는 곳 {{ se.sealed.traps }}/{{ se.sealed.trap_n }}건</div>{% else %}안 함{% endif %}{% endcall %}
   {% call(c) row("현행 구멍 중 닫힘") %}{% set se = side[c.key] %}{{ se.closed|join(", ") if se and se.closed else "—" }}{% endcall %}
@@ -168,7 +168,7 @@
   </tbody>
 </table></div>
 <div class="pv-note">'그대로 시행하면'은 1~6월 실제 데이터에 대리점이 할 수 있는 조작 7가지를 넣고 이 안의 계산식으로 다시 계산한 결과입니다(조작 목록은 사람이 정함, 비용 미반영). 남는 몫 = 2 규칙 검증이 고르는 1순위 규칙으로도 못 잡은 이득 ÷ 조작으로 생긴 이득(조작마다 90번 넣은 시험의 합계라 회사 손실 예상액이 아니라 크기 비교용). 우리가 넣은 조작 기준이라 실제보다 적게 나올 수 있어, 별도 생성자가 만든 봉인 가상 데이터로 다시 시험한 결과를 같이 적습니다(C안만 시험 — AI 후보는 아직 안 함). 정황이지 부정 판단이 아닙니다.</div>
-<div class="pv-note">보류는 삭감이 아니라 지급 시점 이동(완납 시 다음 정산 지급)이라 절감에 넣지 않습니다. 관련자 그룹 합산은 모든 후보에 붙고, 성장 가산·이익 상한·연체 보류는 후보가 고른 조각에만 붙습니다.
+<div class="pv-note">보류는 삭감이 아니라 지급 시점 이동(완납 시 다음 정산 지급)이라 절감에 넣지 않습니다. 관련자 그룹 합산과 연체 보류는 모든 후보에 붙고(보류 일수는 후보마다 다를 수 있음), 성장 가산·이익 상한은 후보가 고른 조각에만 붙습니다.
   손익분기는 현행과 총액이 같으면 의미가 없어 빼 두었습니다.</div>
 
 </section>
@@ -246,7 +246,7 @@
   <div class="pv-card" style="overflow-x:auto"><h4>{{ title }}</h4>
     <table class="pv-tbl"><tr><th>대리점</th><th>현행</th><th>선택안</th><th>증감</th><th>보류</th></tr>
       {% for r in rows %}<tr class="{{ 'g01' if r.g01 }}"><td>{{ r.agency }} <span class="pv-note">{{ r.name if r.name != r.agency }}</span></td><td>{{ man(r.current) }}</td><td>{{ man(r.amount) }}</td>
-        <td>{{ man(r.diff, True) }}{% if r.rate is not none %} <span class="pv-note">({{ pct(r.rate, 0, True) }})</span>{% endif %}</td><td>{{ man(r.hold) if r.hold else "—" }}</td></tr>{% endfor %}
+        <td>{{ man(r.diff, True) }}{% if r.rate is not none %} <span class="pv-note">({{ pct(r.rate, 0, True) }})</span>{% endif %}</td><td>{{ man(r.hold) if r.hold else "—" }}</td></tr>{% else %}<tr><td colspan="5" class="pv-note">해당하는 곳 없음</td></tr>{% endfor %}
     </table></div>
   {% endfor %}
 </div>

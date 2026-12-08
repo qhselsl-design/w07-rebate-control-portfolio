@@ -496,7 +496,7 @@ def compare_options(options: Optional[Iterable[Policy]] = None, data: Optional[d
 
 # ---------------------------------------------------------------- 민감도·목표 역산
 
-TORNADO = [
+TORNADO = [   # C안(몫 55.7%) 기준의 고정 범위 — 앱은 tornado_for(기준안)로 기준을 가운데 둔 범위를 씀 (12/09)
     ("장려금 몫 50.7% ↔ 60.7%", "share", 0.507, 0.607),
     ("가산율 5% ↔ 15%", "bonus_rate", 0.05, 0.15),
     ("상한 이익의 60% ↔ 70%", "cap_share", 0.60, 0.70),
@@ -506,6 +506,33 @@ TORNADO = [
 ]
 
 
+def _p(v: float, n: int = 1) -> str:
+    return f"{v * 100:.{n}f}%"
+
+
+def tornado_for(pol: Policy) -> list[tuple]:
+    """기준안을 가운데 둔 민감도 범위 (12/09 — 고정 범위는 몫 37% 후보에서 두 끝이 모두 기준보다 높았음)."""
+    out = []
+    if pol.base_rate is None:
+        lo, hi = max(0.0, pol.share - 0.05), pol.share + 0.05
+        out.append((f"장려금 몫 {_p(lo)} ↔ {_p(hi)}", "share", lo, hi))
+    else:
+        lo, hi = max(0.0, pol.base_rate - 0.01), pol.base_rate + 0.01
+        out.append((f"기본율 {_p(lo, 2)} ↔ {_p(hi, 2)}", "base_rate", lo, hi))
+    lo, hi = max(0.0, pol.bonus_rate - 0.05), pol.bonus_rate + 0.05
+    out.append((f"가산율 {_p(lo, 0)} ↔ {_p(hi, 0)}", "bonus_rate", lo, hi))
+    if pol.cap_share < 1:
+        lo, hi = max(0.0, pol.cap_share - 0.05), min(1.0, pol.cap_share + 0.05)
+        out.append((f"상한 이익의 {_p(lo, 0)} ↔ {_p(hi, 0)}", "cap_share", lo, hi))
+    else:
+        out.append(("상한 이익의 65% ↔ 상한 없음", "cap_share", 0.65, pol.cap_share))
+    out.append(("보류 기준 연체 전체(0일) ↔ 90일 초과", "hold_days", 0, 90))
+    lo, hi = pol.ch_gpm - 0.015, pol.ch_gpm + 0.015
+    out.append((f"채널 이익률 {_p(lo, 2)} ↔ {_p(hi, 2)}", "ch_gpm", lo, hi))
+    out.append(("실적 반응률 0% ↔ 1%p당 3%", "response", 0.0, 0.03))
+    return out
+
+
 def sensitivity(base: Optional[Policy] = None, deltas: Optional[list[tuple]] = None,
                 data: Optional[dict] = None) -> dict:
     """토네이도 데이터. deltas = [(이름, Policy 필드, 낮은 값, 높은 값)]. 연 회사 이익 변화 폭이 큰 순."""
@@ -513,7 +540,7 @@ def sensitivity(base: Optional[Policy] = None, deltas: Optional[list[tuple]] = N
     pol = base or Policy()
     b = _what_if_raw(d, pol)
     rows = []
-    for label, key, lo, hi in (deltas or TORNADO):
+    for label, key, lo, hi in (deltas or tornado_for(pol)):
         rl, rh = _what_if_raw(d, replace(pol, **{key: lo})), _what_if_raw(d, replace(pol, **{key: hi}))
         dl, dh = rl["annual_profit"] - b["annual_profit"], rh["annual_profit"] - b["annual_profit"]
         rows.append(dict(label=label, key=key, lo=lo, hi=hi,

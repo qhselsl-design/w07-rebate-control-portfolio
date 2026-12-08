@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import uuid
+import re
 from dataclasses import replace
 from datetime import datetime
 from urllib.parse import urlencode
@@ -165,8 +166,8 @@ def month_effect(pol: policy.Policy) -> dict:
         rows.append(dict(agency=a, name=ui.NAMES.get(a, a), current=cur, amount=x["amount"], diff=x["amount"] - cur,
                          rate=(x["amount"] - cur) / cur if cur else None, hold=x["hold"], pay=x["amount"] - x["hold"],
                          g01=a in g01))
-    up = sorted(rows, key=lambda r: -r["diff"])[:5]
-    down = sorted(rows, key=lambda r: r["diff"])[:5]
+    up = sorted((r for r in rows if r["diff"] > 0), key=lambda r: -r["diff"])[:5]   # 늘어나는 곳만 (12/09 — 없으면 빈 칸)
+    down = sorted((r for r in rows if r["diff"] < 0), key=lambda r: r["diff"])[:5]
     cur_tot = sum(r["current"] for r in rows)
     return dict(up=up, down=down, g01=[r for r in rows if r["g01"]], n_up=sum(1 for r in rows if r["diff"] > 0),
                 n_down=sum(1 for r in rows if r["diff"] < 0), current_total=cur_tot, rule=hr,
@@ -218,12 +219,20 @@ def criteria_result() -> dict:
     return r
 
 
-def _cand_label(i: int, name: str) -> str:
-    """'후보2_종합안정형' → '후보2 종합안정형' (첫 낱말 '후보2'가 선택지 key)."""
-    head, _, rest = name.partition("_")
-    if head == f"후보{i}" and rest:
-        return f"후보{i} {rest.replace('_', ' ')}"
-    return f"후보{i} {name.replace('_', ' ')}"
+def _cand_label(i: int, name: str, used: set) -> str:
+    """'후보2_종합안정형' → '후보2 종합안정형' (첫 낱말이 선택지 key). AI가 붙인 '후보N' 번호는 지급 기준안 탭과 같게 그대로 쓴다
+    (12/09 — AI가 후보1·3·5로 이름 붙이면 '후보2 후보3'처럼 겹쳐 보였음). 번호가 없거나 겹치면 순서 번호."""
+    m = re.match(r"(후보\d+)[\s_]*(.*)", name.strip())
+    if m and m.group(1) not in used:
+        head, rest = m.group(1), m.group(2)
+    else:
+        n = i
+        while f"후보{n}" in used:
+            n += 1
+        head, rest = f"후보{n}", name
+    used.add(head)
+    rest = rest.replace("_", " ").strip()
+    return f"{head} {rest}" if rest else head
 
 
 def ai_options() -> dict:
@@ -235,14 +244,15 @@ def ai_options() -> dict:
     from w07 import criteria_candidates
     r = criteria_result()
     pols, rec, pieces = [policy.Policy(current=True, label="A 현행")], None, {"A": []}
+    used: set = {"A"}
     for i, c in enumerate(r["제안"]["후보"], 1):
         p = criteria_candidates.policy_of(c, r["입력"])
         if p.base_rate is not None and "이익 연동" in (c.get("조각") or []):
             p = replace(p, share=p.base_rate / p.ch_gpm, base_rate=None)
-        p = replace(p, label=_cand_label(i, c.get("이름", "?")))
+        p = replace(p, label=_cand_label(i, c.get("이름", "?"), used))
         key = p.label.split()[0]
         pols.append(p)
-        pieces[key] = list(c.get("조각") or [])
+        pieces[key] = list(c.get("조각") or []) + [n for n in criteria_candidates.ALWAYS if n not in (c.get("조각") or [])]
         if c.get("추천") and rec is None:
             rec = key
     rec = rec or pols[1].label.split()[0]
@@ -251,6 +261,12 @@ def ai_options() -> dict:
     if "cr" in _DIAG:
         _DIAG["opts"] = out
     return out
+
+
+def rec_policy() -> policy.Policy:
+    """AI 추천 후보 — AI에게 묻기의 기준안 (조건을 안 준 칸은 이 안 그대로, 12/09)."""
+    o = ai_options()
+    return o["by_key"][o["recommended"]]
 
 
 def compare_now(opts: dict | None = None) -> dict:
@@ -454,7 +470,8 @@ def ask():
     if request.form.get("act") == "clear":
         hist.clear()
     elif q:
-        res = policy_ask.ask(q, last=hist[0] if hist else None, extra={"fraud_signals": _fraud_signals, "compare_options": compare_now})
+        res = policy_ask.ask(q, last=hist[0] if hist else None, extra={"fraud_signals": _fraud_signals, "compare_options": compare_now,
+                                                                     "base_policy": rec_policy})
         res["at"] = datetime.now().strftime("%m-%d %H:%M")
         hist.insert(0, res)
         del hist[ASK_KEEP:]

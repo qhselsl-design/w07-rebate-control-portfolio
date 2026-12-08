@@ -91,6 +91,7 @@ def measure(x: dict, opts: list[tuple[dict, policy.Policy]]) -> list[dict]:
                          total_benefit=total,
                          avg_rate=c["avg_rate"], burden=c["rebate_to_gp"], burden_net=c["avg_rate"] / gn,
                          real_cm=cm, breakeven_opex=cm / x["opex"], annual_saving=c["annual_saving"], g01_rate=c["g01_rate"],
+                         avg_change=c["agency_avg_change"], cut_n=c["agencies_decreased"],
                          bonus=c["growth_bonus"], bonus_n=len(c["growth_bonus_units"] or []), june_hold=c["june_hold"],
                          june_hold_n=c["june_hold_count"], june_after=c["june_after"], breakeven_sales=c["breakeven_sales_change"],
                          current=c["current"]))

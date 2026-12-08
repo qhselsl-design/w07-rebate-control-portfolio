@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 from dataclasses import replace
@@ -18,12 +19,13 @@ from . import ai, config, verify
 from . import policy as _policy
 from . import policy_memo
 
-ASK_PROMPT_VERSION = "q8-20261207"  # q2: 묻지 않은 내용·주의 문구 줄임, 숫자 반올림 · q5: 금액을 만원·억 글로 넘김 · q6: 칸 이름 한국어·비율 % 글 · q7·q8: 버튼 시험 반영(되풀이 금지, 보류·신호 도구 규칙, 조건 이어받기)
+ASK_PROMPT_VERSION = "q9-20261209"  # q9: 기본 조건이 C안이 아니라 화면 기준안(AI 추천 후보) · q2: 묻지 않은 내용·주의 문구 줄임, 숫자 반올림 · q5: 금액을 만원·억 글로 넘김 · q6: 칸 이름 한국어·비율 % 글 · q7·q8: 버튼 시험 반영(되풀이 금지, 보류·신호 도구 규칙, 조건 이어받기)
 MAX_CALLS = 4
 
 TOOLS = {
-    "what_if": "정책 하나의 결과(반기·연). 조건: share_pct(장려금 몫 %, 기본 55.7), hold_days(연체 보류 기준 일, 기본 30), "
-               "bonus_pct(성장 가산율 %, 기본 10), response_pct(장려율 1%p당 실적 반응 %, 가정값, 기본 0), ch_gpm_pct(채널 이익률 %, 기본 19.26)",
+    "what_if": "정책 하나의 결과(반기·연). 조건: share_pct(장려금 몫 %, 기본 {share}), hold_days(연체 보류 기준 일, 기본 {hold}), "
+               "bonus_pct(성장 가산율 %, 기본 {bonus}), response_pct(장려율 1%p당 실적 반응 %, 가정값, 기본 {resp}), ch_gpm_pct(채널 이익률 %, 기본 {gpm}). "
+               "조건을 안 준 칸은 기준안({label}) 그대로",
     "compare_options": "정책 선택 화면의 선택지(현행과 지급 기준안 탭의 AI 후보) 비교, 추천 표시 포함. 조건 없음",
     "goal_seek": "목표를 맞추는 장려금 몫 역산. 조건: metric(annual_saving 연 절감 원 / annual_profit 연 회사 이익 원 / "
                  "company_share 회사 몫 0~1 / avg_rate 평균 장려율 0~1), target(목표 값). 다른 조건은 what_if와 같음",
@@ -84,15 +86,42 @@ def _clip(v: Any, lo: float, hi: float, d: float) -> float:
     return min(max(x, lo), hi)
 
 
+# 도구 조건을 안 준 칸의 기준안. 화면이 extra["base_policy"]로 AI 추천 후보를 넘긴다 (12/09 — 전에는 늘 C안 55.7%·보류 30일).
+_BASE: contextvars.ContextVar = contextvars.ContextVar("policy_ask_base", default=None)
+
+
+def _base() -> _policy.Policy:
+    return _BASE.get() or _policy.Policy()
+
+
+def _defaults(base: Optional[_policy.Policy] = None) -> dict:
+    """기준안의 조건 값 (% 숫자). 정률 기준안(몫 없음)은 share_pct 없음."""
+    b = base or _base()
+    return {"share_pct": None if b.base_rate is not None else round(b.share * 100, 2), "hold_days": b.hold_days,
+            "bonus_pct": round(b.bonus_rate * 100, 2), "response_pct": round(b.response * 100, 2), "ch_gpm_pct": round(b.ch_gpm * 100, 2)}
+
+
+def tools_text() -> str:
+    d, b = _defaults(), _base()
+    fill = dict(share=d["share_pct"] if d["share_pct"] is not None else f"없음 — 매출 정률 {b.base_rate * 100:.2f}%",
+                hold="보류 없음" if b.hold_days >= 10 ** 6 else d["hold_days"], bonus=f"{d['bonus_pct']:g}", resp=f"{d['response_pct']:g}",
+                gpm=f"{d['ch_gpm_pct']:g}", label=b.label)
+    return "\n".join(f"- {k}: {v.format(**fill) if k == 'what_if' else v}" for k, v in TOOLS.items())
+
+
 def _pol(a: dict) -> _policy.Policy:
-    base = _policy.Policy()
-    share = _clip(a.get("share_pct"), 0, 100, base.share * 100)
-    pol = replace(base, share=round(share / 100, 6),
-                  hold_days=int(_clip(a.get("hold_days"), 0, 365, base.hold_days)),
+    base = _base()
+    share = _clip(a.get("share_pct"), 0, 100, None)
+    pol = replace(base, hold_days=int(_clip(a.get("hold_days"), 0, 365, base.hold_days)),
                   bonus_rate=round(_clip(a.get("bonus_pct"), 0, 50, base.bonus_rate * 100) / 100, 6),
-                  response=round(_clip(a.get("response_pct"), 0, 50, 0) / 100, 6),
+                  response=round(_clip(a.get("response_pct"), 0, 50, base.response * 100) / 100, 6),
                   ch_gpm=round(_clip(a.get("ch_gpm_pct"), 10, 30, base.ch_gpm * 100) / 100, 6))
-    return replace(pol, label=f"이익 연동 {share:g}%")
+    if share is None:
+        return pol
+    pol = replace(pol, share=round(share / 100, 6), base_rate=None)   # 몫을 주면 이익 연동 (정률 기준안도)
+    if base.label.startswith("C "):
+        return replace(pol, label=f"이익 연동 {share:g}%")
+    return replace(pol, label=f"{base.label} · 몫 {share:g}%")
 
 
 _WI_KEYS = ("label", "base_rate", "avg_rate", "rebate_to_gp", "company_share", "annual_rebate", "annual_profit",
@@ -109,7 +138,7 @@ def _wi(pol: _policy.Policy) -> dict:
 
 
 def _pick(w: dict, pol: _policy.Policy) -> dict:
-    base = _policy.Policy()
+    base = _base()
     skip = {"g01_pay", "bonus"}  # 몫 질문에 G-01 금액·성장 가산(48만원)을 덧붙여서 뺌 (G-01은 진단·비교에서 다룸)
     if pol.hold_days == base.hold_days:
         skip |= {"june_before", "hold", "hold_count", "june_after"}
@@ -136,12 +165,15 @@ def run_tool(name: str, args: Optional[dict], extra: Optional[dict] = None) -> d
             target = float(a.get("target"))
         except (TypeError, ValueError):
             return {"오류": "target(목표 값)이 필요합니다"}
-        g = _policy.goal_seek(target, var="share", metric=metric, base=_pol(a), lo=0.0, hi=1.0)
+        bp = replace(_pol(a), base_rate=None)   # 몫을 찾으니 이익 연동으로 (정률 기준안도)
+        g = _policy.goal_seek(target, var="share", metric=metric, base=bp, lo=0.0, hi=1.0)
         out = {"목표": g["metric_label"], "target": target, "found": g["found"]}
         if g["found"]:
             out["장려금_몫"] = g["value"]
-            out["결과"] = {k: v for k, v in _pick(g["result"], replace(_pol(a), share=g["value"])).items() if k != "조건"}
-            out["결과"]["label"] = f"이익 연동 {g['value'] * 100:.1f}%"  # 역산 기준안 이름(55.7%)이 그대로 남지 않게
+            out["결과"] = {k: v for k, v in _pick(g["result"], replace(bp, share=g["value"])).items() if k != "조건"}
+            b = _base()   # 역산 기준안 이름(55.7%)이 그대로 남지 않게
+            out["결과"]["label"] = (f"이익 연동 {g['value'] * 100:.1f}%" if b.label.startswith("C ")
+                                   else f"{b.label} · 몫 {g['value'] * 100:.1f}%")
         else:
             out["message"] = g["message"]
         return out
@@ -355,23 +387,41 @@ def _gem(system: str, payload: dict, schema: dict) -> dict:
     return ai._call(system, json.dumps(payload, ensure_ascii=False, default=str), schema)
 
 
-def cache_key(q: str, last: Optional[dict]) -> str:
-    """저장한 답의 열쇠: 질문 글 + 직전 질문(글·도구·조건) + 지시문 판 + 모델. 계산 데이터는 원본 고정이라 넣지 않는다."""
+def cache_key(q: str, last: Optional[dict], options: Optional[list] = None, base: Optional[dict] = None) -> str:
+    """저장한 답의 열쇠: 질문 글 + 직전 질문(글·도구·조건) + 지시문 판 + 모델. 계산 데이터는 원본 고정이라 넣지 않는다.
+    options = 화면 선택지(라벨·추천). 12/08부터 선택지가 AI 후보라 바뀔 수 있어 열쇠에 넣는다 (옛 A~D 답이 나오지 않게)."""
     prev = None
     if last:
         prev = {"질문": last.get("question"), "도구": [(c.get("tool"), c.get("args")) for c in last.get("calls") or []]}
-    return verify.cache_key("정책 질문", {"질문": " ".join(q.split()), "직전": prev, "_prompt": ASK_PROMPT_VERSION},
-                            f"Gemini {config.GEMINI_MODEL}")
+    facts = {"질문": " ".join(q.split()), "직전": prev, "_prompt": ASK_PROMPT_VERSION}
+    if options is not None:
+        facts["_선택지"] = options
+    if base is not None:
+        facts["_기준안"] = base
+    return verify.cache_key("정책 질문", facts, f"Gemini {config.GEMINI_MODEL}")
 
 
 def ask(question: str, last: Optional[dict] = None, extra: Optional[dict[str, Callable]] = None) -> dict:
     """질문 하나 (gemini 모드면 저장한 답 먼저). 같은 질문·같은 직전 질문이면 AI를 부르지 않고 저장한 답을 쓴다.
     발표 직전에 시연 질문을 한 번 돌려 두면 발표 중 호출 0번. 저장은 AI가 도구 선택·답 쓰기를 모두 해내고 숫자 대조를 통과한 답만.
     지시문을 고치면 ASK_PROMPT_VERSION을 올려 예전 답을 버린다."""
+    tok = _BASE.set(extra["base_policy"]() if extra and "base_policy" in extra else None)
+    try:
+        return _ask(question, last, extra)
+    finally:
+        _BASE.reset(tok)
+
+
+def _ask(question: str, last: Optional[dict], extra: Optional[dict[str, Callable]]) -> dict:
     if config.AI_MODE != "gemini":
         return _ask_live(question, last, extra)
     q = question.strip()[:500]
-    path = config.AI_CACHE_DIR / f"{cache_key(q, last)}.json"
+    opts = None
+    if extra and "compare_options" in extra:
+        cmp = extra["compare_options"]()
+        opts = [[c["label"] for c in cmp["cards"]], cmp["recommended"]]
+    base = _BASE.get().as_dict() if _BASE.get() is not None else None
+    path = config.AI_CACHE_DIR / f"{cache_key(q, last, opts, base)}.json"
     if path.exists():
         try:
             res = json.loads(path.read_text(encoding="utf-8"))["answer"]
@@ -408,7 +458,7 @@ def _tidy_args(tool: str, args: Optional[dict], last_call: Optional[dict], q: st
     """도구 조건 정리 (12/07 버튼 시험): 그 도구가 안 쓰는 조건은 버리고, 정책 조건이 빠졌으면 직전 질문 조건을 이어받는다.
     AI가 '그럼 50%는?' 다음 '보류 90일이면?'에서 몫 50%를 빠뜨려 기본 55.7%로 계산하던 일을 막는다. 기본값과 같은 조건은 지운다."""
     keep = _TOOL_ARGS.get(tool, ())
-    base = {"share_pct": 55.7, "hold_days": 30, "bonus_pct": 10, "response_pct": 0, "ch_gpm_pct": 19.26}
+    base = {k: v for k, v in _defaults().items() if v is not None}   # 화면 기준안 (12/09)
     def strip(d: dict) -> dict:
         return {k: v for k, v in d.items() if k in keep and v is not None
                 and not (k in base and _clip(v, -1e9, 1e9, -1) == base[k] and f"{float(v):g}" not in q)}
@@ -431,7 +481,7 @@ def _ask_live(question: str, last: Optional[dict] = None, extra: Optional[dict[s
         plan, source = fake_plan(q, last_call), ("Gemini" if gem else "가짜 AI(정해진 유형)")
     elif gem:
         try:
-            plan = _gem(SYSTEM + "\n\n" + PLAN_RULES + "\n".join(f"- {k}: {v}" for k, v in TOOLS.items()),
+            plan = _gem(SYSTEM + "\n\n" + PLAN_RULES + tools_text(),
                         {"질문": q, "직전 질문": {"질문": last.get("question"), "조건": last_call} if last else None},
                         PLAN_SCHEMA)
             source = "Gemini"
@@ -487,8 +537,9 @@ def followups(res: Optional[dict]) -> list[str]:
         return START[:3]
     c = res["calls"][-1]
     t, a = c.get("tool"), c.get("args") or {}
-    share = _clip(a.get("share_pct"), 0, 100, 55.7)
-    hold = int(_clip(a.get("hold_days"), 0, 365, 30))
+    d = _defaults()
+    share = _clip(a.get("share_pct"), 0, 100, d["share_pct"] if d["share_pct"] is not None else 0)
+    hold = int(_clip(a.get("hold_days"), 0, 365, min(d["hold_days"], 365)))
     other_share = "그럼 50%는?" if abs(share - 50) > 1e-9 else "그럼 60%는?"
     other_hold = "보류 기준을 90일로 하면?" if hold != 90 else "보류 기준을 0일로 하면?"
     table = {
