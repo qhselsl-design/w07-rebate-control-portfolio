@@ -31,8 +31,7 @@ tr.sum td{font-weight:500}
 .sub{font-size:12px;color:var(--text-secondary);margin-top:10px}
 .wn{font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.5}
 .bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 16px;margin-top:6px}
-.br{display:grid;grid-template-columns:62px 1fr 52px;gap:6px;align-items:center;font-size:11px}
-.br.one{grid-template-columns:62px 1fr 52px}
+.br{display:grid;grid-template-columns:minmax(62px,auto) 1fr 52px;gap:6px;align-items:center;font-size:11px}
 .bar{height:8px;border-radius:4px;background:var(--bg-neutral);position:relative}
 .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:#888780}
 .bar i.hot{background:#D85A30}
@@ -76,7 +75,7 @@ def _table(t: Optional[dict], first_w: str = "", mark_g01: bool = True) -> str:
     head = "".join(f'<th{f" style={chr(34)}width:{first_w}{chr(34)}" if i == 0 and first_w else ""}>{_e(c)}</th>' for i, c in enumerate(t["열"]))
     rows = []
     for r in t["행"]:
-        cls = "g01" if mark_g01 and any(str(c) == "G-01" for c in r[:2]) else ("sum" if "손익이 0" in str(r[0]) else "")
+        cls = "g01" if mark_g01 and any(str(c) == "G-01" for c in r[:3]) else ("sum" if "손익이 0" in str(r[0]) else "")
         rows.append(f'<tr class="{cls}">' + "".join(f"<td>{_e(c)}</td>" for c in r) + "</tr>")
     return f'<div class="tw"><table><tr>{head}</tr>{"".join(rows)}</table></div>'
 
@@ -97,9 +96,10 @@ def panel_html(p: dict) -> str:
     pills = "".join(f'<span class="pill {GRADE_CLS.get(e["등급"], "ho")}">{html.escape(e["코드"])} {html.escape(e["등급"])}</span>' for e in p["근거"][:3])
     out = [f'<div class="pn{" key" if p["번호"] in KEY_PANELS else ""}"><div class="hd"><span class="tt">{p["번호"]} {html.escape(p["제목"])}</span>'
            f"<span>{pills}</span></div>", f'<div class="q">{html.escape(p["답하는질문"])}</div>']
-    if p["번호"] == 7:                                   # 대리점별 장려율: 40곳 막대, G-01 강조
-        items = [(r[0], _pct(r[2]) or 0, r[2], r[1] == "G-01") for r in p["표"]["행"]]
-        out.append('<div class="sub">대리점별 장려율 2026H1 (높은 순, 붉은 막대 = G-01)</div>' + _bars(items, 2))
+    if p["번호"] == 7:                                   # 장려율 구간별 곳 수 막대, G-01 구간 강조
+        items = [(r[0], int(r[1]), f"{r[1]}곳", "G-01" in r[2]) for r in p["표"]["행"]]
+        out.append('<div class="sub">장려율 구간별 곳 수 (붉은 막대 = G-01)</div>' + _bars(items, 1))
+        out.append(_table(p["표"], "22%"))
         out.append(_table(p["표2"], "44%", mark_g01=False))
     else:
         out.append(_table(p["표"], "28%"))

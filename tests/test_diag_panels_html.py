@@ -31,7 +31,7 @@ class ScreenTest(unittest.TestCase):
 
     def test_g01_rows_marked_and_bars_for_rates(self):
         self.assertIn('class="g01"', self.html)
-        self.assertEqual(self.html.count('class="hot"'), 3 + 1)           # 판 7 G-01 3곳 + 판 3 마지막 반기
+        self.assertEqual(self.html.count('class="hot"'), 1 + 1)           # 판 7 G-01 구간 + 판 3 마지막 반기
         self.assertNotIn(" 원<", self.html)                                # 금액은 한 단위로 줄임
 
 
