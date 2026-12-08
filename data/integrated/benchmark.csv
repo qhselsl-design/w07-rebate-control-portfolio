@@ -1,0 +1,27 @@
+﻿source,kind,subject,metric,value,value_unit,related_products,agency_carried,relevance,compare_with,note
+05_external/benchmark/ext_industry_benchmark.csv,업계 평균,업계 전체,매출채권 회수기간,55.0,일,,,간접,채권 청구 후 경과일 (③),업계 평균 매출채권 회수기간(일)
+05_external/benchmark/ext_industry_benchmark.csv,업계 평균,업계 전체,반품률,8.0,%,,,간접,자료 없음 (Corevia 반품 자료 없음),업계 평균 반품률(%)
+05_external/benchmark/ext_industry_benchmark.csv,업계 평균,업계 전체,매출총이익률,23.0,%,,,간접,회사 매출총이익률 (손익),업계 평균 매출총이익률(%)
+05_external/benchmark/ext_industry_benchmark.csv,업계 평균,업계 전체,재고 커버,5.0,주,,,간접,자료 없음 (Corevia 재고 자료 없음),업계 평균 재고 커버(주)
+05_external/benchmark/ext_industry_benchmark.csv,업계 평균,업계 전체,90일 재구매율,22.0,%,,,간접,자료 없음 (B2B·대리점에 해당 없음),업계 평균 90일 재구매율(%)
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,자사몰,반품률,8.5,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,자사몰,재구매율,18.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,자사몰,공헌이익률,58.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,마켓플레이스,반품률,9.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,마켓플레이스,재구매율,14.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,마켓플레이스,공헌이익률,60.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,대형파트너,반품률,12.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,대형파트너,재구매율,10.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,대형파트너,공헌이익률,62.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,대리점,반품률,11.0,%,,,직접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,대리점,재구매율,11.0,%,,,직접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,대리점,공헌이익률,70.0,%,,,직접,대리점 장려금 후 이익률 (추정),동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,라이브,반품률,13.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,라이브,재구매율,9.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/benchmark/ext_channel_benchmark.csv,채널 벤치마크,라이브,공헌이익률,55.0,%,,,간접,,동종업계 외부 벤치마크(Masil 실적 아님) — 공헌이익 정의가 회사 계산과 다를 수 있음
+05_external/market/ext_category_growth.csv,제품군 시장 성장,더마,연 시장 성장률,18.0,%,PL-02,False,간접,채널·제품별 실제 성장 (②),외부 제품군 성장 (제품 마스터 market_growth_pct와 같음)
+05_external/market/ext_category_growth.csv,제품군 시장 성장,선케어,연 시장 성장률,7.0,%,PL-03,False,간접,채널·제품별 실제 성장 (②),외부 제품군 성장 (제품 마스터 market_growth_pct와 같음)
+05_external/market/ext_category_growth.csv,제품군 시장 성장,색조,연 시장 성장률,5.0,%,PL-04,True,직접,채널·제품별 실제 성장 (②),외부 제품군 성장 (제품 마스터 market_growth_pct와 같음)
+05_external/market/ext_category_growth.csv,제품군 시장 성장,기초,연 시장 성장률,3.0,%,PL-01,True,직접,채널·제품별 실제 성장 (②),외부 제품군 성장 (제품 마스터 market_growth_pct와 같음)
+05_external/market/ext_category_growth.csv,제품군 시장 성장,바디,연 시장 성장률,1.0,%,PL-06,True,직접,채널·제품별 실제 성장 (②),외부 제품군 성장 (제품 마스터 market_growth_pct와 같음)
+05_external/market/ext_category_growth.csv,제품군 시장 성장,헤어,연 시장 성장률,-1.0,%,PL-05,False,간접,채널·제품별 실제 성장 (②),외부 제품군 성장 (제품 마스터 market_growth_pct와 같음)

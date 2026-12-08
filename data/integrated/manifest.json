@@ -1,5 +1,5 @@
 {
- "made_at": "2026-12-08T10:35:52",
+ "made_at": "2026-12-08T10:47:26",
  "source_root": "04_원본데이터",
  "as_of": "2026-06-30",
  "sources": {
@@ -82,6 +82,16 @@
    "path": "05_external/market/ext_category_growth.csv",
    "sha256": "70b6d3eeb0a2aa45a0343c7041c14d34951d436c99d57d178f4e91932eb9f413",
    "rows": 6
+  },
+  "industry": {
+   "path": "05_external/benchmark/ext_industry_benchmark.csv",
+   "sha256": "a9ff826c2c1ed7f17385faba34194be5e07663eb61d31f2cb6ec2e06d9e26f23",
+   "rows": 5
+  },
+  "channel_bm": {
+   "path": "05_external/benchmark/ext_channel_benchmark.csv",
+   "sha256": "4f31d30a3d9c6bbf2084d1515b84784e548a6b89cee028a2f9ec169bf3e96f57",
+   "rows": 5
   }
  },
  "tables": {
@@ -93,7 +103,9 @@
   "product": 6,
   "customer_month": 360,
   "seasonal_index": 96,
-  "agency_profile": 50
+  "agency_profile": 50,
+  "benchmark": 26,
+  "qual_docs": 8
  },
  "note": "원본 읽기만. 통제용 판정 열 없음. 다시 만들기: python -m w07.integrated"
 }

@@ -10,6 +10,8 @@
   ⑦ customer_month.csv        직거래 고객 × 월: 수주·출고·수주 전년비, 고객 유형·원가 연동 조항·결제 조건
   ⑧ seasonal_index.csv        제품 × 월     : 손익 매출 계절 지수(2024·2025), 대리점취급합·회사전체 줄
   ⑨ agency_profile.csv        대리점 1곳    : 대상 여부·거래 연수·규모 구간·장려율·성장·주력 제품·주문 증감·연체
+  ⑩ benchmark.csv             외부 기준선 1개: 업계 평균·채널 벤치마크·제품군 시장 성장 + 관련도(직접/간접)·비교 대상·주의
+  ⑫ qual_docs.csv             정성 문서 1개 : 회의록·메모·입찰 요청서·보도 등 — 주제·관련 제품·관련도·확정 여부·한 줄 요지(w07/qual_sources.json)·지문
   manifest.json               원본 파일 지문(sha256)·행 수·만든 시각 (감사 증적, 핵심 확장 ④)
 
 원칙: 원본에 없는 값은 만들지 않는다. 통제용 판정(관련자 묶음, 계좌 일치 등)은 넣지 않는다(사용자 12/08).
@@ -46,7 +48,10 @@ SRC = {
     "claims": "01_corevia/quality/qc_claims_cv.csv",
     "cust_sum": "01_corevia/sales/sales_customer_summary_cv.csv",
     "category": "05_external/market/ext_category_growth.csv",
+    "industry": "05_external/benchmark/ext_industry_benchmark.csv",
+    "channel_bm": "05_external/benchmark/ext_channel_benchmark.csv",
 }
+QUAL = Path(__file__).with_name("qual_sources.json")
 PRODUCTS = ("PL-01", "PL-02", "PL-03", "PL-04", "PL-05", "PL-06")
 
 
@@ -327,6 +332,54 @@ def agency_profile(root: Path) -> list[dict]:
     return prof
 
 
+# ---------------------------------------------------------------- ⑩ 외부·참고 기준선
+
+def benchmark(root: Path) -> list[dict]:
+    """외부 기준선 1개 = 1줄. 관련도: 직접(대리점 채널·대리점 취급 제품) / 간접(회사·다른 채널·미취급 제품 비교)."""
+    carried = carried_products(root)
+    name_to_pid = {r["product_name"]: r["product_id"] for r in _rows(root, "product")}
+    out = []
+    ind = {"gpm_pct": ("매출총이익률", "%", "회사 매출총이익률 (손익)"), "DSO_days": ("매출채권 회수기간", "일", "채권 청구 후 경과일 (③)"),
+           "return_rate_pct": ("반품률", "%", "자료 없음 (Corevia 반품 자료 없음)"),
+           "inventory_cover_weeks": ("재고 커버", "주", "자료 없음 (Corevia 재고 자료 없음)"),
+           "repurchase_rate_pct": ("90일 재구매율", "%", "자료 없음 (B2B·대리점에 해당 없음)")}
+    for r in _rows(root, "industry"):
+        nm, unit, cmp_ = ind.get(r["metric"], (r["metric"], "", ""))
+        out.append(dict(source=SRC["industry"], kind="업계 평균", subject="업계 전체", metric=nm, value=float(r["value"]), value_unit=unit,
+                        related_products="", agency_carried=None, relevance="간접", compare_with=cmp_, note=r["note"]))
+    nm = {"return_rate_pct": ("반품률", "%"), "repurchase_rate_pct": ("재구매율", "%"), "contribution_margin_pct": ("공헌이익률", "%")}
+    for r in _rows(root, "channel_bm"):
+        for c, (m, unit) in nm.items():
+            out.append(dict(source=SRC["channel_bm"], kind="채널 벤치마크", subject=r["channel_type"], metric=m, value=float(r[c]), value_unit=unit,
+                            related_products="", agency_carried=None, relevance="직접" if r["channel_type"] == "대리점" else "간접",
+                            compare_with="대리점 장려금 후 이익률 (추정)" if c == "contribution_margin_pct" and r["channel_type"] == "대리점" else "",
+                            note=r["source"] + " — 공헌이익 정의가 회사 계산과 다를 수 있음"))
+    for r in _rows(root, "category"):
+        pid = name_to_pid.get(r["category"], "")
+        out.append(dict(source=SRC["category"], kind="제품군 시장 성장", subject=r["category"], metric="연 시장 성장률",
+                        value=float(r["annual_growth_pct"]), value_unit="%", related_products=pid, agency_carried=pid in carried,
+                        relevance="직접" if pid in carried else "간접", compare_with="채널·제품별 실제 성장 (②)",
+                        note="외부 제품군 성장 (제품 마스터 market_growth_pct와 같음)"))
+    return out
+
+
+# ---------------------------------------------------------------- ⑫ 정성 자료 목록
+
+def qual_docs(root: Path) -> list[dict]:
+    """정성 문서 1개 = 1줄 (요지는 사람이 쓴 한 줄, w07/qual_sources.json). 문서 지문을 함께 남긴다."""
+    carried = carried_products(root)
+    cfg = json.loads(QUAL.read_text(encoding="utf-8"))
+    out = []
+    for q in cfg["sources"]:
+        p = root / q["path"]
+        title = next((ln.lstrip("# ").strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.startswith("#")), "")
+        prods = q["products"]
+        out.append(dict(path=q["path"], title=title, kind=q["kind"], company=q["company"], topics="·".join(q["topics"]),
+                        related_products="·".join(prods), agency_carried_products="·".join(p_ for p_ in prods if p_ in carried),
+                        relevance=q["relevance"], certainty=q["certainty"], summary=q["summary"], sha256=_sha(p)))
+    return out
+
+
 # ---------------------------------------------------------------- ④ 기준 숫자
 
 def constants(root: Path) -> list[dict]:
@@ -377,7 +430,8 @@ def constants(root: Path) -> list[dict]:
 
 TABLES = {"agency_month": agency_month, "channel_product_month": channel_product_month, "ar_item": ar_item,
           "constants": constants, "material_fx_month": material_fx_month, "product": product,
-          "customer_month": customer_month, "seasonal_index": seasonal_index, "agency_profile": agency_profile}
+          "customer_month": customer_month, "seasonal_index": seasonal_index, "agency_profile": agency_profile,
+          "benchmark": benchmark, "qual_docs": qual_docs}
 
 
 def build(root: Optional[str] = None, out: Optional[Path] = None) -> dict:

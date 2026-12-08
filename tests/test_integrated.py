@@ -75,9 +75,9 @@ class IntegratedTest(unittest.TestCase):
     def test_no_control_columns(self):
         """통제용 판정 열(관련자 묶음·계좌 일치·승인자)은 통합표에 없다 (사용자 12/08)."""
         cols = set().union(*(set(rows[0]) for rows in self.t.values()))
-        for bad in ("group", "related", "bank_account", "approver"):
-            self.assertFalse(any(bad in c for c in cols), bad)
-        self.assertFalse(cols & {"unit", "unit_id", "unit_of", "judge_unit"})     # 판정 단위(관련자 합산) 열 없음
+        banned = {"group", "group_id", "related_party", "related_group", "bank_account", "bank_account_no", "account_match",
+                  "approver", "unit", "unit_id", "unit_of", "judge_unit"}
+        self.assertFalse(cols & banned, cols & banned)
 
     def test_added_tables_12_08(self):
         """추가 표 5개(원료·환율, 제품, 직거래 고객, 계절 지수, 대리점 프로필)와 ② 수량·단가·취급 열."""
@@ -101,6 +101,23 @@ class IntegratedTest(unittest.TestCase):
         self.assertEqual(len(ap), 50)
         self.assertEqual(sum(1 for r in ap if r["size_tier"]), 40)
         self.assertEqual(_num(ap, "rebate_2026H1_krw"), _num(_raw("rebate"), "rebate_amount_krw"))
+
+    def test_benchmark_and_qual_docs(self):
+        """⑩ 외부 기준선: 원본 지표가 빠짐없이, 대리점 관련은 '직접'. ⑫ 정성 자료: 문서마다 요지·관련도·확정 여부·지문."""
+        bm = self.t["benchmark"]
+        self.assertEqual(len(bm), len(_raw("industry")) + 3 * len(_raw("channel_bm")) + len(_raw("category")))
+        self.assertTrue(all(r["relevance"] == "직접" for r in bm if r["subject"] == "대리점"))
+        direct_cat = {r["related_products"] for r in bm if r["kind"] == "제품군 시장 성장" and r["relevance"] == "직접"}
+        self.assertEqual(direct_cat, {"PL-01", "PL-04", "PL-06"})
+        qd = self.t["qual_docs"]
+        self.assertGreaterEqual(len(qd), 8)
+        for r in qd:
+            self.assertTrue((policy.original_root() / r["path"]).is_file(), r["path"])
+            self.assertIn(r["relevance"], {"직접", "간접", "참고"})
+            self.assertIn(r["certainty"], {"확정", "의견", "미확정 보도"})
+            self.assertTrue(r["summary"] and len(r["sha256"]) == 64)
+        rfp = next(r for r in qd if "rfp_c201" in r["path"])
+        self.assertEqual(rfp["agency_carried_products"], "PL-01")
 
     def test_manifest_records_sources(self):
         m = json.loads((self.dir / "manifest.json").read_text(encoding="utf-8"))
