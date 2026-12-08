@@ -137,10 +137,6 @@
     {"code": "T5-3", "q": "대리점 제품 구성이 회사보다 느린 시장에 몰려 있는가? (장려금으로 못 푸는 부분)", "scope": "취급 + 전체", "tables": ["⑥", "①"], "item": ["제품 가중", "성장 조건"], "calc": "mix_effect", "priority": "상", "topics": [],
      "dir": {"신호": "성장 가산 기준선을 대리점 구성 시장으로 (장려금으로 못 푸는 부분 분리)", "신호 없음": "유지"}},
     {"code": "T5-4", "q": "제품별 이익률 수준과 추세는?", "scope": "전체", "tables": ["②"], "item": [], "calc": "product_gpm", "priority": "중", "topics": [], "ref": true},
-    {"code": "T5-5", "q": "장려금으로 더 팔게 할 제품을 생산·품질이 받쳐 주는가?", "scope": "취급", "tables": ["⑥"], "item": ["제품 가중"], "calc": "capacity_quality", "priority": "중", "topics": ["생산 여력", "품질"],
-     "dir": {"신호": "가중 전 생산·품질 확인", "신호 없음": "가중해도 생산 여유 있음"}},
-    {"code": "T5-6", "q": "대리점이 팔지 않는 제품 중 기회가 있는가?", "scope": "미취급", "tables": ["⑥", "⑩", "⑫"], "item": ["제품 가중"], "calc": "uncarried", "priority": "중", "topics": ["신규 수요", "생산 여력", "품질"],
-     "dir": {"신호": "현재 지급기준 밖 — 취급 확대 시 가중 검토", "신호 없음": "유지"}},
 
     {"code": "T6-1", "q": "30일 넘게 연체한 대리점은 몇 곳이고 연체 잔액은 얼마인가? (보류 기준을 두면 얼마가 멈추나)", "scope": "취급", "tables": ["③", "①"], "item": ["연체 보류"], "calc": "bridge", "bridge": "A6-1", "priority": "상", "topics": [],
      "bridge_judge": {"census": true, "repeat": false, "signal": true, "flags": []},
