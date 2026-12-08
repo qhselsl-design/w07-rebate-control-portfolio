@@ -15,7 +15,8 @@
 예시
     from w07 import diag_engine as de
     de.run()["questions"]          # 질문 42개의 답 (섹터 A 경영진 진단 · B 통제)
-    de.run()["화면"]               # 경영진 카드(전제·함께 볼 위험) · 통제 목록
+    de.diagnose()                  # 진단 에이전트 출력: 섹터 A(경영진 진단)만, 통제 제외 (12/08)
+    de.run()["화면"]               # 경영진 카드(전제) · 통제 목록
     de.scan()["candidates"][:5]     # 자동 훑기 상위 현상 후보
     python -m w07.diag_engine       # 요약 출력
 """
@@ -1322,22 +1323,36 @@ def _short(text: str, n: int = 90) -> str:
 
 
 def cards(questions: list[dict]) -> dict:
-    """화면 나누기 (질문표 v2): 경영진 = 섹터 A 기준 카드, 통제 = 섹터 B 목록.
-    경영진 카드마다 전제(A0 중 확인할 거리) 한 줄과 함께 볼 위험(연결된 B 중 신호 있는 것) 한 줄을 붙인다 (핵심 확장 ①)."""
+    """화면 나누기: 경영진 = 섹터 A 기준 카드(전제 = A0 중 확인할 거리 한 줄), 통제 = 섹터 B 목록.
+    12/08: 경영진 카드에 통제 위험 줄을 붙이지 않는다 (진단 에이전트는 통제를 다루지 않음)."""
     secs = {k: v for k, v in config().get("sectors", {}).items() if not k.startswith("_")}
-    by_code = {q.get("code"): q for q in questions}
     premise = [f"{q['code']} {_short(q['답'])}" for q in questions if q.get("sector") == "A0" and q["상태"] == "확인할 거리"]
     exec_cards, control = [], []
     for sec, meta in secs.items():
         qs = [q for q in questions if q.get("sector") == sec]
         if meta.get("screen") == "경영진":
-            risks = [f"{c} {_short(by_code[c]['답'])}" for c in meta.get("risks", []) if c in by_code and by_code[c].get("신호")]
-            exec_cards.append(dict(섹터=sec, 이름=meta["name"], 질문=[q["code"] for q in qs],
-                                   전제=premise if sec != "A0" else [], 함께볼위험=risks))
+            exec_cards.append(dict(섹터=sec, 이름=meta["name"], 질문=[q["code"] for q in qs], 전제=premise if sec != "A0" else []))
         else:
             control.append(dict(섹터=sec, 이름=meta["name"], 질문=[q["code"] for q in qs],
                                 확인할거리=[q["code"] for q in qs if q["상태"] in ("확인할 거리", "현업 질문", "자료 이상", "계산 오류")]))
     return dict(경영진=exec_cards, 통제=control)
+
+
+CONTROL_GROUPS = ("G-01",)   # 관련자 판정으로 만든 묶음 → 통제 영역. 진단에서는 장려율이 높은 '현상'으로만 (A2-1 하나 빼기)
+
+
+def diagnose(with_scan: bool = True) -> dict:
+    """진단 에이전트 출력 (사용자 12/08): 지급기준을 바꾸기 위해 대리점 채널에 무슨 일이 일어나고 무엇이 문제인지.
+    섹터 A(경영진 진단) 질문과 카드만 낸다. 통제(섹터 B, 겹침, 관련자 묶음 비교)는 넣지 않는다 — 통제는 run()."""
+    a_ids = [q["id"] for q in config()["questions"] if q.get("sector", "").startswith("A")]
+    qs = [answer(i) for i in a_ids]
+    out = dict(questions=qs, 카드=cards(qs)["경영진"], 기준=f"{policy.PERIODS[0]}~{policy.LAST} · 채권 {policy.AR_ASOF}",
+               원칙="AI는 추천, 결정은 경영진(M1~M4) · 정황은 부정 판단이 아님(M6)")
+    if with_scan:
+        sc = scan()
+        out["scan"] = {**sc, "candidates": [c for c in sc["candidates"]
+                                         if not str(c.get("묶음", "")).startswith(CONTROL_GROUPS)]}
+    return out
 
 
 def run(with_scan: bool = True) -> dict:

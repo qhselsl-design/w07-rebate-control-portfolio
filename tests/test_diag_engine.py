@@ -158,10 +158,10 @@ class DiagEngineTest(unittest.TestCase):
         self.assertAlmostEqual(o["대상"], 0.141, places=3)
         self.assertAlmostEqual(o["비대상"], 0.104, places=3)
         self.assertAlmostEqual(o["직거래"], 0.056, places=3)
-        self.assertEqual(c["A2-5"]["값"]["한도"], 2_000_000)
-        self.assertTrue(c["A2-5"]["값"]["합산"])
-        self.assertLessEqual(c["A2-5"]["값"]["건별최대"], 2_000_000)
-        self.assertEqual({o["단위"] for o in c["A2-5"]["값"]["초과"]}, {"G-01"})
+        self.assertEqual(c["B1-9"]["값"]["한도"], 2_000_000)
+        self.assertTrue(c["B1-9"]["값"]["합산"])
+        self.assertLessEqual(c["B1-9"]["값"]["건별최대"], 2_000_000)
+        self.assertEqual({o["단위"] for o in c["B1-9"]["값"]["초과"]}, {"G-01"})
         self.assertEqual(c["A3-2"]["값"]["단위수"], 38)
         self.assertEqual(c["A3-3"]["값"]["최대고객"], "C-101")
         self.assertAlmostEqual(c["A3-3"]["값"]["최대고객_증감"], -0.14, places=2)
@@ -173,14 +173,24 @@ class DiagEngineTest(unittest.TestCase):
         self.assertEqual((len(b["값"]["승인없음"]), len(b["값"]["승인전"])), (5, 1))
 
     def test_v2_screen_cards(self):
-        """경영진 카드 = 섹터 A 7개, 전제(A0 확인할 거리)와 함께 볼 위험(신호 있는 B)이 붙는다. 통제 = 섹터 B 4개."""
+        """경영진 카드 = 섹터 A 7개, 전제(A0 확인할 거리)만 붙고 통제 위험 줄은 없다(12/08). 통제 = 섹터 B 4개."""
         s = self.res["화면"]
         self.assertEqual([x["섹터"] for x in s["경영진"]], ["A0", "A1", "A2", "A3", "A4", "A5", "A6"])
         self.assertEqual([x["섹터"] for x in s["통제"]], ["B1", "B2", "B3", "B4"])
         a2 = next(x for x in s["경영진"] if x["섹터"] == "A2")
-        self.assertTrue(any(r.startswith("B1-8") for r in a2["함께볼위험"]))
+        self.assertNotIn("함께볼위험", a2)
         self.assertTrue(any(p.startswith("A0-1") for p in a2["전제"]))
         self.assertIn("B1-8", next(x for x in s["통제"] if x["섹터"] == "B1")["확인할거리"])
+
+    def test_diagnose_has_no_control(self):
+        """진단 에이전트 출력(diagnose)은 섹터 A만 — 통제 질문·겹침·관련자 묶음 비교가 없다 (사용자 12/08)."""
+        r = de.diagnose()
+        self.assertTrue(r["questions"])
+        self.assertTrue(all(q["sector"].startswith("A") for q in r["questions"]))
+        self.assertNotIn("겹침", r)
+        self.assertFalse(any(c["묶음"].startswith("G-01") for c in r["scan"]["candidates"]))
+        codes = {q["code"] for q in r["questions"]}
+        self.assertNotIn("A2-5", codes)                           # 지급 한도 규모 → 통제 B1-9
 
     def test_v2_missing_external_file(self):
         real = de._read
