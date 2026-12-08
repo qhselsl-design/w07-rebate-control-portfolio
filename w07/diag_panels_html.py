@@ -101,6 +101,7 @@ def panel_html(p: dict) -> str:
         out.append('<div class="sub">장려율 구간별 곳 수 (붉은 막대 = G-01)</div>' + _bars(items, 1))
         out.append(_table(p["표"], "22%"))
         out.append(_table(p["표2"], "44%", mark_g01=False))
+        out.append(_table(p.get("표3"), "44%", mark_g01=False))
     else:
         out.append(_table(p["표"], "28%"))
     out.append('<ul class="k">' + "".join(f"<li>{_e(k)}</li>" for k in p["핵심"]) + "</ul>")
@@ -116,14 +117,27 @@ def panel_html(p: dict) -> str:
     return "".join(out)
 
 
-def body(ps: list[dict]) -> str:
+def memo_html(interp: dict) -> str:
+    """AI 해석 메모(diag_interpret.write) → 맨 위 판. 검증(숫자·인용·금지어)을 통과 못 하면 규칙 문장으로 이미 바뀐 상태."""
+    ck = interp["check"]
+    pill = (f'<span class="pill ok">검증 통과 · 숫자 {ck["numbers"]["checked"]}개 대조</span>' if ck["ok"]
+            else '<span class="pill hy">검증 문제 있음</span>')
+    secs = "".join(f'<div class="sub">{html.escape(t)}</div><ul class="k">' + "".join(f"<li>{_e(x)}</li>" for x in xs) + "</ul>"
+                   for t, xs in interp["sections"] if xs)
+    return (f'<div class="pn"><div class="hd"><span class="tt">진단 요약 (AI 해석)</span><span>{pill}</span></div>'
+            f'<div class="q">카드를 읽어 준 글 — 판정·등급은 바꾸지 않음. 결정은 권한 있는 사람(M1~M4)</div>{secs}'
+            f'<div class="wn">작성: {html.escape(interp["source"])}{" · " + html.escape(interp["note"]) if interp.get("note") else ""} · '
+            f'정황은 부정 판단 아님(M6)</div></div>')
+
+
+def body(ps: list[dict], interp: Optional[dict] = None) -> str:
     return (f'<style>{CSS}</style><h2 class="sr-only" style="position:absolute;left:-9999px">대리점 채널 진단 화면: 주제별 판 {len(ps)}개</h2>'
-            f'<div class="w">{"".join(panel_html(p) for p in ps)}</div>')
+            f'<div class="w">{memo_html(interp) if interp else ""}{"".join(panel_html(p) for p in ps)}</div>')
 
 
-def page(ps: list[dict], title: str = "대리점 채널 진단") -> str:
+def page(ps: list[dict], title: str = "대리점 채널 진단", interp: Optional[dict] = None) -> str:
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            f"<title>{html.escape(title)}</title><style>{ROOT}</style></head><body>{body(ps)}</body></html>")
+            f"<title>{html.escape(title)}</title><style>{ROOT}</style></head><body>{body(ps, interp)}</body></html>")
 
 
 if __name__ == "__main__":  # pragma: no cover

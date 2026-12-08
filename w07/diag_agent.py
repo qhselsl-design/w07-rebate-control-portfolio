@@ -628,12 +628,22 @@ def c_size_rate(q):
 
 def c_concentration(q):
     pr = profile()
-    v = sorted((f(pr[a]["rebate_2026H1_krw"]) or 0 for a in eligible(False)), reverse=True)
-    t = sum(v)
-    s5, s10 = sum(v[:5]) / t, sum(v[:10]) / t
-    e5, e10 = 5 / len(v), 10 / len(v)
-    return R(f"장려금 {len(v)}곳 중 상위 5곳 {pct(s5, sign=False)}, 상위 10곳 {pct(s10, sign=False)} (고르게면 {pct(e5, sign=False)}·{pct(e10, sign=False)})",
-             values=dict(top5=s5, top10=s10), census=True, repeat=False, signal=s5 / e5 >= J()["concentration_x"])
+    """장려금 몰림. 장려금은 실적에 비례하므로 '고르게(곳 수 비율)'뿐 아니라 같은 곳들의 실적 비중과도 견준다 —
+    장려금 몫이 실적 몫보다 크면 장려율 차이 때문에 더 몰린 것."""
+    d = policy._d(None)
+    ids = [a for a in eligible(False) if a in d["R"]]
+    top = sorted(ids, key=lambda a: -d["R"][a])
+    tr, ts = sum(d["R"][a] for a in ids), sum(d["S"][a] for a in ids)
+    sh = lambda xs, k, t: sum(d[k][a] for a in xs) / t
+    s5, s10 = sh(top[:5], "R", tr), sh(top[:10], "R", tr)
+    p5, p10 = sh(top[:5], "S", ts), sh(top[:10], "S", ts)
+    e5, e10 = 5 / len(ids), 10 / len(ids)
+    g1 = [a for a in g01() if a in d["R"]]
+    gr, gs = sh(g1, "R", tr), sh(g1, "S", ts)
+    return R(f"장려금 {len(ids)}곳 중 상위 5곳 {pct(s5, sign=False)}, 상위 10곳 {pct(s10, sign=False)} (곳 수 비율이면 {pct(e5, sign=False)}·{pct(e10, sign=False)}; "
+             f"같은 곳들의 실적 비중 {pct(p5, sign=False)}·{pct(p10, sign=False)}). G-01 {len(g1)}곳은 실적 {pct(gs, sign=False)}에 장려금 {pct(gr, sign=False)}",
+             values=dict(top5=s5, top10=s10, perf5=p5, perf10=p10, even5=e5, even10=e10, g01_rebate=gr, g01_perf=gs, n=len(ids)),
+             census=True, repeat=False, signal=s5 / e5 >= J()["concentration_x"])
 
 
 def c_rate_halves(q):
@@ -773,12 +783,21 @@ def c_baseline_options(q):
 def c_channel_overview(q):
     o = agency_orders()
     hs = ("2024H2", "2025H1", "2025H2", "2026H1")
-    el = eligible(False)
+    """채널 전체 2년 흐름 (3차 블라인드: 판에 결과가 '—' → 숫자를 값으로 남김).
+    대리점 전체(대상+G-01+비대상) 주문 반기 합계, 2년(2024H2→2026H1) 변화와 연 환산, 장려금 실적 6개월 추세."""
+    el, allag = eligible(False), eligible(False) + non_eligible()
     tot = {h: sum(o.get((a, h, "합"), 0) for a in el) for h in hs}
+    tall = {h: sum(o.get((a, h, "합"), 0) for a in allag) for h in hs}
+    chg = tall[hs[-1]] / tall[hs[0]] - 1
+    ann = (1 + chg) ** (1 / 1.5) - 1                                   # 2024H2 → 2026H1 = 1.5년
     perf = agency_perf_month()
-    return R("대상 대리점 주문(반기): " + " → ".join(f"{h} {tot[h] / 1e8:.2f}억" for h in hs)
-             + f" / 장려금 실적 2026년 월 {perf[0] / 1e8:.2f}억 → {perf[-1] / 1e8:.2f}억 원 (6개월 추세 {pct(pol()['growth']['channel'])}/년, "
-             f"G-01 빼면 {pct(pol()['growth']['channel_ex_g01'])}). 주문은 실적의 약 1/4 표본", ref=True)
+    g = pol()["growth"]
+    return R(f"대리점 전체({len(allag)}곳) 주문(반기): " + " → ".join(f"{h} {tall[h] / 1e8:.2f}억" for h in hs)
+             + f" — {hs[0]}→{hs[-1]} {pct(chg)} (연 환산 {pct(ann)}). 그중 대상(G-01 포함) " + " → ".join(f"{tot[h] / 1e8:.2f}억" for h in hs)
+             + f" / 장려금 실적 2026년 월 {perf[0] / 1e8:.2f}억 → {perf[-1] / 1e8:.2f}억 원 (6개월 추세 {pct(g['channel'])}/년, "
+             f"G-01 빼면 {pct(g['channel_ex_g01'])}). 주문은 실적의 약 1/4 표본",
+             values=dict(orders_all={h: tall[h] for h in hs}, orders_eligible={h: tot[h] for h in hs}, change=chg, annual=ann,
+                         perf_trend=g["channel"], perf_trend_ex_g01=g["channel_ex_g01"]), census=True, ref=True)
 
 
 def c_main_product(q):

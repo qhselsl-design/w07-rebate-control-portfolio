@@ -157,6 +157,9 @@ def p2_trend(cards) -> dict:
     g = groups()
     series = {"직거래": [_direct_orders(h) for h in HALVES]}
     series.update({("대상(G-01 제외)" if k == "대상" else k): [_sum_orders(v, h) for h in HALVES] for k, v in g.items()})
+    allag = [a for v in g.values() for a in v]
+    series[f"대리점 전체 ({len(allag)}곳)"] = [_sum_orders(allag, h) for h in HALVES]
+    t81 = cards["T8-1"]["값"]
     # 3차 블라인드: 직거래 1,300억대 금액이 대리점 숫자를 가림 → 반기 흐름은 지수(2024H2 = 100), 금액은 2026H1 한 칸만
     rows = [[k] + [f"{x / v[0] * 100:.0f}" if v[0] else "—" for x in v] + [won(v[3]), pct(_yoy(v[3], v[1]))] for k, v in series.items()]
     t31 = cards["T3-1"]["값"]
@@ -168,6 +171,10 @@ def p2_trend(cards) -> dict:
              [f"2026H1 같은 반기 전년비: 직거래 {pct(yo['직거래'])}, 대상 {pct(yo['대상(G-01 제외)'])}, G-01 {pct(yo['G-01'])}, 비대상 {pct(yo['비대상'])} "
               f"vs 시장 {pct(t31['market'], 2)}/년 — 시장보다 느린 묶음: {', '.join(k for k, v in yo.items() if v is not None and v < t31['market'])}"
               + (f"; 빠른 묶음: {', '.join(k for k, v in yo.items() if v is not None and v >= t31['market'])} (3곳뿐이라 시험 못 함)" if any(v is not None and v >= t31['market'] for v in yo.values()) else "") + ".",
+              f"2년 흐름 (T8-1): 대리점 전체 주문 {HALVES[0]} → {HALVES[-1]} {pct(t81['change'])} (연 환산 {pct(t81['annual'])}), "
+              f"같은 반기끼리(전년비)는 {pct(yo[next(k for k in yo if k.startswith('대리점 전체'))])} vs 시장 {pct(t31['market'], 2)}/년 — "
+              + ("두 기준 모두 시장보다 느림." if max(t81['annual'], yo[next(k for k in yo if k.startswith('대리점 전체'))]) < t31['market']
+                 else "기준점에 따라 시장보다 빠르기도 느리기도 함 → 채널 전체가 시장보다 빠른지 느린지 말 못 함 (반기 4개뿐)."),
               f"대상만 다시 뽑으면 범위 {pct(t31['ci'][0])} ~ {pct(t31['ci'][1])} → 0을 넘나들어 대상이 줄었다고 단정 못 함 (T3-1).",
               f"장려금 기준 매출 실적(대상 전체, G-01 포함 40곳) 2026년 1~6월 {won(perf[0])} → {won(perf[-1])}: 6개월 동안 흔들림이 작음 — 해마다 되풀이되는지는 자료가 6개월뿐이라 모름 (T2-2)."],
              _ev(cards, "T3-1", "T8-1", "T2-2"),
@@ -247,7 +254,7 @@ def p3_contribution(cards) -> dict:
               f"직거래 판관비 자리를 대리점에서는 장려금 + 할인이 대신하는 셈.",
               f"대리점에도 판관비가 매출의 {pct(a['cm'], 1, False)} 넘게 들면(직거래의 {a['cm'] / op:.0%}) 대상 대리점은 손해. "
               f"G-01은 {pct(g1['cm'], 1, False)}(직거래의 {g1['cm'] / op:.0%})만 들어도 손해 — 대리점에 드는 회사 비용은 현업 답 모름."],
-             _ev(cards, "T0-1", "T0-2", "T3-2", "T7-1"),
+             _ev(cards, "T0-1", "T0-2", "T3-2"),   # T7-1(정률 대 이익 연동)은 기준 설계 에이전트 몫 (사용자 12/08)
              ["식: 실질 공헌이익 = 매출 − 매출원가 − 단가 할인 − 장려금 (판관비 전)",
               "단가 할인은 제품별 할인(판 4)을 묶음의 주문 비중으로 가중", "표3 반기 추이는 2024H1부터 (원가 기준 시점, 판 8과 같음)",
               "광고·판촉비, 배송·반품물류비, 반품은 채널별 자료 없음 → 0으로 둠 (그만큼 높게 나옴)",
@@ -393,6 +400,11 @@ def p7_rate_by_agency(cards) -> dict:
                   ["장려율 범위", f"{pct(min(rv.values()), 2, False)} ~ {pct(max(rv.values()), 2, False)}", f"{pct(min(rest), 2, False)} ~ {pct(max(rest), 2, False)}"],
                   ["장려금 ÷ 매출총이익 (묶음 합계)", pct(al["burden"], 1, False), pct(a["burden"], 1, False)],
                   ["장려금 합계", won(al["R"]), won(a["R"])]])
+    c44 = cards["T4-4"]["값"]
+    t3 = dict(열=["몰림 (T4-4, 장려금 많은 순)", "장려금 몫", "같은 곳들의 실적 몫", "곳 수 비율"],
+              행=[["상위 5곳", pct(c44["top5"], 1, False), pct(c44["perf5"], 1, False), pct(c44["even5"], 1, False)],
+                  ["상위 10곳", pct(c44["top10"], 1, False), pct(c44["perf10"], 1, False), pct(c44["even10"], 1, False)],
+                  ["G-01 (3곳)", pct(c44["g01_rebate"], 1, False), pct(c44["g01_perf"], 1, False), pct(3 / c44["n"], 1, False)]])
     zs = [(rv[x] - mu) / sd for x in g1]
     gap_rows = [r for r in rows if r[2] == "비어 있음"]
     return P(7, "장려율 구간별 비교 (G-01을 따로 보는 이유)", "비슷한 장려율끼리 묶으면 어떻게 나뉘나? G-01은 왜 따로 보나?",
@@ -403,10 +415,13 @@ def p7_rate_by_agency(cards) -> dict:
               + f"G-01 {len(g1)}곳만 {pct(min(rv[x] for x in g1), 2, False)} ~ {pct(max(rv[x] for x in g1), 2, False)} — 나머지 평균에서 표준편차 {min(zs):.1f}~{max(zs):.1f}개만큼 떨어짐.",
               f"그래서 대상 묶음에 섞으면 평균·범위·상관이 G-01 3곳에 끌려감 → 묶음 통계는 G-01을 빼고, G-01은 따로 보임. "
               f"G-01은 장려금이 매출총이익의 {pct(gg['burden'], 1, False)} (나머지 {pct(a['burden'], 1, False)}).",
-              f"G-01을 넣으면 '장려금 ÷ 매출총이익' {pct(al['burden'], 1, False)}, 빼면 {pct(a['burden'], 1, False)} — 경영진 화면은 넣은 값."],
+              f"G-01을 넣으면 '장려금 ÷ 매출총이익' {pct(al['burden'], 1, False)}, 빼면 {pct(a['burden'], 1, False)} — 경영진 화면은 넣은 값.",
+              f"몰림 (T4-4): 장려금 상위 5곳이 {pct(c44['top5'], 1, False)}를 받지만 그 5곳의 실적 몫도 {pct(c44['perf5'], 1, False)} — "
+              + ("장려금 몰림은 대부분 실적 몰림 그대로. " if c44["top5"] - c44["perf5"] < 0.02 else "실적 몫보다 장려금이 더 몰림. ")
+              + f"G-01은 실적 {pct(c44['g01_perf'], 1, False)}에 장려금 {pct(c44['g01_rebate'], 1, False)} — 장려율 차이만큼 더 받음."],
              _ev(cards, "T4-2", "T4-3", "T4-4"),
              [f"구간은 {pct(BAND, 1, False)}p 폭으로 고정 (곳 수가 적은 구간은 숫자가 흔들림 — 구간 사이 차이로 읽지 말 것)",
-              "장려율은 2026H1 반기 (장려금 ÷ 실적)", G01_NOTE, "G-01 판단(관련 여부)은 통제 쪽 업무 — 이 진단은 장려율 숫자만 봄"], table2=t2,
+              "장려율은 2026H1 반기 (장려금 ÷ 실적)", G01_NOTE, "G-01 판단(관련 여부)은 통제 쪽 업무 — 이 진단은 장려율 숫자만 봄"], table2=t2, table3=t3,
              chart=dict(종류="막대", x=[r[0] for r in rows], 계열={"곳 수": [int(r[1]) for r in rows]},
                         강조=[r[0] for r in rows if "G-01" in r[2]]))
 

@@ -148,8 +148,6 @@
     {"code": "T6-3", "q": "연체가 큰 대리점에 몰려 있는가?", "scope": "취급", "tables": ["③", "⑨"], "item": ["연체 보류", "지급률 구간"], "calc": "overdue_size", "priority": "중", "topics": [],
      "dir": {"신호": "큰 대리점 보류·상한 강화", "신호 없음": "유지, 큰 잔액 대리점 따로 봄"}},
 
-    {"code": "T7-1", "q": "정률을 유지할 때와 이익에 연동할 때 회사에 남는 몫이 얼마나 다른가?", "scope": "취급", "tables": ["②", "④"], "item": ["지급률 구간"], "calc": "fixed_vs_linked", "priority": "상", "topics": [],
-     "dir": {"신호": "기본율을 이익 연동으로 검토", "신호 없음": "정률 유지"}},
     {"code": "T7-2", "q": "성장 기준선을 무엇으로 할까? (외부 제품군 시장 / 직거래 같은 제품 / 계절 보정)", "scope": "취급", "tables": ["⑩", "②", "⑧"], "item": ["성장 조건"], "calc": "baseline_options", "priority": "상", "topics": [], "ref": true},
     {"code": "T7-3", "q": "실제 결재액이 정책 계산(C안)과 얼마나 다른가?", "scope": "취급", "tables": ["①", "④"], "item": ["지급률 구간"], "calc": "bridge", "bridge": "A4-3", "priority": "중", "topics": [],
      "bridge_judge": {"census": true, "repeat": false, "signal": true, "flags": []},

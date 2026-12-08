@@ -35,5 +35,24 @@ class ScreenTest(unittest.TestCase):
         self.assertNotIn(" 원<", self.html)                                # 금액은 한 단위로 줄임
 
 
+@unittest.skipUnless(_ready(), "통합표·원본 없음")
+class RunTest(unittest.TestCase):
+    def test_one_command_makes_screen_report_and_panels(self):
+        """명령 하나(diag_run)로 화면·문서·판 JSON을 같은 카드에서 만든다. 화면 맨 위에 AI 해석 요약."""
+        import json
+        import tempfile
+        from pathlib import Path
+        from w07 import diag_run
+        with tempfile.TemporaryDirectory() as t:
+            r = diag_run.run(Path(t), day="20990101")
+            self.assertTrue(all(p.is_file() for p in r["files"].values()))
+            html = r["files"]["화면"].read_text(encoding="utf-8")
+            self.assertIn("진단 요약 (AI 해석)", html)
+            self.assertLess(html.index("진단 요약"), html.index("1 대리점 특성"))
+            j = json.loads(r["files"]["판"].read_text(encoding="utf-8"))
+            self.assertEqual(len(j["판"]), 8)
+            self.assertTrue(j["해석검증"])
+
+
 if __name__ == "__main__":
     unittest.main()

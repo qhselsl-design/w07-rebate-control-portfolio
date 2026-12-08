@@ -57,18 +57,28 @@ class DiagAgentTest(unittest.TestCase):
         self.assertEqual(self.c["T2-2"]["등급"], "가설")
 
     def test_strength_labels(self):
-        self.assertEqual(self.c["T7-1"]["근거강도"], "약함")       # 정책 몫 가정
-        self.assertIn("정책 가정", self.c["T7-1"]["강도이유"])
         self.assertEqual(self.c["T3-3"]["근거강도"], "약함")       # 비대상 7곳
         self.assertEqual(self.c["T0-1"]["근거강도"], "보통")       # 추정
-        self.assertTrue(self.c["T7-1"]["방향"].endswith("(자료 보완 후)"))
         self.assertEqual(self.c["T3-3"]["방향"], "판단 보류")
+
+    def test_design_questions_left_to_design_agent(self):
+        """정률 대 이익 연동 비교(T7-1)는 기준 설계 에이전트 몫 — 진단에서 뺌 (사용자 12/08)."""
+        self.assertNotIn("T7-1", self.c)
+
+    def test_concentration_compared_with_performance(self):
+        """T4-4: 장려금 몰림을 곳 수 비율뿐 아니라 같은 곳들의 실적 몫과 견줌. T8-1: 2년 흐름 숫자를 값으로 남김."""
+        v = self.c["T4-4"]["값"]
+        self.assertTrue(0 < v["perf5"] < 1 and 0 < v["perf10"] < 1)
+        self.assertGreater(v["g01_rebate"], v["g01_perf"])
+        self.assertEqual(v["n"], 40)
+        o = self.c["T8-1"]["값"]
+        self.assertEqual(len(o["orders_all"]), 4)
+        self.assertAlmostEqual(o["annual"], (1 + o["change"]) ** (1 / 1.5) - 1)
 
     def test_values_match_exec_screen(self):
         """경영진 화면과 같은 숫자 (정의 통일)."""
         b = policy.diagnosis()["burden"]
         self.assertAlmostEqual(self.c["T0-1"]["값"]["rebate_to_gp"], b["rebate_to_gp_now"])
-        self.assertAlmostEqual(self.c["T7-1"]["값"]["linked"], b["linked_company_margin_outlook"])
         self.assertIn("-6.0%", self.c["T3-1"]["현상"])
 
     def test_seasonality_checked_by_product(self):
