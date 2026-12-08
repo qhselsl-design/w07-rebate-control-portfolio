@@ -73,7 +73,11 @@ def options(x: dict, cfg: Optional[dict] = None) -> list[tuple[dict, policy.Poli
 
 def compare(x: dict, cfg: Optional[dict] = None) -> list[dict]:
     """선택지별 결과 — C안 계산 함수(compare_options)에 진단 숫자(할인 반영 부담·실질 공헌이익·손익 0 판관비)를 더함."""
-    opts = options(x, cfg)
+    return measure(x, options(x, cfg))
+
+
+def measure(x: dict, opts: list[tuple[dict, policy.Policy]]) -> list[dict]:
+    """(설명, Policy) 목록을 같은 정의로 계산 — 기본율 선택지와 AI 후보(w07.criteria_candidates)가 함께 씀."""
     cards = policy.compare_options([p for _, p in opts])["cards"]
     rows = []
     for (o, p), c in zip(opts, cards):
