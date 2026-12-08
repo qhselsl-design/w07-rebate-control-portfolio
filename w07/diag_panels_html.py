@@ -135,6 +135,12 @@ def body(ps: list[dict], interp: Optional[dict] = None) -> str:
             f'<div class="w">{memo_html(interp) if interp else ""}{"".join(panel_html(p) for p in ps)}</div>')
 
 
+def embed(ps: list[dict], interp: Optional[dict] = None) -> str:
+    """앱 화면 안에 끼우는 조각: 색 변수를 .w 안에만 두어 앱 스타일과 안 섞임."""
+    scoped = ROOT.replace(":root", ".w").replace("body{", ".w-unused{")
+    return f"<style>{scoped}.w{{max-width:none}}</style>" + body(ps, interp)
+
+
 def page(ps: list[dict], title: str = "대리점 채널 진단", interp: Optional[dict] = None) -> str:
     return (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             f"<title>{html.escape(title)}</title><style>{ROOT}</style></head><body>{body(ps, interp)}</body></html>")

@@ -18,6 +18,13 @@ from typing import Optional
 from . import diag_agent as da, diag_interpret, diag_panels, diag_panels_html
 
 
+def compute() -> dict:
+    """파일 없이 계산만 (앱 화면용). 카드 한 번 → 판·해석."""
+    out = da.run(discover=True)
+    cards = {c["코드"]: c for c in out["카드"]}
+    return dict(panels=diag_panels.panels(cards), interp=diag_interpret.write(out), out=out)
+
+
 def run(out_dir: Optional[Path] = None, day: Optional[str] = None) -> dict:
     out_dir = Path(out_dir or Path(__file__).resolve().parents[1] / "docs")
     day = day or dt.date.today().strftime("%Y%m%d")

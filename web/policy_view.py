@@ -23,6 +23,7 @@ bp = Blueprint("policy", __name__)
 TOP = "장려금 정책"
 STAGE = "5 정책 선택"  # 순환 띠의 5번 (web/shell.py STAGES)
 EXEC_ROLE = "경영진"
+SUBS = [("채널 진단", "/policy/diag"), ("정책 선택", "/policy")]  # 12/08: 진단 에이전트 화면을 정책 선택 앞에
 GPM_CHOICES = [(0.1926, "19.26% (현재 추정)"), (0.178, "17.8% (하한 시나리오)"), (0.168, "16.8%"), (0.158, "15.8% (하한 끝)")]
 HOLD_CHOICES = [(0, "연체가 있으면 모두"), (30, "약정일 지나 30일 초과 (기본)"), (90, "90일 초과")]
 HOLD_DEFAULT = policy.Policy().hold_days  # 30 (12/06 변경)
@@ -150,13 +151,38 @@ def month_effect(pol: policy.Policy) -> dict:
 
 
 # ------------------------------------------------------------------ 화면
+_DIAG: dict = {}  # 진단 결과 (자료가 바뀌지 않으니 서버가 켜져 있는 동안 한 번만 계산)
+
+
+def diag_result() -> dict:
+    if "r" not in _DIAG:
+        from w07 import diag_run
+        _DIAG["r"] = diag_run.compute()
+    return _DIAG["r"]
+
+
+@bp.get("/policy/diag")
+def diag_view():
+    """채널 진단 (진단 에이전트, 12/08): 주제별 판 8개 + AI 해석 요약. 숫자는 w07.diag_panels 결과 그대로."""
+    r = _gate()
+    if not policy.available():
+        return render_template("policy_diag.html", top=TOP, subs=SUBS, sub="채널 진단", stage=STAGE, stages=shell.STAGES,
+                               view="policy_diag", missing=True, role=r, screen="")
+    from markupsafe import Markup
+    from w07 import diag_panels_html
+    d = diag_result()
+    return render_template("policy_diag.html", top=TOP, subs=SUBS, sub="채널 진단", stage=STAGE, stages=shell.STAGES,
+                           view="policy_diag", missing=False, role=r,
+                           screen=Markup(diag_panels_html.embed(d["panels"], d["interp"])), grades=d["out"]["등급수"])
+
+
 @bp.get("/policy")
 def view():
     r = _gate()
     k = knobs(request.args)
     pol = to_policy(k)
     if not policy.available():
-        return render_template("policy.html", top=TOP, subs=None, sub=None, stage=STAGE, stages=shell.STAGES, view="policy", missing=True, role=r)
+        return render_template("policy.html", top=TOP, subs=SUBS, sub="정책 선택", stage=STAGE, stages=shell.STAGES, view="policy", missing=True, role=r)
     diag = policy.diagnosis()
     cmp = policy.compare_options()
     wi = policy.what_if(pol)
@@ -179,7 +205,7 @@ def view():
     msg = fsession.pop("policy_msg", None)
     opts = [(c["key"], c["label"]) for c in cmp["cards"]] + [("W", f"What-If 값: {pol.label}")]
     return render_template(
-        "policy.html", top=TOP, subs=None, sub=None, stage=STAGE, stages=shell.STAGES, view="policy:" + _qs(k), missing=False,
+        "policy.html", top=TOP, subs=SUBS, sub="정책 선택", stage=STAGE, stages=shell.STAGES, view="policy:" + _qs(k), missing=False,
         diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
         goal_choices=GOAL_CHOICES, goal_ranges=goal_ranges, goal_hints=GOAL_HINTS, k=k, qs=_qs(k),
         default_k=is_default(k), gpm_choices=GPM_CHOICES, hold_choices=HOLD_CHOICES, knob_def=KNOBS,
