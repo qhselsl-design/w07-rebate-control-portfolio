@@ -450,6 +450,13 @@ def _normalize(kind: str, facts: dict, draft: dict, got: dict) -> dict:
     return ans
 
 
+def clear_pause() -> None:
+    """쉬는 시간을 풀어 다음 호출이 바로 구글까지 가게 한다.
+    같은 화면에서 앞 호출이 일시 오류(503)로 실패해도 다음 호출은 따로 시도할 때 쓴다 (12/08)."""
+    global _down_until
+    _down_until = 0.0
+
+
 def _call(system: str, prompt: str, schema: dict, blobs: Optional[list[tuple[str, bytes]]] = None,
           temperature: float = 0.0) -> dict:
     """Gemini API 한 번 호출. 테스트에서는 이 함수를 바꿔 끼운다."""

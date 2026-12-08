@@ -5,12 +5,12 @@
   <table class="pv-kv" style="margin-top:6px;max-width:640px">
     <tr><td>선택안</td><td>{{ draft.label }}</td></tr>
     <tr><td>AI 추천과 같은가</td><td>{{ "예 (추천 " ~ draft.recommended ~ ")" if draft.follows_ai else "아니요 (AI 추천 " ~ draft.recommended ~ ", 경영진이 다르게 선택)" }}</td></tr>
-    <tr><td>장려금 몫 · 보류 기준</td><td>{% if draft.policy.current %}현행(재량){% elif draft.policy.base_rate %}매출 정률 {{ pct(draft.policy.base_rate, 2) }}{% else %}{{ pct(draft.policy.share) }}{% endif %} · {{ "연체 시 모두" if draft.policy.hold_days == 0 else draft.policy.hold_days ~ "일 초과" }}</td></tr>
+    <tr><td>장려금 몫 · 보류 기준</td><td>{% if draft.policy.current %}현행(재량){% elif draft.policy.base_rate %}매출 정률 {{ pct(draft.policy.base_rate, 2) }}{% else %}{{ pct(draft.policy.share) }}{% endif %} · {{ "연체 시 모두" if draft.policy.hold_days == 0 else ("보류 없음" if draft.policy.hold_days >= 1000000 else draft.policy.hold_days ~ "일 초과") }}</td></tr>
     <tr><td>이유</td><td style="white-space:normal;text-align:left">{{ draft.reason }}</td></tr>
     <tr><td>누가 · 언제</td><td>{{ draft.by }} · {{ draft.at }}</td></tr>
   </table>
   <div class="pv-note">{% if draft.event_id %}사건 {{ draft.event_id }} 정책확정으로 이력에 남았습니다. 2 규칙 검증이 이 기준을 읽습니다.{% else %}세션에만 저장한 초안입니다.{% endif %}</div>
   {% if can_confirm %}<form method="post" action="/policy/confirm" class="st-inline" data-ajax="confirm" style="margin-top:8px"><input type="hidden" name="act" value="clear">
-    {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}<button class="st-btn" title="화면 표시만 지웁니다. 이력에 남은 정책확정 사건은 지워지지 않습니다">표시 지우기</button></form>{% endif %}
+    {% for x in ["base", "share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}<button class="st-btn" title="화면 표시만 지웁니다. 이력에 남은 정책확정 사건은 지워지지 않습니다">표시 지우기</button></form>{% endif %}
 </div>
 {% endif %}

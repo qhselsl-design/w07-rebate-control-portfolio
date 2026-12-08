@@ -19,6 +19,23 @@
 .pv-g3{grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}
 .pv-g32{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
 .pv-g4{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+.pv-cmpwrap{overflow-x:auto;border:1px solid #e2e8f0;border-radius:10px;background:#fff}
+.pv-cmp{width:100%;min-width:900px;border-collapse:separate;border-spacing:0;font-size:.85rem;table-layout:fixed}
+.pv-cmp th,.pv-cmp td{padding:6px 10px;border-bottom:1px solid #eef2f7;text-align:right;vertical-align:top;font-variant-numeric:tabular-nums;background:#fff}
+.pv-cmp .k{text-align:left;width:190px;color:#334155;position:sticky;left:0;z-index:1;border-right:1px solid #e2e8f0}
+.pv-cmp thead th{position:relative;padding-top:16px;background:#f8fafc;vertical-align:bottom}
+.pv-cmp thead th .nm{font-size:.92rem;font-weight:700;color:#0f172a;line-height:1.35;word-break:keep-all}
+.pv-cmp th.rec,.pv-cmp td.rec{background:#eff6ff}
+.pv-cmp thead th.rec{box-shadow:inset 0 3px 0 #2563EB}
+.pv-badge2{position:absolute;top:2px;right:8px;background:#2563EB;color:#fff;font-size:.7rem;font-weight:700;border-radius:999px;padding:1px 8px}
+.pv-cmp tr.hl td{font-weight:700}
+.pv-cmp tr.cost td{color:#b45309}
+.pv-cmp tr.cost td.k{color:#b45309}
+.pv-cmp tr.grp td{background:#f1f5f9;font-size:.78rem;font-weight:700;color:#475569;padding:4px 10px}
+.pv-cmp .sm{font-size:.76rem;color:#64748b;font-weight:400}
+.pv-cmp .l{text-align:left}
+.pv-cmp .pv-holes{text-align:left;margin:0;font-size:.78rem}
+.pv-cmp .pv-try{margin-top:2px}
 .pv-card{border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;background:#fff}
 .pv-card h4{margin:0 0 6px;font-size:.92rem;color:#334155}
 .pv-side{margin-top:10px;padding-top:8px;border-top:1px dashed #cbd5e1}.pv-side-h{font-size:.82rem;color:#64748b;margin-bottom:4px}
@@ -115,64 +132,60 @@
 
 {# ---------------- 선택지 #}
 <section class="pv-pane" id="pane-options" role="tabpanel" data-tab="options" hidden>
-<div class="pv-sec">선택지 A~D — 재무 효과와 대가 (반기 {{ cmp.period }}, 연 = ×2)</div>
-<div class="pv-grid pv-g4">
-  {% for c in cmp.cards %}{% set h0 = c.hold_by_days[0] %}{% set h90 = c.hold_by_days[90] %}
-  <div class="pv-card pv-opt{{ ' rec' if c.key == cmp.recommended }}">
-    {% if c.key == cmp.recommended %}<span class="pv-badge">AI 추천</span>{% endif %}
-    <h4>{{ c.label }}</h4>
-    <table class="pv-kv">
-      <tr><td>기본율</td><td>{{ "기준 없음" if c.current else pct(c.base_rate, 2) }}</td></tr>
-      <tr><td>평균 장려율 (가산 포함)</td><td>{{ pct(c.avg_rate, 2) }}</td></tr>
-      <tr><td>장려금 ÷ 매출총이익</td><td>{{ pct(c.rebate_to_gp) }}</td></tr>
-      <tr><td>연 장려금</td><td>{{ man(c.annual_rebate) }}</td></tr>
-      <tr class="hl"><td>연 절감</td><td>{{ man(c.annual_saving) }}</td></tr>
-      <tr><td>회사에 남는 이익 (반기)</td><td>{{ man(c.half_profit_left) }}</td></tr>
-      <tr><td>{{ c.outlook.half }} 전망 장려금÷이익</td><td>{{ pct(c.outlook.rebate_to_gp) }}</td></tr>
-      <tr><td>G-01 반기 (장려율)</td><td>{{ man(c.g01_half) }} ({{ pct(c.g01_rate) }})</td></tr>
-      <tr class="cost"><td>대리점 평균 변화 (감소)</td><td>{{ "—" if c.current else pct(c.agency_avg_change, 1, True) ~ " (" ~ c.agencies_decreased ~ "곳)" }}</td></tr>
-      <tr class="cost"><td>손익분기 (실적 감소 한도)</td><td>{{ "—" if c.current or c.key == "B" else pct(c.breakeven_sales_change) }}</td></tr>
-      <tr><td>쪼개기 이득</td><td>{{ "재량 지급" if c.current else man(c.split_gain) }}</td></tr>
-      <tr><td>6월분 지급 (보류 전 → 후)</td><td>{{ man(c.june_before) }} → {{ man(c.june_after) }}</td></tr>
-      <tr class="cost"><td>6월분 보류 대상 ({{ "연체 시 모두" if c.hold_days == 0 else c.hold_days ~ "일 초과" }})</td><td>{{ c.june_hold_count }}곳 {{ man(c.june_hold) }}{{ " (참고)" if c.current }}</td></tr>
-      <tr><td>(비교) 연체 시 모두 · 90일 초과</td><td>{{ h0.count }}곳 {{ man(h0.hold) }} · {{ h90.count }}곳 {{ man(h90.hold) }}</td></tr>
-      <tr><td>2분기 성장 가산</td><td>{{ "—" if c.current else man(c.growth_bonus) }}{% if c.growth_bonus_units %} ({{ c.growth_bonus_units|join(", ") }}){% endif %}</td></tr>
-    </table>
-    {% set se = side[c.key] %}
-    <div class="pv-side"><div class="pv-side-h">그대로 시행하면 — 돈이 되는 조작</div>
-    {% if se is none %}<div class="pv-note">계산 중입니다 (선택지마다 약 30초). 잠시 뒤 새로고침하면 보입니다.</div>
-    {% else %}
-      <ul class="pv-holes">{% for h in se.holes %}<li><b>{{ h.key }}</b> {{ h.name.split(" (")[0] }} <span>{{ h.kinds|join("·") }}</span></li>{% else %}<li>돈이 되는 조작 없음</li>{% endfor %}</ul>
-      <table class="pv-kv">
-      <tr class="hl"><td>규칙을 붙여도 남는 몫</td><td>{{ pct(se.left_share, 0) }}{% if se.miss %} · 못 잡음 {{ se.miss|length }}가지{% endif %}</td></tr>
-      <tr><td>(시험 합계) 조작 이득 → 남는 이득</td><td>{{ man(se.total) }} → {{ man(se.left) }}</td></tr>
-      <tr><td>봉인 가상 데이터 시험</td><td>{{ "아래" if se.sealed else "안 함" }}</td></tr>
-      </table>
-      {% if se.sealed %}<div class="pv-note"><b>봉인 시험:</b> 남이 만든 조작 {{ se.sealed.caught }}/{{ se.sealed.cases }}건 잡음 · 정상 대리점 잘못 잡음 {{ se.sealed.wrong }}/{{ se.sealed.normal }} · 정당하지만 이상해 보이는 곳 {{ se.sealed.traps }}/{{ se.sealed.trap_n }}건 걸림</div>{% endif %}
-      {% if se.closed %}<div class="pv-note">현행의 구멍 중 이 안에서 닫힘: {{ se.closed|join(", ") }}</div>{% endif %}
-    {% endif %}</div>
-    {% if c.hold_by_days[c.hold_days].capped_units %}<div class="pv-note">연체액 한도에 걸린 곳: {{ c.hold_by_days[c.hold_days].capped_units|join(", ") }}</div>{% endif %}
-    {% if c.note %}<div class="pv-note">{{ c.note }}</div>{% endif %}
-    {% if not c.current and c.policy.base_rate is none %}<a class="pv-try" href="/policy?share={{ '%g'|format((c.policy.share * 100)|round(4)) }}&bonus={{ '%g'|format(k.bonus) }}&cap={{ '%g'|format(k.cap) }}&hold={{ k.hold }}&gpm={{ '%g'|format(k.gpm) }}&resp={{ '%g'|format(k.resp) }}#whatif">이 안으로 조절해 보기 →</a>{% endif %}
-  </div>
-  {% endfor %}
-</div>
-<div class="pv-note">'그대로 시행하면'은 1~6월 실제 데이터에 대리점이 할 수 있는 조작 7가지를 넣고 이 안의 계산식으로 다시 계산한 결과입니다(조작 목록은 사람이 정함, 비용 미반영). 남는 몫 = 2 규칙 검증이 고르는 1순위 규칙으로도 못 잡은 이득 ÷ 조작으로 생긴 이득(조작마다 90번 넣은 시험의 합계라 회사 손실 예상액이 아니라 크기 비교용). 우리가 넣은 조작 기준이라 실제보다 적게 나올 수 있어, 별도 생성자가 만든 봉인 가상 데이터로 다시 시험한 결과를 같이 적습니다(C안만 시험). 정황이지 부정 판단이 아닙니다.</div>
-<div class="pv-note">보류는 삭감이 아니라 지급 시점 이동(완납 시 다음 정산 지급)이라 절감에 넣지 않습니다. 공통 조건(관련자 그룹 합산, 성장 가산, 상한, 연체 보류)은 B~D에 똑같이 붙습니다.
-  B안 손익분기는 현행과 총액이 같아 의미가 없어 빼 두었습니다.</div>
+<div class="pv-sec">선택지 — 현행과 AI 후보 (지급 기준안 탭) · 재무 효과와 대가 (반기 {{ cmp.period }}, 연 = ×2)</div>
+<div class="pv-note">후보는 지급 기준안 탭의 후보 에이전트가 진단 조각을 골라 만든 것 ({{ ai_src }}{{ " · " ~ ai_note if ai_note }}). 숫자는 모두 같은 계산 엔진(w07.policy). AI는 추천만, 확정은 경영진(M1).</div>
+{# 12/08: 선택지가 5개(현행 + AI 후보 4)라 카드 대신 비교표 — 항목은 왼쪽에 한 번, 선택지는 열. 좁으면 가로로 밀어 봄(항목 칸 고정) #}
+{% set cs = cmp.cards %}
+<div class="pv-cmpwrap"><table class="pv-cmp">
+  <thead><tr><th class="k"></th>{% for c in cs %}<th class="{{ 'rec' if c.key == cmp.recommended }}">{% if c.key == cmp.recommended %}<span class="pv-badge2">AI 추천</span>{% endif %}<div class="nm">{{ c.label }}</div></th>{% endfor %}</tr></thead>
+  <tbody>
+  {% macro row(label, cls="") %}<tr class="{{ cls }}"><td class="k">{{ label }}</td>{% for c in cs %}<td class="{{ 'rec' if c.key == cmp.recommended }}">{{ caller(c) }}</td>{% endfor %}</tr>{% endmacro %}
+  <tr class="grp"><td class="k" colspan="{{ cs|length + 1 }}">재무 효과</td></tr>
+  {% call(c) row("기본율") %}{{ "기준 없음" if c.current else pct(c.base_rate, 2) }}{% endcall %}
+  {% call(c) row("평균 장려율 (가산 포함)") %}{{ pct(c.avg_rate, 2) }}{% endcall %}
+  {% call(c) row("장려금 ÷ 매출총이익") %}{{ pct(c.rebate_to_gp) }}{% endcall %}
+  {% call(c) row("연 장려금") %}{{ man(c.annual_rebate) }}{% endcall %}
+  {% call(c) row("연 절감", "hl") %}{{ man(c.annual_saving) }}{% endcall %}
+  {% call(c) row("회사에 남는 이익 (반기)") %}{{ man(c.half_profit_left) }}{% endcall %}
+  {% call(c) row(cs[0].outlook.half ~ " 전망 장려금÷이익") %}{{ pct(c.outlook.rebate_to_gp) }}{% endcall %}
+  {% call(c) row("G-01 반기 (장려율)") %}{{ man(c.g01_half) }} ({{ pct(c.g01_rate) }}){% endcall %}
+  <tr class="grp"><td class="k" colspan="{{ cs|length + 1 }}">대가</td></tr>
+  {% call(c) row("대리점 평균 변화 (감소)", "cost") %}{{ "—" if c.current else pct(c.agency_avg_change, 1, True) ~ " (" ~ c.agencies_decreased ~ "곳)" }}{% endcall %}
+  {% call(c) row("손익분기 (실적 감소 한도)", "cost") %}{{ "—" if c.current or c.breakeven_sales_change is none else pct(c.breakeven_sales_change) }}{% endcall %}
+  {% call(c) row("쪼개기 이득") %}{{ "재량 지급" if c.current else man(c.split_gain) }}{% endcall %}
+  <tr class="grp"><td class="k" colspan="{{ cs|length + 1 }}">6월분 지급·보류</td></tr>
+  {% call(c) row("6월분 지급 (보류 전 → 후)") %}{{ man(c.june_before) }} → {{ man(c.june_after) }}{% endcall %}
+  {% call(c) row("6월분 보류 대상", "cost") %}<div class="sm">{{ "연체 시 모두" if c.hold_days == 0 else ("보류 없음" if c.hold_days >= 1000000 else c.hold_days ~ "일 초과") }}</div>{{ c.june_hold_count }}곳 {{ man(c.june_hold) }}{{ " (참고)" if c.current }}{% endcall %}
+  {% call(c) row("(비교) 연체 시 모두 · 90일 초과") %}{% set h0 = c.hold_by_days[0] %}{% set h90 = c.hold_by_days[90] %}{{ h0.count }}곳 {{ man(h0.hold) }}<div class="sm">90일 초과 {{ h90.count }}곳 {{ man(h90.hold) }}</div>{% endcall %}
+  {% call(c) row("2분기 성장 가산") %}{{ "—" if c.current else man(c.growth_bonus) }}{% if c.growth_bonus_units %}<div class="sm">{{ c.growth_bonus_units|length }}곳</div>{% endif %}{% endcall %}
+  <tr class="grp"><td class="k" colspan="{{ cs|length + 1 }}">그대로 시행하면 — 돈이 되는 조작</td></tr>
+  {% call(c) row("돈이 되는 조작") %}{% set se = side[c.key] %}{% if se is none %}<span class="sm">계산 중 (약 30초) · 새로고침</span>{% else %}<ul class="pv-holes">{% for h in se.holes %}<li><b>{{ h.key }}</b> {{ h.name.split(" (")[0] }} <span>{{ h.kinds|join("·") }}</span></li>{% else %}<li>없음</li>{% endfor %}</ul>{% endif %}{% endcall %}
+  {% call(c) row("규칙을 붙여도 남는 몫", "hl") %}{% set se = side[c.key] %}{% if se %}{{ pct(se.left_share, 0) }}{% if se.miss %}<div class="sm">못 잡음 {{ se.miss|length }}가지</div>{% endif %}{% else %}—{% endif %}{% endcall %}
+  {% call(c) row("(시험 합계) 조작 이득 → 남는 이득") %}{% set se = side[c.key] %}{% if se %}{{ man(se.total) }} → {{ man(se.left) }}{% else %}—{% endif %}{% endcall %}
+  {% call(c) row("봉인 가상 데이터 시험") %}{% set se = side[c.key] %}{% if se and se.sealed %}<div class="sm l">남이 만든 조작 {{ se.sealed.caught }}/{{ se.sealed.cases }}건 잡음 · 정상 잘못 잡음 {{ se.sealed.wrong }}/{{ se.sealed.normal }} · 정당하지만 이상해 보이는 곳 {{ se.sealed.traps }}/{{ se.sealed.trap_n }}건</div>{% else %}안 함{% endif %}{% endcall %}
+  {% call(c) row("현행 구멍 중 닫힘") %}{% set se = side[c.key] %}{{ se.closed|join(", ") if se and se.closed else "—" }}{% endcall %}
+  {% call(c) row("") %}{% if c.hold_by_days[c.hold_days].capped_units %}<div class="sm l">연체액 한도에 걸린 곳: {{ c.hold_by_days[c.hold_days].capped_units|join(", ") }}</div>{% endif %}{% if c.note %}<div class="sm l">{{ c.note }}</div>{% endif %}{% if not c.current %}<a class="pv-try" href="/policy?base={{ c.key }}#whatif">이 안으로 조절해 보기 →</a>{% endif %}{% endcall %}
+  </tbody>
+</table></div>
+<div class="pv-note">'그대로 시행하면'은 1~6월 실제 데이터에 대리점이 할 수 있는 조작 7가지를 넣고 이 안의 계산식으로 다시 계산한 결과입니다(조작 목록은 사람이 정함, 비용 미반영). 남는 몫 = 2 규칙 검증이 고르는 1순위 규칙으로도 못 잡은 이득 ÷ 조작으로 생긴 이득(조작마다 90번 넣은 시험의 합계라 회사 손실 예상액이 아니라 크기 비교용). 우리가 넣은 조작 기준이라 실제보다 적게 나올 수 있어, 별도 생성자가 만든 봉인 가상 데이터로 다시 시험한 결과를 같이 적습니다(C안만 시험 — AI 후보는 아직 안 함). 정황이지 부정 판단이 아닙니다.</div>
+<div class="pv-note">보류는 삭감이 아니라 지급 시점 이동(완납 시 다음 정산 지급)이라 절감에 넣지 않습니다. 관련자 그룹 합산은 모든 후보에 붙고, 성장 가산·이익 상한·연체 보류는 후보가 고른 조각에만 붙습니다.
+  손익분기는 현행과 총액이 같으면 의미가 없어 빼 두었습니다.</div>
 
 </section>
 
 {# ---------------- What-If #}
 <section class="pv-pane" id="pane-whatif" role="tabpanel" data-tab="whatif" hidden>
 <div class="pv-sec">What-If — 값을 바꿔 보기</div>
-<div data-testid="stExpander"><details open><summary><span class="ar"><svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></span><span>고급 설정 (기본값 = C안){{ "" if default_k else " · 조절 중" }}</span></summary>
+<div data-testid="stExpander"><details open><summary><span class="ar"><svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></span><span>고급 설정 (기본값 = {{ base_label }}){{ "" if default_k else " · 조절 중" }}</span></summary>
 <div data-testid="stExpanderDetails">
   <form method="get" action="/policy#whatif" id="wi-form" class="pv-form">
-        {% for key, label, unit in [("share", "장려금 몫 (매출총이익 중)", "%"), ("bonus", "성장 가산율", "%"), ("cap", "상한 (매출총이익 중)", "%")] %}
+    <div><label for="k-base">기준안 (AI 후보)</label>
+      <select class="st-select" id="k-base" name="base" onchange="location.href='/policy?base='+encodeURIComponent(this.value)+'#whatif'">{% for v, t in base_choices %}<option value="{{ v }}" {{ 'selected' if v == k.base }}>{{ t }}{{ " (AI 추천)" if v == cmp.recommended }}</option>{% endfor %}</select>
+      <span class="pv-note">고른 조각: {{ base_pieces|join(" · ") or "—" }}{{ " · 기본율이 매출 정률이라 장려금 몫은 결과를 바꾸지 않음" if fixed_rate }}{{ " · 성장 가산 없음(가산율은 결과를 바꾸지 않음)" if "성장 가산" not in base_pieces }}</span></div>
+        {% for key, label, unit in [("share", "장려금 몫 (할인 전 매출총이익 중)", "%"), ("bonus", "성장 가산율", "%"), ("cap", "상한 (매출총이익 중)", "%")] %}
     {% set d = knob_def[key] %}
-    <div><label for="k-{{ key }}">{{ label }} {{ d[1]|round(1) }}~{{ d[2]|round(1) }}%</label>
-      <div class="row"><input type="range" id="k-{{ key }}" name="{{ key }}" min="{{ d[1] }}" max="{{ d[2] }}" step="{{ d[3] }}" value="{{ k[key] }}"><output>{{ '%g'|format(k[key]) }}%</output></div></div>
+    <div><label for="k-{{ key }}">{{ label }} {{ d[1]|round(1) }}~{{ d[2]|round(1) }}%{{ " (100 = 상한 없음)" if key == "cap" }}</label>
+      <div class="row"><input type="range" id="k-{{ key }}" name="{{ key }}" min="{{ d[1] }}" max="{{ d[2] }}" step="{{ d[3] }}" value="{{ k[key] }}"><output>{{ '%g'|format(k[key]|round(1)) }}%</output></div></div>
     {% endfor %}
     <div><label for="k-hold">연체 보류 기준</label>
       <select class="st-select" id="k-hold" name="hold">{% for v, t in hold_choices %}<option value="{{ v }}" {{ 'selected' if v == k.hold }}>{{ t }}</option>{% endfor %}</select></div>
@@ -182,7 +195,7 @@
     <div><label for="k-resp">실적 반응률 (장려율 1%p당 실적 변화) 0~5%</label>
       <div class="row"><input type="range" id="k-resp" name="resp" min="{{ d[1] }}" max="{{ d[2] }}" step="{{ d[3] }}" value="{{ k.resp }}"><output>{{ '%g'|format(k.resp) }}%</output></div>
       <span class="pv-assume">데이터로 알 수 없는 가정값</span></div>
-    <div><a class="st-btn" href="/policy#whatif">기본값(C안)으로</a></div>
+    <div><a class="st-btn" href="/policy?base={{ k.base }}#whatif">기본값({{ base_label }})으로</a></div>
   </form>
   <div class="pv-wi">
     <b>What-If 결과</b> — {{ wi.label }} · {{ wi.assumption }}{% if k.resp %} <span class="pv-assume">가정값 포함</span>{% endif %}
@@ -205,7 +218,7 @@
     <div class="pv-note">민감도: 각 값을 정해진 폭으로 바꿨을 때 연 회사 이익 변화(기준 {{ man(sens.base_annual_profit) }}, 지금 What-If 값). {{ sens.note }}</div></div>
   <div class="pv-card"><div class="pv-msg">목표 역산 — 목표에 맞는 장려금 몫</div>
     <form method="get" action="/policy#sens" class="pv-form" style="grid-template-columns:1fr">
-      {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
+      {% for x in ["base", "share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
       <div><label for="g-m">목표</label><select class="st-select" id="g-m" name="goal_metric">{% for v, t in goal_choices %}<option value="{{ v }}" {{ 'selected' if v == goal_metric }}>{{ t }}</option>{% endfor %}</select></div>
       <div><label for="g-v">값</label><input class="st-input" id="g-v" name="goal_value" value="{{ goal_value }}" placeholder="{{ goal_hints[goal_metric] }}" inputmode="decimal">
         <div class="pv-note" id="g-range">{{ goal_ranges[goal_metric] }}</div></div>
@@ -250,7 +263,7 @@
 <div class="pv-sec">AI 정책 메모</div>
 <div class="pv-note" style="margin-top:-4px;margin-bottom:8px">AI에는 진단·선택지·지금 What-If 계산 결과만 넘깁니다. 메모 속 숫자는 계산 결과와 자동으로 대조합니다. AI는 추천만 하고 결정은 경영진이 합니다.</div>
 <form method="post" action="/policy/memo" class="st-inline" data-ajax="memo">
-  {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
+  {% for x in ["base", "share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
   <button class="st-btn pri" id="memo-btn">{{ "메모 다시 쓰기" if memo else "AI 정책 메모 쓰기" }}</button></form>
 <div id="memo-box" aria-live="polite">{% include "_policy_memo.html" %}</div>
 
@@ -258,7 +271,7 @@
 <div class="pv-sec" style="margin-top:26px">정책 확정 (초안 표시)</div>
 <div id="draft-box" aria-live="polite">{% include "_policy_draft.html" %}</div>
 <form method="post" action="/policy/confirm" class="pv-form" data-ajax="confirm" style="margin-top:12px;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto">
-  {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
+  {% for x in ["base", "share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
   <div><label for="c-opt">선택안</label><select class="st-select" id="c-opt" name="option">{% for v, t in options %}<option value="{{ v }}" {{ 'selected' if v == cmp.recommended }}>{{ t }}{{ " (AI 추천)" if v == cmp.recommended }}</option>{% endfor %}</select></div>
   <div><label for="c-why">선택 이유 (결정 근거로 남김)</label><input class="st-input" id="c-why" name="reason" placeholder="예: 원가 상승 부담을 원래 비율로 나누고 G-01 재량 지급을 바로잡음"></div>
   <div>{% if can_confirm %}<button class="st-btn pri">확정 (초안 표시)</button>{% else %}<button class="st-btn" disabled title="경영진 역할만 확정할 수 있습니다">확정 (경영진만)</button>{% endif %}</div>

@@ -429,8 +429,9 @@ def gpm_outlook(data: Optional[dict] = None, ahead: str = "2027H2") -> dict:
                 note="환율·원료 단가 추세가 이어진다는 가정의 전망")
 
 
-def compare_options(options: Optional[Iterable[Policy]] = None, data: Optional[dict] = None) -> dict:
-    """선택지 카드 (반기 2026-01~06 기준, 연 = ×2). 보류 항목은 각 Policy의 hold_days 기준."""
+def compare_options(options: Optional[Iterable[Policy]] = None, data: Optional[dict] = None, recommended: str = "C") -> dict:
+    """선택지 카드 (반기 2026-01~06 기준, 연 = ×2). 보류 항목은 각 Policy의 hold_days 기준.
+    recommended = AI 추천 선택지의 key (라벨 첫 낱말). 앱은 지급 기준안 탭의 AI 후보를 넘긴다 (12/08)."""
     d = _d(data)
     opts = list(options) if options is not None else default_options(d)
     A, R = d["agencies"], d["R"]
@@ -489,7 +490,7 @@ def compare_options(options: Optional[Iterable[Policy]] = None, data: Optional[d
             policy=pol.as_dict(),
         ))
     return dict(period=f"{PERIODS[0]}~{LAST}", gross_profit=_won(gp), gpm=g, current_rate=r0, cards=cards,
-                recommended="C", note="AI는 비교·추천만, 정책 확정은 경영진(M1). 보류는 지급 시점 이동이라 절감이 아님.",
+                recommended=recommended, note="AI는 비교·추천만, 정책 확정은 경영진(M1). 보류는 지급 시점 이동이라 절감이 아님.",
                 evidence=evidence(Policy(), d))
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -26,7 +27,9 @@ STAGE = "5 정책 선택"  # 순환 띠의 5번 (web/shell.py STAGES)
 EXEC_ROLE = "경영진"
 SUBS = [("채널 진단", "/policy/diag"), ("지급 기준안", "/policy/criteria"), ("정책 선택", "/policy")]  # 12/08: 진단 → 기준안 → 선택
 GPM_CHOICES = [(0.1926, "19.26% (현재 추정)"), (0.178, "17.8% (하한 시나리오)"), (0.168, "16.8%"), (0.158, "15.8% (하한 끝)")]
-HOLD_CHOICES = [(0, "연체가 있으면 모두"), (30, "약정일 지나 30일 초과 (기본)"), (90, "90일 초과")]
+NO_HOLD = 10 ** 6  # 연체 보류 조각을 안 고른 후보 (w07.criteria_candidates.NO_HOLD와 같은 값)
+NO_CAP = 10.0      # 이익 상한 조각을 안 고른 후보 (w07.criteria_candidates.NO_CAP)
+HOLD_CHOICES = [(0, "연체가 있으면 모두"), (30, "약정일 지나 30일 초과"), (90, "90일 초과"), (NO_HOLD, "보류 없음")]
 HOLD_DEFAULT = policy.Policy().hold_days  # 30 (12/06 변경)
 GOAL_CHOICES = [("annual_saving", "연 절감 목표 (만원)"), ("company_share", "회사 몫 최소 (%)")]
 GOAL_HINTS = {"annual_saving": "예: 10000 (= 연 1억원)", "company_share": "예: 45 (= 45%)"}
@@ -52,8 +55,9 @@ def _goal_range_text(metric: str, pol) -> str:
         return f"가능한 범위 {lo / 10_000:,.0f}만원 ~ {hi / 10_000:,.0f}만원 (장려금 몫 100% ~ 0%)"
     return (f"가능한 범위 {lo * 100:.0f}% ~ {hi * 100:.0f}% "
             f"(장려금 상한이 매출총이익의 {pol.cap_share * 100:.0f}%라 회사 몫은 {lo * 100:.0f}% 아래로 못 내려감)")
-# What-If 조절 칸 (이름, 기본값 %, 최소, 최대, 단계)
-KNOBS = {"share": (55.7, 50.0, 65.0, 0.1), "bonus": (10.0, 5.0, 20.0, 0.5), "cap": (65.0, 55.7, 65.0, 0.1),
+# What-If 조절 칸 (이름, 기본값 %, 최소, 최대, 단계). 12/08: 기본값은 고른 기준안(AI 후보)의 값 → base_knobs()
+# 상한 100% = 상한 없음 (이익 상한 조각을 안 고른 후보)
+KNOBS = {"share": (55.7, 30.0, 80.0, 0.1), "bonus": (10.0, 0.0, 25.0, 0.5), "cap": (65.0, 50.0, 100.0, 0.5),
          "resp": (0.0, 0.0, 5.0, 0.5)}
 
 _MEMO: dict = {}  # 브라우저(세션 sid)별 마지막 AI 메모 — 서버 메모리에만
@@ -75,47 +79,65 @@ def _sid() -> str:
     return sid
 
 
-def _num(src, key: str) -> float:
-    d, lo, hi, _ = KNOBS[key]
+def base_knobs(base: policy.Policy) -> dict:
+    """기준안(Policy)의 값을 조절 칸 단위(%)로. 이 값이 What-If의 기본값."""
+    return dict(share=base.share * 100, bonus=base.bonus_rate * 100, cap=100.0 if base.cap_share >= 1 else base.cap_share * 100,
+                resp=base.response * 100, hold=base.hold_days, gpm=base.ch_gpm)
+
+
+def _num(src, key: str, d: float) -> float:
+    _, lo, hi, _ = KNOBS[key]
+    if src.get(key) in (None, ""):
+        return d  # 안 넣었으면 기준안 값 그대로 (범위 밖이어도 자르지 않음)
     try:
-        v = float(src.get(key, d))
+        v = float(src.get(key))
     except (TypeError, ValueError):
-        v = d
+        return d
     return min(max(v, lo), hi)
 
 
-def knobs(src) -> dict:
-    """조절 칸 값 (화면 단위 %). 범위를 벗어나면 끝값으로."""
-    k = {x: _num(src, x) for x in KNOBS}
+def knobs(src, opts: dict | None = None) -> dict:
+    """조절 칸 값 (화면 단위 %) + base(What-If 기준안 key). 범위를 벗어나면 끝값으로. 안 넣은 칸은 기준안 값."""
+    opts = opts or ai_options()
+    base = src.get("base") if src.get("base") in opts["by_key"] else opts["recommended"]
+    d = base_knobs(opts["by_key"][base])
+    k = {x: _num(src, x, d[x]) for x in KNOBS}
+    k["base"] = base
     try:
-        k["hold"] = int(src.get("hold", HOLD_DEFAULT))
+        k["hold"] = int(src.get("hold", d["hold"]))
     except (TypeError, ValueError):
-        k["hold"] = HOLD_DEFAULT
+        k["hold"] = d["hold"]
     if k["hold"] not in [h for h, _ in HOLD_CHOICES]:
-        k["hold"] = HOLD_DEFAULT
+        k["hold"] = d["hold"]
     try:
-        k["gpm"] = float(src.get("gpm", policy.CH_GPM))
+        k["gpm"] = float(src.get("gpm", d["gpm"]))
     except (TypeError, ValueError):
-        k["gpm"] = policy.CH_GPM
-    if k["gpm"] not in [g for g, _ in GPM_CHOICES]:
-        k["gpm"] = policy.CH_GPM
+        k["gpm"] = d["gpm"]
+    if all(abs(k["gpm"] - g) > 1e-9 for g, _ in GPM_CHOICES):
+        k["gpm"] = d["gpm"]
     return k
 
 
-def to_policy(k: dict) -> policy.Policy:
-    return policy.Policy(share=round(k["share"] / 100, 6), bonus_rate=round(k["bonus"] / 100, 6),
-                         cap_share=round(k["cap"] / 100, 6), hold_days=k["hold"], ch_gpm=k["gpm"],
-                         response=round(k["resp"] / 100, 6),
-                         label=f"이익 연동 {k['share']:g}%" + ("" if is_default(k) else " (조절 값)"))
+def to_policy(k: dict, opts: dict | None = None) -> policy.Policy:
+    """기준안 + 조절 칸 값 → Policy. 기준안에 없는 조각(예: 성장 가산 없음)은 값을 바꿔도 결과가 같다."""
+    opts = opts or ai_options()
+    base = opts["by_key"][k["base"]]
+    if is_default(k, opts):
+        return base
+    return replace(base, share=round(k["share"] / 100, 6), bonus_rate=round(k["bonus"] / 100, 6),
+                   cap_share=NO_CAP if k["cap"] >= 100 else round(k["cap"] / 100, 6), hold_days=k["hold"], ch_gpm=k["gpm"],
+                   response=round(k["resp"] / 100, 6), label=f"{base.label} (조절 값)")
 
 
 def _qs(k: dict) -> str:
-    return urlencode({x: (f"{k[x]:g}" if isinstance(k[x], float) else k[x]) for x in ("share", "bonus", "cap", "hold", "gpm", "resp")})
+    return urlencode({x: (f"{k[x]:g}" if isinstance(k[x], float) else k[x]) for x in ("base", "share", "bonus", "cap", "hold", "gpm", "resp")})
 
 
-def is_default(k: dict) -> bool:
-    """조절 칸이 모두 기본값(C안)인지."""
-    return all(abs(k[x] - KNOBS[x][0]) < 1e-9 for x in KNOBS) and k["hold"] == HOLD_DEFAULT and abs(k["gpm"] - policy.CH_GPM) < 1e-9
+def is_default(k: dict, opts: dict | None = None) -> bool:
+    """조절 칸이 모두 기준안 값인지."""
+    opts = opts or ai_options()
+    d = base_knobs(opts["by_key"][k["base"]])
+    return all(abs(k[x] - d[x]) < 1e-4 for x in KNOBS) and k["hold"] == d["hold"] and abs(k["gpm"] - d["gpm"]) < 1e-9
 
 
 def pct(x, nd: int = 1, sign: bool = False) -> str:
@@ -171,10 +193,70 @@ _DIAG: dict = {}  # 진단 결과 (자료가 바뀌지 않으니 서버가 켜�
 
 
 def diag_result() -> dict:
-    if "r" not in _DIAG:
-        from w07 import diag_run
-        _DIAG["r"] = diag_run.compute()
-    return _DIAG["r"]
+    if "r" in _DIAG:
+        return _DIAG["r"]
+    from w07 import diag_run
+    r = diag_run.compute()
+    # AI 호출이 실패해 규칙 문장으로 대신한 결과는 남기지 않는다 → 새로고침하면 다시 시도 (12/08).
+    # 성공한 답은 data/ai_cache에 저장되므로 다음 계산 때는 호출 없이 나온다.
+    if "호출 실패" not in r["interp"]["note"] and "호출 실패" not in r["reads"]["note"]:
+        _DIAG["r"] = r
+    return r
+
+
+def criteria_result() -> dict:
+    """지급 기준 후보 에이전트 결과 (지급 기준안 탭과 정책 선택 탭이 같이 씀). AI 호출이 실패한 결과는 남기지 않음."""
+    if "cr" in _DIAG:
+        return _DIAG["cr"]
+    from w07 import criteria_candidates
+    d = diag_result()
+    cards = {c["코드"]: c for c in d["out"]["카드"]}
+    r = criteria_candidates.run(cards, None, d["panels"])
+    if "호출 실패" not in (r["제안"].get("note") or ""):
+        _DIAG["cr"] = r
+    _DIAG.pop("opts", None)
+    return r
+
+
+def _cand_label(i: int, name: str) -> str:
+    """'후보2_종합안정형' → '후보2 종합안정형' (첫 낱말 '후보2'가 선택지 key)."""
+    head, _, rest = name.partition("_")
+    if head == f"후보{i}" and rest:
+        return f"후보{i} {rest.replace('_', ' ')}"
+    return f"후보{i} {name.replace('_', ' ')}"
+
+
+def ai_options() -> dict:
+    """정책 선택 탭 선택지 = A 현행 + 지급 기준안 탭의 AI 후보 (12/08 사용자).
+    후보 Policy는 w07.criteria_candidates.policy_of 그대로. 이익 연동인데 기본율이 고정값으로 나온 후보(할인 반영·총 혜택 기준)는
+    같은 기본율이 되는 '할인 전 매출총이익 기준 몫'으로 바꿔 둔다 → 숫자는 같고, What-If·민감도·목표 역산에서 몫을 움직일 수 있음."""
+    if "opts" in _DIAG and "cr" in _DIAG:
+        return _DIAG["opts"]
+    from w07 import criteria_candidates
+    r = criteria_result()
+    pols, rec, pieces = [policy.Policy(current=True, label="A 현행")], None, {"A": []}
+    for i, c in enumerate(r["제안"]["후보"], 1):
+        p = criteria_candidates.policy_of(c, r["입력"])
+        if p.base_rate is not None and "이익 연동" in (c.get("조각") or []):
+            p = replace(p, share=p.base_rate / p.ch_gpm, base_rate=None)
+        p = replace(p, label=_cand_label(i, c.get("이름", "?")))
+        key = p.label.split()[0]
+        pols.append(p)
+        pieces[key] = list(c.get("조각") or [])
+        if c.get("추천") and rec is None:
+            rec = key
+    rec = rec or pols[1].label.split()[0]
+    out = dict(policies=pols, by_key={p.label.split()[0]: p for p in pols}, recommended=rec, pieces=pieces,
+               source=r["제안"].get("source", ""), note=r["제안"].get("note", ""))
+    if "cr" in _DIAG:
+        _DIAG["opts"] = out
+    return out
+
+
+def compare_now(opts: dict | None = None) -> dict:
+    """선택지 비교 (현행 + AI 후보)."""
+    opts = opts or ai_options()
+    return policy.compare_options(opts["policies"], recommended=opts["recommended"])
 
 
 def _grades(n: dict) -> dict:
@@ -207,25 +289,23 @@ def criteria_view():
     ctx = dict(top=TOP, subs=SUBS, sub="지급 기준안", stage=STAGE, stages=shell.STAGES, view="policy_criteria", role=r)
     if not policy.available():
         return render_template("policy_criteria.html", missing=True, screen="", **ctx)
-    if "c" not in _DIAG:
-        from w07 import criteria_candidates
-        d = diag_result()
-        cards = {c["코드"]: c for c in d["out"]["카드"]}
-        _DIAG["c"] = criteria_candidates.app_panels(cards, d["panels"])
     from markupsafe import Markup
-    from w07 import diag_panels_html
+    from w07 import criteria_candidates, diag_panels_html
+    if "c" not in _DIAG or "cr" not in _DIAG:
+        _DIAG["c"] = criteria_candidates.panels(criteria_result())
     return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(_DIAG["c"])), **ctx)
 
 
 @bp.get("/policy")
 def view():
     r = _gate()
-    k = knobs(request.args)
-    pol = to_policy(k)
     if not policy.available():
         return render_template("policy.html", top=TOP, subs=SUBS, sub="정책 선택", stage=STAGE, stages=shell.STAGES, view="policy", missing=True, role=r)
+    ao = ai_options()
+    k = knobs(request.args, ao)
+    pol = to_policy(k, ao)
     diag = policy.diagnosis()
-    cmp = policy.compare_options()
+    cmp = compare_now(ao)
     wi = policy.what_if(pol)
     sens = policy.sensitivity(pol)
     goal = None
@@ -245,12 +325,14 @@ def view():
     draft = fsession.get("policy_draft")
     msg = fsession.pop("policy_msg", None)
     opts = [(c["key"], c["label"]) for c in cmp["cards"]] + [("W", f"What-If 값: {pol.label}")]
+    base_pol = ao["by_key"][k["base"]]
     side = _side_effects(cmp)
     return render_template(
         "policy.html", top=TOP, subs=SUBS, sub="정책 선택", stage=STAGE, stages=shell.STAGES, view="policy:" + _qs(k), missing=False,
         diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
         goal_choices=GOAL_CHOICES, goal_ranges=goal_ranges, goal_hints=GOAL_HINTS, k=k, qs=_qs(k),
-        default_k=is_default(k), gpm_choices=GPM_CHOICES, hold_choices=HOLD_CHOICES, knob_def=KNOBS,
+        default_k=is_default(k, ao), gpm_choices=GPM_CHOICES, base_label=base_pol.label, base_choices=[(p.label.split()[0], p.label) for p in ao["policies"] if not p.current],
+        base_pieces=ao["pieces"].get(k["base"], []), fixed_rate=base_pol.base_rate is not None, ai_src=ao["source"], ai_note=ao["note"], hold_choices=HOLD_CHOICES, knob_def=KNOBS,
         eff=month_effect(pol), memo=memo, asks=_ASK.get(fsession.get("sid"), []), followups=policy_ask.followups, draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
         options=opts, pct=pct, man=man, side=side,
         charts=dict(growth=diag["charts"]["growth"], tiers=diag["charts"]["rate_tiers"], range=diag["charts"]["rate_range"],
@@ -266,9 +348,10 @@ def _wants_json() -> bool:
 @bp.post("/policy/memo")
 def memo():
     _gate()
-    k = knobs(request.form)
-    pol = to_policy(k)
-    res = policy_memo.write(policy.diagnosis(), policy.compare_options(), policy.what_if(pol))
+    ao = ai_options()
+    k = knobs(request.form, ao)
+    pol = to_policy(k, ao)
+    res = policy_memo.write(policy.diagnosis(), compare_now(ao), policy.what_if(pol))
     res["basis"] = pol.label
     res["at"] = datetime.now().strftime("%m-%d %H:%M")
     res["qs"] = _qs(k)
@@ -303,7 +386,7 @@ def confirm():
     if r != EXEC_ROLE:
         return _confirm_reply(k, "err", f"확정 초안은 '{EXEC_ROLE}' 역할만 만들 수 있습니다. 위쪽 역할을 바꿔 주세요.")
     opt, reason = request.form.get("option", ""), request.form.get("reason", "").strip()
-    cmp = policy.compare_options()
+    cmp = compare_now()
     labels = {c["key"]: c for c in cmp["cards"]}
     if opt == "W":
         pol = to_policy(k)
@@ -371,7 +454,7 @@ def ask():
     if request.form.get("act") == "clear":
         hist.clear()
     elif q:
-        res = policy_ask.ask(q, last=hist[0] if hist else None, extra={"fraud_signals": _fraud_signals})
+        res = policy_ask.ask(q, last=hist[0] if hist else None, extra={"fraud_signals": _fraud_signals, "compare_options": compare_now})
         res["at"] = datetime.now().strftime("%m-%d %H:%M")
         hist.insert(0, res)
         del hist[ASK_KEEP:]

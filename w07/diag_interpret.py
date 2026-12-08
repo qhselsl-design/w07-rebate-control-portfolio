@@ -196,8 +196,9 @@ def check_reads(reads: list[dict], inp: list[dict]) -> dict:
         if not src:
             continue
         text = f"{r.get('해석', '')} {r.get('대응', '')}"
-        known = set(_NUM.findall(src["결과"] + " " + src["분석"]))
-        extra = [n for n in _NUM.findall(text) if n not in known and not re.fullmatch(r"G-0?1|\d", n)]
+        # 앞 부호만 다른 숫자(+0.07 ↔ 0.07)는 같은 숫자로 본다 (12/08)
+        known = {n.lstrip("+-−") for n in _NUM.findall(src["결과"] + " " + src["분석"])}
+        extra = [n for n in _NUM.findall(text) if n.lstrip("+-−") not in known and not re.fullmatch(r"G-0?1|\d", n)]
         if extra:
             problems.append(f"판 {src['번호']}: 결과에 없는 숫자 {', '.join(extra[:3])}")
         hit = [w for w in BANNED if w in text]
@@ -220,6 +221,7 @@ def read_panels(ps: list[dict]) -> dict:
             if path.exists():
                 got, source = json.loads(path.read_text(encoding="utf-8")).get("answer"), "Gemini(저장한 답)"
             else:
+                ai.clear_pause()  # 앞의 진단 해석(write)이 실패해 쉬는 중이어도 요약 카드 호출은 따로 시도 (12/08)
                 got, source = ai._call(READ_SYSTEM, json.dumps({"판": inp}, ensure_ascii=False), READ_SCHEMA), "Gemini"
             reads = [dict(번호=int(r["번호"]), 해석=str(r["해석"]).strip(), 대응=str(r["대응"]).strip()) for r in got["reads"]]
         except Exception as e:  # noqa: BLE001 — 실패하면 규칙 문장으로

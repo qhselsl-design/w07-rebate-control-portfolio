@@ -24,7 +24,7 @@ MAX_CALLS = 4
 TOOLS = {
     "what_if": "정책 하나의 결과(반기·연). 조건: share_pct(장려금 몫 %, 기본 55.7), hold_days(연체 보류 기준 일, 기본 30), "
                "bonus_pct(성장 가산율 %, 기본 10), response_pct(장려율 1%p당 실적 반응 %, 가정값, 기본 0), ch_gpm_pct(채널 이익률 %, 기본 19.26)",
-    "compare_options": "선택지 A 현행·B 정률·C 이익 연동 55.7%(추천)·D 이익 연동 50% 비교. 조건 없음",
+    "compare_options": "정책 선택 화면의 선택지(현행과 지급 기준안 탭의 AI 후보) 비교, 추천 표시 포함. 조건 없음",
     "goal_seek": "목표를 맞추는 장려금 몫 역산. 조건: metric(annual_saving 연 절감 원 / annual_profit 연 회사 이익 원 / "
                  "company_share 회사 몫 0~1 / avg_rate 평균 장려율 0~1), target(목표 값). 다른 조건은 what_if와 같음",
     "sensitivity": "변수별 연 회사 이익 변화 폭(민감도). 조건: what_if와 같음(기준안)",
@@ -126,8 +126,8 @@ def run_tool(name: str, args: Optional[dict], extra: Optional[dict] = None) -> d
     a = args or {}
     if name == "what_if":
         return _wi(_pol(a))
-    if name == "compare_options":
-        cmp = _policy.compare_options()
+    if name == "compare_options":  # 화면이 선택지(현행 + AI 후보)를 넘기면 그것으로 (12/08)
+        cmp = extra["compare_options"]() if extra and "compare_options" in extra else _policy.compare_options()
         return {"추천": cmp["recommended"], "기간": cmp["period"],
                 "카드": [{k: c.get(k) for k in _CARD_KEYS} for c in cmp["cards"]]}
     if name == "goal_seek":
