@@ -79,6 +79,9 @@ class TestPage(unittest.TestCase):
             self.assertIn(s, html)
         self.assertEqual(html.count('<div class="pn'), 9)
         self.assertIn("/policy/diag", c.get("/policy").get_data(as_text=True))
+        crit = c.get("/policy/criteria").get_data(as_text=True)
+        for s in ("지급 기준안 한눈에", "기본율 선택지 비교", "AI 추천", "성장 조건", "자료 보완 후"):
+            self.assertIn(s, crit)
 
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)

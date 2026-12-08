@@ -61,6 +61,7 @@ class Policy:
     cap_share: float = CAP_SHARE
     bonus_pool_cap: float = BONUS_POOL_CAP
     hold_days: int = 30
+    season: float = SEASON_Q1Q2  # 1→2분기 계절 지수. 12/08 진단 T2-4: 직거래 계절 지수로 대리점 보정 금지 → 지급기준 에이전트는 1.0
     response: float = 0.0
     base_rate: Optional[float] = None
     current: bool = False
@@ -264,11 +265,11 @@ def _card(d: dict, policy: Policy, by_group: bool = True) -> dict:
     raw, info = {}, {}
     for u, ms in units.items():
         s1, s2 = sq(ms, Q1), sq(ms, Q2)
-        thr = s1 * SEASON_Q1Q2 * MARKET_Q
+        thr = s1 * policy.season * MARKET_Q
         b = policy.bonus_rate * max(0.0, s2 - thr)
         b = min(b, max(0.0, cap_rate * s2 - rate * s2))
         raw[u] = b
-        info[u] = (s1, s2, thr, s2 / (s1 * SEASON_Q1Q2) - 1 if s1 else 0.0)
+        info[u] = (s1, s2, thr, s2 / (s1 * policy.season) - 1 if s1 else 0.0)
     base_q2 = sum(rate * sq(ms, Q2) for ms in units.values())
     tot_b = sum(raw.values())
     scale = min(1.0, policy.bonus_pool_cap * base_q2 / tot_b) if tot_b else 1.0

@@ -25,6 +25,7 @@ table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
 th,td{padding:4px 6px;border-bottom:0.5px solid var(--border);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left;white-space:normal}
 th{color:var(--text-secondary);font-weight:400;white-space:normal;vertical-align:bottom}
+table.wrap td{white-space:normal;vertical-align:top;text-align:left}
 tr.g01 td{color:var(--text-danger)}
 tr.sum td{font-weight:500}
 .k{margin:8px 0 0;padding-left:16px;line-height:1.6}
@@ -77,7 +78,8 @@ def _table(t: Optional[dict], first_w: str = "", mark_g01: bool = True) -> str:
     for r in t["행"]:
         cls = "g01" if mark_g01 and any(str(c) == "G-01" for c in r[:3]) else ("sum" if "손익이 0" in str(r[0]) else "")
         rows.append(f'<tr class="{cls}">' + "".join(f"<td>{_e(c)}</td>" for c in r) + "</tr>")
-    return f'<div class="tw"><table><tr>{head}</tr>{"".join(rows)}</table></div>'
+    wrap = any(len(str(c)) > 40 for r in t["행"] for c in r)      # 긴 문장 칸이 있으면 줄바꿈 (지급기준 판)
+    return f'<div class="tw"><table{" class=" + chr(34) + "wrap" + chr(34) if wrap else ""}><tr>{head}</tr>{"".join(rows)}</table></div>'
 
 
 def _pct(s: str) -> Optional[float]:
@@ -94,9 +96,11 @@ def _bars(items: list[tuple[str, float, str, bool]], cols: int = 2) -> str:
 
 def panel_html(p: dict) -> str:
     pills = "".join(f'<span class="pill {GRADE_CLS.get(e["등급"], "ho")}">{html.escape(e["코드"])} {html.escape(e["등급"])}</span>' for e in p["근거"][:3])
-    out = [f'<div class="pn{" key" if p["번호"] in KEY_PANELS else ""}"><div class="hd"><span class="tt">{p["번호"]} {html.escape(p["제목"])}</span>'
+    diag = p.get("종류", "진단") == "진단"               # 판 3·7 특별 모양은 진단 판에만 (지급기준 판은 표만)
+    key = p.get("강조", diag and p["번호"] in KEY_PANELS)
+    out = [f'<div class="pn{" key" if key else ""}"><div class="hd"><span class="tt">{p["번호"]} {html.escape(p["제목"])}</span>'
            f"<span>{pills}</span></div>", f'<div class="q">{html.escape(p["답하는질문"])}</div>']
-    if p["번호"] == 7:                                   # 장려율 구간별 곳 수 막대, G-01 구간 강조
+    if diag and p["번호"] == 7:                          # 장려율 구간별 곳 수 막대, G-01 구간 강조
         items = [(r[0], int(r[1]), f"{r[1]}곳", "G-01" in r[2]) for r in p["표"]["행"]]
         out.append('<div class="sub">장려율 구간별 곳 수 (붉은 막대 = G-01)</div>' + _bars(items, 1))
         out.append(_table(p["표"], "22%"))
@@ -105,11 +109,11 @@ def panel_html(p: dict) -> str:
     else:
         out.append(_table(p["표"], "28%"))
     out.append('<ul class="k">' + "".join(f"<li>{_e(k)}</li>" for k in p["핵심"]) + "</ul>")
-    if p["번호"] == 3 and p.get("표3"):                  # 반기 부담 추이 막대
+    if diag and p["번호"] == 3 and p.get("표3"):         # 반기 부담 추이 막대
         items = [(r[0], _pct(r[2]) or 0, r[2], i == len(p["표3"]["행"]) - 1) for i, r in enumerate(p["표3"]["행"])]
         out.append(f'<div class="sub">판관비 가정별 실적 공헌이익률 (어느 줄도 결론 아님)</div>' + _table(p["표2"], "40%"))
         out.append(f'<div class="sub">{html.escape(p["표3"]["열"][2])}</div>' + _bars(items, 1))
-    elif p["번호"] != 7:
+    elif not (diag and p["번호"] == 7):
         for t in ("표2", "표3"):
             if p.get(t):
                 out.append(_table(p[t], "40%"))

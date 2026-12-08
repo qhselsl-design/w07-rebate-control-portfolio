@@ -23,7 +23,7 @@ bp = Blueprint("policy", __name__)
 TOP = "장려금 정책"
 STAGE = "5 정책 선택"  # 순환 띠의 5번 (web/shell.py STAGES)
 EXEC_ROLE = "경영진"
-SUBS = [("채널 진단", "/policy/diag"), ("정책 선택", "/policy")]  # 12/08: 진단 에이전트 화면을 정책 선택 앞에
+SUBS = [("채널 진단", "/policy/diag"), ("지급 기준안", "/policy/criteria"), ("정책 선택", "/policy")]  # 12/08: 진단 → 기준안 → 선택
 GPM_CHOICES = [(0.1926, "19.26% (현재 추정)"), (0.178, "17.8% (하한 시나리오)"), (0.168, "16.8%"), (0.158, "15.8% (하한 끝)")]
 HOLD_CHOICES = [(0, "연체가 있으면 모두"), (30, "약정일 지나 30일 초과 (기본)"), (90, "90일 초과")]
 HOLD_DEFAULT = policy.Policy().hold_days  # 30 (12/06 변경)
@@ -174,6 +174,22 @@ def diag_view():
     return render_template("policy_diag.html", top=TOP, subs=SUBS, sub="채널 진단", stage=STAGE, stages=shell.STAGES,
                            view="policy_diag", missing=False, role=r,
                            screen=Markup(diag_panels_html.embed(d["panels"], d["interp"])), grades=d["out"]["등급수"])
+
+
+@bp.get("/policy/criteria")
+def criteria_view():
+    """지급 기준안 (지급기준 에이전트, 12/08): 진단 카드 → 7개 기준 항목 + 기본율 선택지. 숫자는 w07.criteria_agent 결과 그대로."""
+    r = _gate()
+    ctx = dict(top=TOP, subs=SUBS, sub="지급 기준안", stage=STAGE, stages=shell.STAGES, view="policy_criteria", role=r)
+    if not policy.available():
+        return render_template("policy_criteria.html", missing=True, screen="", **ctx)
+    if "c" not in _DIAG:
+        from w07 import criteria_agent
+        cards = {c["코드"]: c for c in diag_result()["out"]["카드"]}
+        _DIAG["c"] = criteria_agent.panels(criteria_agent.run(cards))
+    from markupsafe import Markup
+    from w07 import diag_panels_html
+    return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(_DIAG["c"])), **ctx)
 
 
 @bp.get("/policy")
