@@ -118,15 +118,71 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(r["source"], "AI 에이전트")
 
     def test_always_pieces_filled_in(self):
-        """'항상' 조각(같은 식)은 AI가 빼먹어도 채워 넣음. 연체 보류는 고르는 조각이라 빼면 '보류 없음' (12/09 실제 Gemini 점검)."""
+        """'항상' 조각(같은 식·연체 보류)은 AI가 빼먹어도 채워 넣고, 보류 일수가 없으면 돌려보냄 (12/09 실제 Gemini 점검)."""
         c = self._cands(0.557)
         drop = copy.deepcopy(c)
         for x in drop:
-            x["조각"] = [p for p in x["조각"] if p != "같은 식"]
-        call = _script([dict(생각="계산", 행동="계산", 후보=drop), dict(생각="끝", 행동="끝", 후보=drop)])
+            x["조각"] = [p for p in x["조각"] if p not in ("같은 식", "연체 보류")]
+            x["값"].pop("보류 일수", None)
+        call = _script([dict(생각="보류 빼고", 행동="계산", 후보=drop), dict(생각="계산", 행동="계산", 후보=c),
+                        dict(생각="한 번 더", 행동="계산", 후보=c), dict(생각="끝", 행동="끝", 후보=c)])
         r = K.agent(self.cards, call=call)
+        self.assertIn("보류 일수", r["기록"][0]["결과"])
         self.assertEqual(r["source"], "AI 에이전트")
-        self.assertTrue(all(x["조각"][0] == "같은 식" for x in r["후보"]))
+        self.assertTrue(all(x["조각"][:2] == ["같은 식", "연체 보류"] for x in r["후보"]))
+        self.assertTrue(all(z["june_hold"] > 0 for z in r["rows"]))
+
+    def test_must_revise_after_first_calc(self):
+        """약점 ⑴: 계산 한 번 하고 바로 끝내면 돌려보냄 — 결과를 보고 고친 계산이 있어야 끝."""
+        c, c2 = self._cands(0.557), self._cands(0.55)
+        call = _script([dict(생각="계산", 행동="계산", 후보=c), dict(생각="바로 끝", 행동="끝", 후보=c),
+                        dict(생각="고쳐 계산", 행동="계산", 후보=c2), dict(생각="끝", 행동="끝", 후보=c2)])
+        r = K.agent(self.cards, call=call)
+        self.assertIn("계산 최소", r["기록"][1]["결과"])
+        self.assertEqual(r["source"], "AI 에이전트")
+        self.assertEqual(r["후보"][0]["값"]["몫"], 0.55)
+
+    def test_agency_impact_tool(self):
+        """약점 ⑶: 계산 결과에 대리점 영향이 오고, '영향'으로 가장 많이 내리는 곳을 봄. 숫자는 엔진."""
+        c = self._cands(0.557)
+        call = _script([dict(생각="계산", 행동="계산", 후보=c), dict(생각="영향", 행동="영향", 후보=c[2:3]),
+                        dict(생각="또 계산", 행동="계산", 후보=c), dict(생각="끝", 행동="끝", 후보=c)])
+        r = K.agent(self.cards, call=call)
+        seen = json.dumps(call.seen[1]["지금까지"][0]["결과"], ensure_ascii=False)
+        self.assertIn("20%넘게_내리는_곳", seen)
+        self.assertNotIn("_down20", seen)
+        deep = call.seen[2]["지금까지"][1]["결과"]["영향"][0]
+        self.assertEqual(len(deep["가장_많이_내리는_곳"]), 5)
+        self.assertIn("대리점 영향", r["기록"][1]["결과"])
+        m = K.impact(K.policy_of(c[0], K.ca.inputs(self.cards)))
+        self.assertEqual(m["곳"], m["오르는_곳"] + m["내리는_곳"] + (m["곳"] - m["오르는_곳"] - m["내리는_곳"]))
+        self.assertLess(m["_med"], 0)                                   # 기본안은 대리점 대부분이 조금 줄어듦
+
+    def test_names_and_sure_pieces(self):
+        """약점 ⑵·⑷: 코드 같은 이름, 근거 확실 조각을 이유 없이 뺀 추천안은 끝에서 돌려보냄."""
+        c = self._cands(0.557)
+        bad = copy.deepcopy(c)
+        bad[1]["이름"] = "후보2-성장"
+        bad[0]["조각"] = [p for p in bad[0]["조각"] if p != "이익 연동"]
+        bad[0]["값"] = {k: v for k, v in bad[0]["값"].items() if k != "몫"} | {"정률": 0.10}
+        bad[0]["이유"] = "성장에 더 줌"
+        probs = K.check(bad, self.cards)["problems"]
+        self.assertTrue(any("우리말" in p for p in probs))
+        self.assertTrue(any("이익 연동" in p and "뺌" in p for p in probs))
+        bad[0]["이유"] = "이익 연동은 반기마다 이익률을 다시 정해야 하고, 할인 합산은 장려금이 한꺼번에 크게 줄어 이번에는 뺌"
+        self.assertFalse(any("뺌" in p for p in K.check(bad, self.cards)["problems"]))
+
+    def test_words_match_numbers(self):
+        """12/09 실제 Gemini 재점검: 반말 이유, 크게 줄어드는 안을 '온화'·'다소'로 낮춰 부르면 돌려보냄."""
+        c = self._cands(0.557)
+        c[1]["이유"] = "성장에 더 줄 수 있어"
+        self.assertTrue(any("합쇼체" in p for p in K.check(c, self.cards)["problems"]))
+        soft = self._cands(0.557)
+        soft[2]["이름"] = "온화한 묶음안"                    # 다. 할인까지 묶기 = 40곳 모두 20% 넘게 줄어듦
+        call = _script([dict(생각="계산", 행동="계산", 후보=soft), dict(생각="또", 행동="계산", 후보=soft),
+                        dict(생각="끝", 행동="끝", 후보=soft), dict(생각="이름 고침", 행동="끝", 후보=c[:1] + soft[1:2] + c[2:3])])
+        r = K.agent(self.cards, call=call)
+        self.assertIn("낮춰 말함", r["기록"][2]["결과"])
 
     def test_rule_agent_and_screen(self):
         r = K.run(self.cards)
