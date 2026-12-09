@@ -100,7 +100,7 @@ class ScreenTest(unittest.TestCase):
         fake = {"reads": [dict(번호=x["번호"], 해석=f"{x['분석']} 결과는 이렇게 읽힐 수 있습니다.") for x in inp]}
         with tempfile.TemporaryDirectory() as t, mock.patch.object(config, "AI_MODE", "gemini"),                 mock.patch.object(config, "AI_CACHE_DIR", Path(t)), mock.patch.object(ai, "_call", return_value=fake) as call:
             r = di.read_panels(self.ps)
-        self.assertEqual(call.call_args[0][2], di.READ_SCHEMA)
+        self.assertEqual(call.call_args_list[0][0][2], di.READ_SCHEMA)   # 첫 호출이 해석 (뒤이어 카드용 요약 호출이 있음 — short_reads)
         self.assertNotIn("대응", di.READ_SCHEMA["properties"]["reads"]["items"]["properties"])
         self.assertTrue(r["check"]["ok"], r["check"]["problems"])
         self.assertEqual(r["source"], "해석 Gemini · 대응 규칙 문장")

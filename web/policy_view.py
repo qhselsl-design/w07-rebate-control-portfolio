@@ -258,7 +258,7 @@ def ai_options() -> dict:
         p = replace(p, label=_cand_label(i, c.get("이름", "?"), used))
         key = p.label.split()[0]
         pols.append(p)
-        pieces[key] = list(c.get("조각") or []) + [n for n in criteria_candidates.ALWAYS if n not in (c.get("조각") or [])]
+        pieces[key] = list(c.get("조각") or []) + [n for n in [q["이름"] for q in criteria_candidates.PIECES if q.get("항상")] if n not in (c.get("조각") or [])]
         if c.get("추천") and rec is None:
             rec = key
     rec = rec or pols[1].label.split()[0]

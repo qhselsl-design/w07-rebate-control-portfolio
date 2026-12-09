@@ -24,12 +24,11 @@ from typing import Any, Callable, Optional
 from . import ai, config, policy
 from . import criteria_agent as ca, diag_agent as da
 
-PROMPT_VERSION = "p6-20261209"  # p6: 1206_full 병합 — 추천안 대리점 평균 감소 20% 이내  # p5: 빠진 확실한 조각 엔진 재시험  # p4: 역산·민감도·경영진 목표, 후보이름 고르기
+PROMPT_VERSION = "p5-20261209"  # p5: 빠진 확실한 조각 엔진 재시험  # p4: 역산·민감도·경영진 목표, 후보이름 고르기
 BANNED = ("승인자", "계좌", "관련자", "인계 누락", "부정행위", "횡령", "착복", "조작했")
 GRADE_OK = ("확정", "가설")
-NO_CAP, NO_HOLD = 10.0, 10 ** 6            # 조각을 안 고르면: 상한 없음 (NO_HOLD는 옛 후보 호환용 — 12/09부터 보류는 늘 들어감)
-MAX_CUT = 0.20                             # 추천안: 대리점 장려금 평균 감소 20% 이내 (12/09 — 제약이 회사 쪽만 있어 깊게 깎을수록 유리했음)
-HOLD_DEFAULT = 30                          # 12/06 결정: 약정일 지나 30일 초과 연체
+NO_CAP, NO_HOLD = 10.0, 10 ** 6            # 조각을 안 고르면: 상한 없음, 보류 없음
+# 12/09 1206_full 병합: 고정 조건 '대리점 평균 감소 20% 이내'는 넣지 않음 — 대리점 영향은 경영진 목표로 다룸, 연체 보류는 이 파일 방식(항상 조각을 채우고 일수는 AI가 정함) (사용자 결정)
 
 # ---------------------------------------------------------------- 진단 조각
 # 조각 = 진단 결과(카드) → 규칙. 값: 이 조각을 고르면 정해야 하는 값 (범위 또는 목록). 항상: 엔진 구조상 늘 들어가는 조각.
@@ -55,16 +54,10 @@ PIECES: list[dict] = [
     dict(이름="연체 보류",
          진단="약정일 지나 30일 넘게 연체한 대리점이 있고, 회수 기간이 업계보다 김",
          카드=["T6-1", "T6-2"], 규칙="약정일 지나 정한 날수를 넘긴 연체 잔액이 있으면 연체액 한도로 지급 보류 (지급 시점 이동, 절감 아님)",
-         값={"보류 일수": [0, 30, 90]}, 항상=True,
-         값설명="늘 들어감 (12/06 결정 30일). 0 = 약정일 지난 연체 전체를 보류(가장 엄격), 30·90 = 그 날수를 넘긴 것만"),
+         값={"보류 일수": [0, 30, 90]}, 값설명="0 = 약정일 지난 연체 전체를 보류(가장 엄격), 30·90 = 그 날수를 넘긴 것만",
+         항상=True),   # 12/09 (추천 → 사용자 '시작해'): 통제가 이미 30일 보류를 하므로 '보류 없음' 후보는 쓸 수 없음 → 늘 들어가고 일수만 고름
 ]
 PIECE = {p["이름"]: p for p in PIECES}
-ALWAYS = [p["이름"] for p in PIECES if p.get("항상")]
-
-
-def chosen(c: dict) -> set:
-    """후보가 쓰는 조각 = 고른 조각 + 항상 조각."""
-    return set(c.get("조각") or []) | set(ALWAYS)
 # 조각을 안 고르면 쓰는 값: 기본율은 지금처럼 매출의 고정 비율(정률)
 RATE_RANGE = (0.08, 0.13)
 NO_PIECE = [("대상 선정 (누구에게 줄지)", ["T3-3", "T3-4", "T8-4"], "대상과 비대상의 차이가 우연 수준이거나 곳 수가 모자람 → 지금 대상 그대로, 곳 수가 늘면 다시"),
@@ -88,7 +81,7 @@ def with_always(cands: list[dict], cards: dict) -> list[dict]:
 
 def policy_of(c: dict, x: dict) -> policy.Policy:
     """후보(고른 조각 + 값) → 계산 엔진의 Policy."""
-    ps, v = chosen(c), c.get("값") or {}
+    ps, v = set(c.get("조각") or []), c.get("값") or {}
     share = v.get("몫", policy.SHARE)
     if "이익 연동" in ps:
         how = {"할인 반영": "net", "총 혜택": "total"}.get(v.get("기준 이익")) if "할인 합산" in ps else None
@@ -99,7 +92,7 @@ def policy_of(c: dict, x: dict) -> policy.Policy:
     return policy.Policy(share=share, base_rate=rate, season=1.0,
                          bonus_rate=v.get("가산율", 0.0) if grow else 0.0, bonus_pool_cap=v.get("가산 총액 상한", 0.0) if grow else 0.0,
                          cap_share=v.get("상한 몫", NO_CAP) if "이익 상한" in ps else NO_CAP,
-                         hold_days=v.get("보류 일수", HOLD_DEFAULT), label=c.get("이름", "?"))
+                         hold_days=v.get("보류 일수", NO_HOLD) if "연체 보류" in ps else NO_HOLD, label=c.get("이름", "?"))
 
 
 # ---------------------------------------------------------------- 입력 (진단만)
@@ -159,9 +152,9 @@ def template(cards: dict) -> list[dict]:
     """AI를 못 부를 때: 쓸 수 있는 조각으로 만든 후보. 몫은 원가 상승 전 반기의 부담(기준숫자 맨 앞)."""
     share = round(policy.diagnosis()["burden"]["halves"][0]["fixed_rebate_to_gp"], 3)
     ok = lambda n: usable(PIECE[n], cards)                                     # noqa: E731
-    base = ["같은 식", "이익 연동"] + [n for n in ("성장 가산", "이익 상한") if ok(n)] + ["연체 보류"]
+    base = ["같은 식", "이익 연동"] + [n for n in ("성장 가산", "이익 상한", "연체 보류") if ok(n)]
     v = lambda **k: {"몫": share, "가산율": 0.10, "가산 총액 상한": 0.03, "상한 몫": 0.65, "보류 일수": 30} | k   # noqa: E731
-    trim = lambda ps, d: {f: x for f, x in d.items() if any(f in PIECE[p]["값"] for p in set(ps) | set(ALWAYS))}   # noqa: E731
+    trim = lambda ps, d: {f: x for f, x in d.items() if any(f in PIECE[p]["값"] for p in ps)}   # noqa: E731
     out = [dict(이름="가. 진단 기본안", 생각="근거가 있는 조각을 모두 쓰고, 몫은 원가가 오르기 전 수준으로", 조각=base, 값=trim(base, v()), 추천=True,
                 이유="장려금이 원가 상승분까지 가져가는 것은 확정이라 이익에 연동하고, 몫은 원가가 오르기 전의 부담으로 되돌림. 더 주는 몫은 계절 보정 없이 "
                      "시장보다 큰 성장에만 주고, 남는 이익이 얇아 상한을 둠. 할인 합산은 근거가 확실하지만 넣으면 모든 대리점의 장려금이 한꺼번에 크게 "
@@ -175,8 +168,9 @@ def template(cards: dict) -> list[dict]:
         out.append(dict(이름="다. 할인까지 묶기", 생각="장려금과 단가 할인을 한 주머니로 보고 총 혜택을 몫에 맞춤", 조각=ps,
                         값=trim(ps, v(**{"기준 이익": "총 혜택"})), 추천=False,
                         이유="대리점은 장려금에 더해 단가 할인도 받는 것이 확정이라, 둘을 합친 혜택이 이익의 같은 몫을 넘지 않게 함"))
-    out.append(dict(이름="라. 연체에 엄격하게", 생각="가.에 연체 보류만 더 엄격하게", 조각=base, 값=trim(base, v(**{"보류 일수": 0})), 추천=False,
-                    이유="연체가 있는 곳에 장려금을 먼저 주면 회수 위험이 커질 수 있어, 약정일이 지난 연체가 있으면 바로 보류"))
+    if ok("연체 보류"):
+        out.append(dict(이름="라. 연체에 엄격하게", 생각="가.에 연체 보류만 더 엄격하게", 조각=base, 값=trim(base, v(**{"보류 일수": 0})), 추천=False,
+                        이유="연체가 있는 곳에 장려금을 먼저 주면 회수 위험이 커질 수 있어, 약정일이 지난 연체가 있으면 바로 보류"))
     return out
 
 
@@ -210,11 +204,11 @@ def check(cands: list[dict], cards: dict, final: bool = True) -> dict:
             problems.append(f"{n}: 없는 조각 {', '.join(bad)}")
             continue
         for p in ps:
-            if not PIECE[p].get("항상") and not usable(PIECE[p], cards):
+            if not usable(PIECE[p], cards):
                 problems.append(f"{n}: 근거 없는 조각 '{p}'")
             if PIECE[p].get("필요") and PIECE[p]["필요"] not in ps:
                 problems.append(f"{n}: '{p}'은 '{PIECE[p]['필요']}'과 함께만")
-        need = {f: r for p in set(ps) | set(ALWAYS) for f, r in PIECE[p]["값"].items()}
+        need = {f: r for p in ps for f, r in PIECE[p]["값"].items()}
         if "이익 연동" not in ps:
             need["정률"] = RATE_RANGE
         for f, r in need.items():
@@ -267,8 +261,7 @@ def evidence(c: dict) -> list[str]:
 
 MAX_TURNS, MAX_CALC, MIN_CALC = 12, 6, 2      # MIN_CALC: 첫 계산 뒤 결과를 보고 고친 계산이 한 번은 있어야 끝 (12/09 실제 Gemini 점검)
 HARD = (("총 혜택이 현행보다 큼", lambda z, cur: z["total_benefit"] >= cur["total_benefit"]),
-        ("실질 공헌이익이 현행보다 작음", lambda z, cur: z["real_cm"] <= cur["real_cm"]),
-        (f"대리점 장려금 평균 감소가 {MAX_CUT:.0%}보다 큼", lambda z, cur: (z["avg_change"] or 0) < -MAX_CUT - 1e-9))
+        ("실질 공헌이익이 현행보다 작음", lambda z, cur: z["real_cm"] <= cur["real_cm"]))
 
 AGENT_RULES = """
 [에이전트 방식] 한 번에 답하지 말고 도구를 쓰며 여러 차례에 걸쳐 후보를 다듬습니다. 차례마다 JSON 하나로 답합니다:
@@ -295,7 +288,7 @@ AGENT_RULES = """
  7) '경영진_목표'가 있으면: 추천안은 목표를 모두 맞춰야 합니다. 값을 짐작하지 말고 첫 계산 뒤 '역산'으로 목표에 맞는 값을 찾고, 그 값으로 계산해 봅니다.
     목표가 둘 이상이면 하나를 역산으로 맞춘 뒤 다른 목표가 맞는지 계산 결과로 확인하고, 안 맞으면 다른 조각·값을 바꿔 다시 역산합니다.
     어떤 조합으로도 못 맞추면 가장 가까운 안을 추천하고 이유에 '○○ 목표는 못 맞춤'(○○ = 절감·줄어드는 곳·합계 감소)과 그 까닭(무엇과 맞바뀌는지)을 씁니다. 다른 후보는 목표와 다른 방향의 비교 안이어도 됩니다.
-제약: 추천 후보는 총 혜택 ÷ 매출총이익이 현행보다 낮고 실질 공헌이익률이 현행보다 높아야 하며, 대리점 장려금 평균 감소가 {cut} 이내여야 합니다 (회사 이익만 보고 깊게 깎으면 대리점이 받아들이기 어려움).
+제약: 추천 후보는 총 혜택 ÷ 매출총이익이 현행보다 낮고 실질 공헌이익률이 현행보다 높아야 합니다.
 참고(몫이 과거 범위보다 낮음·높음)는 판단 재료일 뿐 고칠 대상이 아닙니다. 몫 크기는 경영진이 고르므로, 몫이 서로 다른 후보(과거 범위 안과 그보다 낮은 것)를 함께 내고 각각의 장단을 이유에 씁니다.
 계산은 최대 {calc}번, 차례는 최대 {turns}번입니다. 최소 계산 뒤 고칠 것이 없으면 일찍 끝내도 됩니다. 이유에는 여전히 숫자를 쓰지 않습니다."""
 
@@ -306,7 +299,7 @@ AGENT_SCHEMA = {"type": "object", "properties": {
 
 
 def agent_system(blind: bool = True) -> str:
-    return SYSTEM + AGENT_RULES.replace("{calc}", str(MAX_CALC)).replace("{turns}", str(MAX_TURNS)).replace("{min}", str(MIN_CALC)).replace("{cut}", f"{MAX_CUT:.0%}")
+    return SYSTEM + AGENT_RULES.replace("{calc}", str(MAX_CALC)).replace("{turns}", str(MAX_TURNS)).replace("{min}", str(MIN_CALC))
 
 
 def share_band() -> tuple[float, float]:
@@ -524,7 +517,7 @@ def _gemini_caller() -> Callable[..., Any]:
 
 
 def rule_agent(cards: dict, x: dict, goals: Optional[dict] = None) -> dict:
-    """AI 없이: 규칙 후보를 계산 → 제약을 어긴 추천안은 몫을 0.05씩 고쳐(너무 깎았으면 올리고 그 밖엔 낮춤) 다시 계산 (최대 3번) → 끝.
+    """AI 없이: 규칙 후보를 계산 → 제약을 어긴 추천안은 몫을 0.05씩 낮춰 다시 계산 (최대 3번) → 끝.
     경영진 목표가 있으면 먼저 추천안의 몫을 역산으로 목표에 맞춤 (못 맞추면 이유에 적음)."""
     cands, log = template(cards), []
     if goals:
@@ -537,15 +530,13 @@ def rule_agent(cards: dict, x: dict, goals: Optional[dict] = None) -> dict:
         log.append(dict(차례=0, 생각="경영진 목표에 맞춰 추천안의 몫을 역산", 행동="역산", 결과=("못 맞춘 목표: " + ", ".join(miss)) if miss else "목표 모두 맞춤"))
     for n in range(1, 4):
         ev = evaluate(cands, x)
-        log.append(dict(차례=n, 생각="후보를 계산 엔진에 보냄" if n == 1 else "제약을 어긴 추천안의 몫을 고쳐 다시 계산", 행동="계산",
+        log.append(dict(차례=n, 생각="후보를 계산 엔진에 보냄" if n == 1 else "제약을 어긴 추천안의 몫을 낮춰 다시 계산", 행동="계산",
                         결과=f"{len(cands)}개 계산 · 제약 위반 {sum(bool(o['제약_위반']) for o in ev['후보'])}개"))
         rec = next(c for c in cands if c.get("추천"))
         if not next(o for o in ev["후보"] if o["이름"] == rec["이름"])["제약_위반"]:
             break
-        viol = next(o for o in ev["후보"] if o["이름"] == rec["이름"])["제약_위반"]
         if "몫" in rec["값"]:
-            up = any("평균 감소" in m for m in viol)          # 너무 깎음 → 몫을 올림, 그 밖 → 낮춤
-            rec["값"]["몫"] = round(min(0.65, rec["값"]["몫"] + 0.05) if up else max(0.40, rec["값"]["몫"] - 0.05), 3)
+            rec["값"]["몫"] = round(max(0.40, rec["값"]["몫"] - 0.05), 3)
     log.append(dict(차례=len(log) + 1, 생각="추천안이 제약을 지킴 → 끝", 행동="끝", 결과=f"최종 {len(cands)}개"))
     return dict(후보=cands, rows=evaluate(cands, x)["rows"][1:], 기록=log)
 
@@ -751,15 +742,14 @@ def _range(f: str, v) -> str:
 
 def _vals(c: dict) -> list[str]:
     """후보 값 → 화면 칸 [기본율, 성장 가산, 상한, 보류]."""
-    ps, v = chosen(c), c.get("값") or {}
+    ps, v = set(c.get("조각") or []), c.get("값") or {}
     if "이익 연동" in ps:
         base = f"이익 연동 · 몫 {da.pct(v['몫'], 1, False)}" + (f" ({v['기준 이익']} 기준)" if "할인 합산" in ps else "")
     else:
         base = f"매출 정률 {da.pct(v.get('정률', 0), 2, False)}"
     grow = f"가산율 {da.pct(v['가산율'], 0, False)} · 총액 상한 {da.pct(v['가산 총액 상한'], 0, False)}" if "성장 가산" in ps else "없음"
     cap = f"이익의 {da.pct(v['상한 몫'], 0, False)}" if "이익 상한" in ps else "없음"
-    hd = v.get("보류 일수", HOLD_DEFAULT)
-    hold = "연체 전체" if hd == 0 else f"{hd}일 초과"
+    hold = ("연체 전체" if v["보류 일수"] == 0 else f"{v['보류 일수']}일 초과") if "연체 보류" in ps else "없음"
     return [base, grow, cap, hold]
 
 
