@@ -89,6 +89,24 @@ class TestPage(unittest.TestCase):
         body = re.sub(r"<style>.*?</style>", "", crit, flags=re.S)
         self.assertEqual(re.findall(r"T\d-\d+", body.split('class="w"', 1)[1]), [])   # 화면에 카드 코드 없음 (12/08)
 
+    def test_criteria_goal_input(self):
+        """12/09: 경영진 목표 입력 → 에이전트(테스트는 규칙 계산)가 역산으로 맞추고, 표에 '경영진 목표' 열."""
+        from web import policy_view as PV
+        g, f = PV.criteria_goals({"g_save": "5,000", "g_down": "5", "g_cut": "", "g_x": "1"})
+        self.assertEqual(g, {"연절감": 50_000_000, "줄어드는곳": 5})
+        self.assertEqual(f, {"g_save": "5000", "g_down": "5"})
+        self.assertEqual(PV.goals_form({"평균감소": 0.2, "연절감": 50_000_000}), {"g_save": "5000", "g_cut": "20"})
+        c = self._client("경영진")
+        first = c.get("/policy/criteria").get_data(as_text=True)          # 12/09 사용자: 평균 감소 20%는 고정 제약이 아니라 목표 처음 값
+        for s in ("목표에 맞춰 다시 찾기", 'name="g_cut" value="20"', "대리점 장려금 평균 감소 최대 20.0%"):
+            self.assertIn(s, first)
+        crit = c.get("/policy/criteria?g_set=1&g_save=5000&g_cut=").get_data(as_text=True)
+        for s in ("경영진 목표", 'name="g_save" value="5000"', "처음 값으로", "연 절감 최소 5,000만"):
+            self.assertIn(s, crit)
+        self.assertNotIn("평균 감소 최대 20", crit)                           # 지우면 목표 없음
+        self.assertIn('name="g_save" value="5000"', c.get("/policy/criteria").get_data(as_text=True))   # 그냥 열면 지금 목표 그대로
+        PV.set_goals({"평균감소": 0.2})
+
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
         keys = ("diag", "options", "whatif", "sens", "month", "memo", "ask")

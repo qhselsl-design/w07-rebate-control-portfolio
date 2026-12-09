@@ -211,15 +211,35 @@ def diag_result() -> dict:
     return r
 
 
+def current_goals() -> dict:
+    """지금 쓰는 경영진 목표 (지급 기준안 탭에서 넣은 것, 처음엔 기본값 — 평균 감소 20% 이내)."""
+    from w07 import criteria_candidates
+    return _DIAG.get("goals", dict(criteria_candidates.DEFAULT_GOALS))
+
+
+def set_goals(goals: dict) -> None:
+    """목표를 바꾸면 지급 기준안·정책 선택 탭이 그 목표의 후보를 쓰도록 저장한 결과를 비움 (목표별 결과는 'crs'에 남겨 되돌아오면 바로)."""
+    if goals != current_goals():
+        _DIAG["goals"] = dict(goals)
+        for k in ("cr", "c", "opts"):
+            _DIAG.pop(k, None)
+
+
 def criteria_result() -> dict:
-    """지급 기준 후보 에이전트 결과 (지급 기준안 탭과 정책 선택 탭이 같이 씀). AI 호출이 실패한 결과는 남기지 않음."""
+    """지급 기준 후보 에이전트 결과 (지급 기준안 탭과 정책 선택 탭이 같이 씀) — 지금 경영진 목표 기준. AI 호출이 실패한 결과는 남기지 않음."""
     if "cr" in _DIAG:
         return _DIAG["cr"]
     from w07 import criteria_candidates
-    d = diag_result()
-    cards = {c["코드"]: c for c in d["out"]["카드"]}
-    r = criteria_candidates.run(cards, None, d["panels"])
-    if "호출 실패" not in (r["제안"].get("note") or ""):
+    goals = current_goals()
+    key = tuple(sorted(goals.items()))
+    r = _DIAG.setdefault("crs", {}).get(key)
+    if r is None:
+        d = diag_result()
+        cards = {c["코드"]: c for c in d["out"]["카드"]}
+        r = criteria_candidates.run(cards, None, d["panels"], goals or None)
+        if "호출 실패" not in (r["제안"].get("note") or ""):
+            _DIAG["crs"][key] = r
+    if key in _DIAG["crs"]:
         _DIAG["cr"] = r
     _DIAG.pop("opts", None)
     return r
@@ -311,11 +331,40 @@ def criteria_view():
     ctx = dict(top=TOP, subs=SUBS, sub="지급 기준안", stage=STAGE, stages=shell.STAGES, view="policy_criteria", role=r)
     if not policy.available():
         return render_template("policy_criteria.html", missing=True, screen="", **ctx)
+    if "g_set" in request.args:                             # 목표 칸을 보낸 경우만 바꿈 (그냥 열면 지금 목표 그대로)
+        set_goals(criteria_goals(request.args)[0])
     from markupsafe import Markup
     from w07 import criteria_candidates, diag_panels_html
     if "c" not in _DIAG or "cr" not in _DIAG:
         _DIAG["c"] = criteria_candidates.panels(criteria_result())
-    return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(_DIAG["c"])), **ctx)
+    return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(_DIAG["c"])),
+                           goal=goals_form(current_goals()), goal_default=goals_form(criteria_candidates.DEFAULT_GOALS), **ctx)
+
+
+_GOAL_FIELDS = (("g_save", "연절감", lambda v: round(v * 10000), lambda g: f"{g / 10000:g}"),
+                ("g_down", "줄어드는곳", lambda v: int(v), lambda g: f"{int(g)}"),
+                ("g_cut", "평균감소", lambda v: round(v / 100, 4), lambda g: f"{g * 100:g}"))
+
+
+def criteria_goals(src) -> tuple[dict, dict]:
+    """경영진 목표 입력 (12/09): 연 절감 최소(만 원), 20% 넘게 줄어드는 곳 최대(곳), 대리점 장려금 평균 감소 최대(%, 기본 20). 빈칸은 목표 없음.
+    돌려줌: (엔진 단위 목표, 화면에 다시 보일 입력 값)."""
+    goals, form = {}, {}
+    for name, key, conv, _ in _GOAL_FIELDS:
+        raw = str(src.get(name, "")).replace(",", "").strip()
+        try:
+            v = float(raw)
+        except ValueError:
+            continue
+        if v < 0:
+            continue
+        goals[key], form[name] = conv(v), raw
+    return goals, form
+
+
+def goals_form(goals: dict) -> dict:
+    """엔진 단위 목표 → 입력 칸 값."""
+    return {name: back(goals[key]) for name, key, _, back in _GOAL_FIELDS if goals.get(key) is not None}
 
 
 @bp.get("/policy")
