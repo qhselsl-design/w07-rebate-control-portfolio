@@ -143,14 +143,14 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         go_work(S, None)
     if viewing:
         _w = by_id[cur]
-        if _w["kind"] not in (WorkKind.사후검토.value, WorkKind.채권협의.value):  # 12/09 아래 큰 제목과 같은 줄이라 뺌
+        if _w["kind"] not in (WorkKind.사후검토.value, WorkKind.채권협의.value, WorkKind.소명요청.value):  # 12/09 아래 큰 제목과 같은 줄이라 뺌
             tcol[1].markdown(f'<div class="w-small">열어 본 업무 (처리 {ui.esc(_w["assignee"])} · {ui.esc(_w["status"])})</div>'
                              f'<b>{ui.esc(ui.name(_w))}</b>')
         if ids and st.button(f"← 내 대기 업무로 ({len(ids)}건)", key="back-open"):
             raise Go(f"/work/{ids[0]}")
         wid = cur
     elif len(ids) == 1:
-        if by_id[ids[0]]["kind"] not in (WorkKind.사후검토.value, WorkKind.채권협의.value):  # 아래 큰 제목과 같은 줄이라 뺌
+        if by_id[ids[0]]["kind"] not in (WorkKind.사후검토.value, WorkKind.채권협의.value, WorkKind.소명요청.value):  # 아래 큰 제목과 같은 줄이라 뺌
             tcol[1].markdown(f'<div class="w-small">대기 업무 1건</div><b>{ui.esc(ui.name(by_id[ids[0]]))}</b>')
         wid = ids[0]
     else:
@@ -384,12 +384,11 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         head_ = (f"{shell.top_of_work(w)} › 조건 확인", ("결재", "조건부 승인", "조건 확인"), "조건 요약", "조건이 이행돼야 지급예정",
                  [("대상", f"{n}건", f"{amt:,.0f}원"), ("조건", w["condition"] or "-", f"담당 {w['assignee']}"),
                   ("기한", (w["due_date"] or "-")[5:].replace("-", "/"), "기한 지나면 상위자에게")])
-    elif kind == WorkKind.소명요청 and (not d.get("questions") or not S.get("iq_review") or not is_open):
-        head_ = ("소명 › 소명 요청", ("규칙 판정", "소명 요청", "회신 확인"), "소명 요약", "회신 전까지 해당 건 지급 보류",
-                 [("대상", f"{n}건", f"{amt:,.0f}원"),
-                  ("단계", stage or (("회신 들어옴" if ui.replied(d) else "회신 대기" if d.get("발송일") else "요청 전") if is_open else "닫힘"),
-                   f"담당 {w['assignee']}"),
-                  ("AI 추천", rec_, "추천만 · 결정은 사람")])
+    elif kind == WorkKind.소명요청 and (not d.get("questions") or (is_open and not S.get("iq_review"))):  # 12/10 끝난 소명은 아래 회신 요약 하나만 (제목·요약 두 번 나오던 것)
+        # 12/10 경로·단계 줄 뺌, '단계' 칸은 아래 요청서 칸의 상태 줄과 같아 뺌, AI 추천은 있을 때만
+        head_ = ("", (), "소명 요약", "회신 전까지 해당 건 지급 보류",
+                 [("대상", f"{n}건", f"{amt:,.0f}원")]
+                 + ([("AI 추천", rec_, "추천만 · 결정은 사람")] if rec_ and rec_ != "-" else []))
     if head_:
         head_slot.markdown(item_view.header_html(ui.name(w) + ("" if is_open else " — 처리 완료"), head_[4],
                                                  crumb=head_[0], steps=head_[1], box=head_[2], note=head_[3]))
@@ -418,7 +417,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
     if iq_hide:
         _got = ui.replied(d)
         with st.container(border=True):
-            st.markdown(ui.sec("소명 요청서", "질문·제출 자료는 요청서에 모두 있음 · 검토·결정은 소명 회신 단계에서"))
+            st.markdown(ui.sec("소명 요청서", ""))
             _letter = pdfdoc.md_to_pdf(report.inquiry_letter(s, wid))
             st.download_button("소명 요청서 PDF 내려받기 (대리점 발송용)", _letter, file_name=f"소명요청서_{wid}_{today:%Y%m%d}.pdf",
                                mime="application/pdf", key=f"iq-letter-top-{wid}")
@@ -441,14 +440,9 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                             f'{sum(q["status"] == "답함" for q in d.get("questions", []))}개 답함 · 검토를 기다립니다')
                 if st.button("회신 검토하고 결정 ▸", pri=True, key=f"iq-review-{wid}"):
                     go_work(S, wid, iq_review=True)
-    if iq_review and is_open:
-        if st.button("← 소명 회신으로", key=f"iq-back-{wid}"):
-            go(S, "/inquiries/reply")
-    if iq_hide and S.get("iq_pick"):
-        if back_slot.button("← 소명 요청 목록", key=f"iq-list-{wid}"):
-            go(S, "/inquiries")
+    # 12/10 '← 소명 회신으로'·'← 소명 요청 목록' 단추 뺌 — 바로 위 하위 메뉴(소명 요청·소명 회신)가 같은 곳으로 감
     if kind == WorkKind.소명요청 and d.get("questions") and not iq_hide:
-        item_view.reply_panel(st, ui.name(w), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
+        item_view.reply_panel(st, ui.name(w) + ("" if is_open else " — 처리 완료"), d, {i["id"]: i for i in (j or {}).get("items", [])}, attachments.display)
     _items_out = st.container()
     _dec_slot = st.empty()
     hide_dec = iq_hide or sub_wait or it_open
@@ -645,7 +639,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                                   + (" <b>· 반려 또는 회사 직접 확인 조건부 승인만</b>" if x.get("정보변경") else "") + "</li>"
                                   for r_, x in sorted(d["불인정"].items()))
                         + '</ul><div class="w-small">불인정은 반려가 아닙니다. 정보변경 건은 같은 서류를 다시 받는 재보류 대신, '
-                          '회사가 직접 확인(은행 예금주 조회·대표자 확인)하는 조건을 걸어 승인하거나 반려합니다 (G40).</div></div>')
+                          '회사가 직접 확인(은행 예금주 조회·대표자 확인)하는 조건을 걸어 승인하거나 반려합니다.</div></div>')
         sub = d.get("상신")
         if sub:
             op_chip = (ui.chip("브리핑에 " + sub["의견"], "grn" if sub["의견"] == "동의" else "yel")
@@ -896,8 +890,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                     late = extend and date.fromisoformat(extend) > date.fromisoformat(pd_["회차 마감"])
                     st.caption(("⚠️ 이 날짜는 " if late else "") +
                                f"{date.fromisoformat(pd_['지급 회차']).month}월 지급 회차 마감 {pd_['회차 마감']}"
-                               + ("을 넘깁니다 — 연장하면 다음 회차로 넘어갑니다 (G43)" if late
-                                  else "까지 연장하면 이번 회차를 지킬 수 있습니다 (G43)"))
+                               + ("을 넘깁니다 — 연장하면 다음 회차로 넘어갑니다" if late
+                                  else "까지 연장하면 이번 회차를 지킬 수 있습니다"))
             why_blocked = []
             if not decision:
                 why_blocked.append("결정을 고르세요")
@@ -952,7 +946,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
     # ---------- 근거: 건별 목록(접힘) · 이력
     listed_above = False
     corrections = [a for a in s.processor.corrections if a.event_id in set(d.get("correction_events") or [])]
-    if d.get("reason") and kind in (WorkKind.사후검토, WorkKind.채권협의):  # 요약 칸과 같은 내용 → 접어 둠
+    if d.get("reason") and kind in (WorkKind.사후검토, WorkKind.채권협의, WorkKind.소명요청):  # 요약 칸과 같은 내용 → 접어 둠
         with st.expander("사유"):
             st.caption(d["reason"])
     elif d.get("reason"):

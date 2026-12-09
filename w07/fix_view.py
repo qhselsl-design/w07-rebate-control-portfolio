@@ -34,9 +34,10 @@ def target_card(st, s, aid: str, cur, names: dict) -> None:
         + (f'<span class="w-chip w-red">관련자</span>' if gid else "") + '</div>'
         f'<div class="w-small">대표자 {_e(cur.representative)}' + (f' · 관련자 그룹 {gid} ({_e(" · ".join(names.get(m, m) for m in others))})' if gid else "")
         + '</div>'
-        + (f'<div class="w-ai" style="border-left:4px solid #d97706;margin-top:8px"><b style="color:#b45309">진행 중인 업무 있음</b> '
-           + " · ".join(f'{_e(w["title"])} ({_e(w["status"])}{", 기한 " + w["due_date"][5:] if w["due_date"] else ""})' for w in works)
-           + '</div>' if works else "") + '</div>', unsafe_allow_html=True)
+        + (f'<details class="w-ai" style="border-left:4px solid #d97706;margin-top:8px"><summary><b style="color:#b45309">진행 중인 업무 {len(works)}건</b> '
+           '<span class="w-small">정정하면 함께 다시 판정 · 펼쳐 보기</span></summary><ul class="w-small" style="margin:6px 0 0 18px">'
+           + "".join(f'<li>{_e(w["title"])} ({_e(w["status"])}{", 기한 " + w["due_date"][5:] if w["due_date"] else ""})</li>' for w in works)
+           + '</ul></details>' if works else "") + '</div>', unsafe_allow_html=True)  # 12/10 긴 한 줄 → 건수만 보이고 목록은 접음
 
 
 def fields_table(cur, field: str, labels: dict) -> str:
@@ -44,7 +45,7 @@ def fields_table(cur, field: str, labels: dict) -> str:
         f'<tr><td>{"<b>" if k == field else ""}{_e(lab)}{"</b>" if k == field else ""}</td><td>{_e(str(getattr(cur, k)))}</td>'
         f'<td>{"<b style=color:#2563EB>← 아래에 새 값</b>" if k == field else "<span class=w-small>그대로</span>"}</td></tr>'
         for k, lab in labels.items())
-    return ('<div class="w-card"><div class="w-card-hd"><b>정정 내용</b> <span class="w-small">원본은 그대로 · 정정은 따로 기록</span></div>'
+    return ('<div class="w-card"><div class="w-card-hd"><b>정정 내용</b></div>'
             f'<table class="g-tbl"><tr><th>항목</th><th>지금</th><th>바꿀 값</th></tr>{rows}</table></div>')
 
 
