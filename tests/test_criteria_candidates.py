@@ -117,6 +117,17 @@ class AgentLoopTest(unittest.TestCase):
         self.assertIn("계산 횟수를 다 씀", r["기록"][K.MAX_CALC + 1]["결과"])
         self.assertEqual(r["source"], "AI 에이전트")
 
+    def test_always_pieces_filled_in(self):
+        """'항상' 조각(같은 식)은 AI가 빼먹어도 채워 넣음. 연체 보류는 고르는 조각이라 빼면 '보류 없음' (12/09 실제 Gemini 점검)."""
+        c = self._cands(0.557)
+        drop = copy.deepcopy(c)
+        for x in drop:
+            x["조각"] = [p for p in x["조각"] if p != "같은 식"]
+        call = _script([dict(생각="계산", 행동="계산", 후보=drop), dict(생각="끝", 행동="끝", 후보=drop)])
+        r = K.agent(self.cards, call=call)
+        self.assertEqual(r["source"], "AI 에이전트")
+        self.assertTrue(all(x["조각"][0] == "같은 식" for x in r["후보"]))
+
     def test_rule_agent_and_screen(self):
         r = K.run(self.cards)
         self.assertEqual(r["제안"]["source"], "규칙 에이전트(AI 없이)")

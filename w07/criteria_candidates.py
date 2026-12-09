@@ -71,6 +71,12 @@ def usable(p: dict, cards: dict) -> bool:
     return not piece_status(p, cards).startswith("못 씀")
 
 
+def with_always(cands: list[dict], cards: dict) -> list[dict]:
+    """'항상' 조각(같은 식)을 후보 맨 앞에 채운다 — AI가 빼먹어도 늘 들어가게 (12/09 실제 Gemini 점검)."""
+    al = [p["이름"] for p in PIECES if p.get("항상") and usable(p, cards)]
+    return [dict(c, 조각=al + [p for p in c.get("조각") or [] if p not in al]) if isinstance(c, dict) else c for c in cands]
+
+
 def policy_of(c: dict, x: dict) -> policy.Policy:
     """후보(고른 조각 + 값) → 계산 엔진의 Policy."""
     ps, v = set(c.get("조각") or []), c.get("값") or {}
@@ -334,7 +340,7 @@ def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Calla
         except Exception as e:  # noqa: BLE001
             note = f"AI 호출 실패({type(e).__name__}, {turn}차례)"
             break
-        act, cands = got.get("행동"), list(got.get("후보") or [])
+        act, cands = got.get("행동"), with_always(list(got.get("후보") or []), cards)
         if act == "계산":
             ck = check(cands, cards, final=False)
             if ncalc >= MAX_CALC:
