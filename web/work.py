@@ -546,7 +546,9 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 _known = [b_ for b_ in (brief.get("규칙상 사실") or bullets[1:] if j else []) if b_][:8]
                 _fold = ("<ul class='w-small'>" + "".join(f"<li>{ui.esc(ui.named(b_, ag_names))}</li>" for b_ in _known) + "</ul>"
                          + (rollforward.mini_html(_members, ("장려금", "채권"), "장려금·채권 증감 (1~6월, 천원)") if len(_members) <= 6 else ""))
-                t_ai.markdown(ui.brief_html(_fd, _cond, ui.finding_points(pt_items, ag_names, [f_["text"] for f_ in _facts]),
+                from w07 import item_view as _iv                   # 12/09: 부정 진단 신호·정산 지표와 겹치는 확인할 점은 브리핑에서 뺌
+                t_ai.markdown(ui.brief_html(_fd, _cond, ui.finding_points(_iv.brief_points(pt_items), ag_names,
+                                                                          [f_["text"] for f_ in _facts if not _iv.overlaps_panels(f_["text"])]),
                                             [(f"확인된 사실 {len(_known)}개 · 장려금·채권 이력", _fold)],
                                             note=f"규칙 추천 {rec}이 바닥선 · 추천만, 결정은 사람"))
                 if links:
@@ -765,12 +767,15 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                     if i_.get("floor") and i_["agency"] not in finds:
                         finds[i_["agency"]] = {"agency": i_["agency"], "kind": i_["kind"], "point": i_["limit_why"],
                                                "evidence": "지급일 기준 90일 초과 예상 (규칙은 오늘 기준이라 아직 걸리지 않음)",
-                                               "check": "채권관리팀 회수 계획 확인 필요"}
-                dept_of = {}
+                                               "check": "채권관리팀 연체 보류 확인 필요"}
+                dept_of, ar_line = {}, {}
                 sg_ = s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
                 for u_ in (json.loads(sg_["facts_json"]).get("단위", []) if sg_ else []):
                     for dn_, ls_ in u_["cards"].items():
                         for l_ in ls_:
+                            m0_ = re.match(r"^(D-\d{3}) 미회수 ", l_["text"])
+                            if m0_:  # 12/09 묶음 표: 눈에 띄는 줄이 아니어도 채권 숫자(연체일·배수)는 읽음
+                                ar_line[m0_.group(1)] = l_["text"]
                             if l_["notable"]:
                                 m_ = re.match(r"^(D-\d{3})", l_["text"])
                                 for a_ in ([m_.group(1)] if m_ else u_["members"]):
@@ -782,7 +787,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                     if i_.get("agency") and i_.get("kind"):
                         kinds_.setdefault(i_["agency"], []).append(i_["kind"])
                 grp_sub = bool(stage == "상신" and one_grp)
-                ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_,
+                ctx_ = {"dept": dept_of, "ar_line": ar_line, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_,
                         "group": group_mode, "hold": _hold_planned(s, claim_ids),
                         "settle": settle_warn, "diag": diag_sig,
                         "settle_rows": {r_["agency"]: r_ for r_ in (settle_all or {}).get("rows", [])}}

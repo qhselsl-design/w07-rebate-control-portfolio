@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>영업지원팀 결재 · 묶음 확인 화면 비포·애프터 (12/09)</title>
+<style>
+body{font-family:"Malgun Gothic",sans-serif;background:#f3f4f6;margin:0;padding:20px;color:#1f2937;font-size:13px}
+h1{font-size:18px;margin:0 0 4px}h2{font-size:15px;margin:0 0 8px}
+.note{color:#6b7280;font-size:12px}
+.wrap{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px;align-items:start}
+.pane{background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 3px #0001}
+.lbl{display:inline-block;font-weight:700;padding:2px 10px;border-radius:12px;margin-bottom:8px}
+.bef{background:#fee2e2;color:#991b1b}.aft{background:#dcfce7;color:#166534}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #f0f0f0;padding:3px 4px;vertical-align:top;font-size:11.5px;text-align:left}
+th{background:#f1f5f9}
+.r{text-align:right;white-space:nowrap}
+.kill{background:#fff1f2;color:#9f1239;outline:1px dashed #e11d48}
+.foldc{background:#fffbeb;outline:1px dashed #d97706}
+.tag{display:inline-block;font-size:10px;font-weight:700;padding:0 5px;border-radius:6px;color:#fff}
+.tk{background:#dc2626}.tf{background:#d97706}
+.chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;margin-right:4px}
+.gry{background:#f3f4f6;color:#4b5563}.yel{background:#fef3c7;color:#92400e}.org{background:#ffedd5;color:#9a3412}.grn{background:#dcfce7;color:#166534}
+.box{border:1px solid #e5e7eb;border-radius:8px;padding:8px 10px;margin-bottom:8px}
+.btn{display:block;text-align:center;padding:6px;border-radius:6px;margin-top:6px;font-weight:600}
+.pri{background:#c53030;color:#fff}.sec{border:1px solid #d1d5db}
+summary{cursor:pointer}
+.kl td:first-child{white-space:nowrap}
+</style></head><body>
+<h1>영업지원팀 결재 · 정상 건 묶음 확인 화면 — 비포 · 애프터 시안</h1>
+<div class="note">6월 정상 일괄 승인(AP-0001) → '나머지 30곳 (묶음)' 열기 · 숫자는 12/09 화면(8509) 그대로 · 시안이라 앱 코드에는 아직 반영하지 않음</div>
+
+<div class="wrap">
+<!-- ================= BEFORE ================= -->
+<div class="pane">
+<span class="lbl bef">비포 (지금)</span>
+<div class="box">
+<b>묶음 30건 확인</b> <span class="note kill">25,923,128원 · AI 확인할 점 없음 · 부서 신호 있는 곳 22곳</span>
+<table style="margin-top:6px">
+<tr><th>대리점</th><th class="r">금액</th><th>시스템 판정</th><th class="kill">AI 확인할 점 <span class="tag tk">빼기</span></th><th>부서 신호</th></tr>
+<tr><td>대성상사1 D-001·6월</td><td class="r">988,932원</td><td>채권 검토</td><td class="kill">없음</td><td class="foldc">채권관리팀 대성상사1 미회수 8,922,956원 · 최대 연체 137일 · 지급일 기준 171일 · 장려금의 9.0배 · 회수율 81%</td></tr>
+<tr><td>대륙상사2 D-002·6월</td><td class="r">799,699원</td><td>채권 검토</td><td class="kill">없음</td><td class="foldc">채권관리팀 대륙상사2 미회수 5,211,203원 · 최대 연체 101일 · 지급일 기준 135일 · 장려금의 6.5배 · 회수율 84%</td></tr>
+<tr><td>한라인상사3 D-003·6월</td><td class="r">655,149원</td><td>정상</td><td class="kill">없음</td><td>없음</td></tr>
+<tr><td>금강상사4 D-004·6월</td><td class="r">616,016원</td><td>채권 검토</td><td class="kill">없음</td><td class="foldc">채권관리팀 금강상사4 미회수 3,681,557원 · 최대 연체 158일 · …</td></tr>
+<tr><td colspan="5" class="note" style="text-align:center">… (같은 모양 15줄) …</td></tr>
+<tr><td><b>한라인상사18</b> D-018·6월</td><td class="r">1,537,170원</td><td>채권 검토</td><td class="kill">없음</td><td><b>마스터관리 한라인상사18 2026-06-25 정산계좌 변경</b><br>채권관리팀 한라인상사18 미회수 11,454,898원 · 최대 연체 164일 · …</td></tr>
+<tr><td colspan="5" class="note" style="text-align:center">… (같은 모양 10줄) …</td></tr>
+<tr><td><b>한라인상사49</b> D-049·6월</td><td class="r">569,881원</td><td>정상</td><td class="kill">없음</td><td><b>영업지원팀 한라인상사49 2026-02 원본 반려 (2월분 91만원)</b></td></tr>
+</table>
+<span class="btn pri">묶음 30건 승인으로 확인 → 목록</span><span class="btn sec">묶음 풀고 건별로 처리</span>
+</div>
+<div class="note"><b>문제</b><br>
+· 30줄 × 5칸을 다 읽어야 함. 'AI 확인할 점'은 30줄 모두 '없음'<br>
+· 부서 신호 22곳 중 20곳은 같은 모양의 채권 문장(대리점 이름 반복). 정작 눈여겨볼 <b>정산계좌 변경(6/25)</b>·<b>지난 반려</b> 2줄이 그 속에 묻힘<br>
+· 이 묶음 21건이 이체 때 자동 보류된다는 사실(목록 화면의 '보류 예정 21건')이 이 표에는 없음<br>
+· '시스템 판정: 채권 검토'와 채권 문장이 같은 내용을 두 칸에서 말함</div>
+</div>
+
+<!-- ================= AFTER ================= -->
+<div class="pane">
+<span class="lbl aft">애프터 (제안)</span>
+<div class="box">
+<b>묶음 30건 · 25,923,128원</b> <span class="note">AI · 정산 지표 · 부정 진단 모두 해당 없음</span>
+</div>
+
+<div class="box" style="border-left:4px solid #d97706">
+<b>한 번 보고 넘어갈 사실 2건</b> <span class="note">다른 부서만 아는 사실 · 채권 문장은 아래로</span>
+<table style="margin-top:4px">
+<tr><td style="width:110px"><b>한라인상사18</b></td><td><span class="chip yel">마스터관리</span> 2026-06-25 정산계좌 변경 <span class="note">· 지급 직전 계좌 변경</span></td><td class="r">1,537,170원</td><td class="r"><u>열기</u></td></tr>
+<tr><td><b>한라인상사49</b></td><td><span class="chip gry">영업지원팀</span> 2026-02 원본 반려 (2월분 91만원)</td><td class="r">569,881원</td><td class="r"><u>열기</u></td></tr>
+</table>
+<div class="note">'열기'를 누르면 그 건만 건별 화면으로 (나머지는 묶음 그대로)</div>
+</div>
+
+<div class="box">
+<div><span class="chip org">이체 때 자동 보류 21건</span> <b>장려금 18,934,028원</b> <span class="note">30일 초과 연체 → 승인해도 이체 때 보류 · 완납하면 다음 정산 때 지급</span></div>
+<details style="margin-top:4px"><summary class="note">21곳 보기 (대리점 · 장려금 · 지급일 기준 연체일 · 미회수 ÷ 장려금) ▸</summary>
+<table style="margin-top:4px">
+<tr><th>대리점</th><th class="r">장려금</th><th class="r">지급일 기준 연체</th><th class="r">미회수 ÷ 장려금</th></tr>
+<tr><td>대성상사1</td><td class="r">988,932</td><td class="r">171일</td><td class="r">9.0배</td></tr>
+<tr><td>대륙상사2</td><td class="r">799,699</td><td class="r">135일</td><td class="r">6.5배</td></tr>
+<tr><td colspan="4" class="note" style="text-align:center">… 19곳 …</td></tr>
+</table></details>
+</div>
+
+<div class="box">
+<div><span class="chip grn">그대로 지급 9건</span> <b>6,989,100원</b> <span class="note">연체 없음 · 부서 신호 없음(지난 반려 1건은 위에)</span></div>
+<details style="margin-top:4px"><summary class="note">9곳 보기 ▸</summary>
+<div class="note" style="margin-top:4px">한라인상사3 · 대륙상사8 · 신원상사14 · 신원상사23 · 태평상사27 · 우성상사29 · 태평상사39 · 태평상사43 · 한라인상사49</div></details>
+</div>
+
+<span class="btn pri">묶음 30건 승인으로 확인 → 목록</span><span class="btn sec">묶음 풀고 건별로 처리</span>
+<div class="note" style="margin-top:8px">첫 화면에서 읽을 것: 머리 1줄 + 사실 2줄 + 묶음 2줄 = <b>5줄</b> (지금은 30줄 × 5칸)</div>
+</div>
+</div>
+
+<div class="pane" style="margin-top:18px">
+<h2>정리 기준 (구역부터 나누고 → 빼기 후보부터)</h2>
+<table class="kl">
+<tr><th>구분</th><th>항목</th><th>이유</th></tr>
+<tr><td><span class="tag tk">빼기</span></td><td>'AI 확인할 점' 칸</td><td>묶음은 정의상 AI 확인할 점이 없는 건 → 30줄 모두 '없음'</td></tr>
+<tr><td><span class="tag tk">빼기</span></td><td>'시스템 판정' 칸</td><td>'채권 검토'/'정상' 구분은 '자동 보류 / 그대로 지급' 두 묶음으로 대신함</td></tr>
+<tr><td><span class="tag tk">빼기</span></td><td>머리 줄 "AI 확인할 점 없음 · 부서 신호 있는 곳 22곳"</td><td>22곳 중 20곳은 채권 문장이라 숫자가 경고처럼 보이지만 실제로는 자동 보류 대상</td></tr>
+<tr><td><span class="tag tf">접기</span></td><td>채권관리팀 문장(20곳)</td><td>보류는 규칙이 자동으로 하므로 결정에 쓰지 않음 → 숫자 2개(연체일·배수)만 남겨 접힌 표로</td></tr>
+<tr><td><span class="tag tf">접기</span></td><td>그대로 지급 9곳 이름</td><td>필요할 때만 펼침</td></tr>
+<tr><td>남김(맨 위)</td><td>채권 말고 다른 부서 사실 (계좌 변경·지난 반려)</td><td>묶음에서 사람이 볼 이유는 이것뿐 · 그 건만 열어 볼 수 있게</td></tr>
+<tr><td>남김</td><td>자동 보류 21건 / 그대로 지급 9건, 금액 합</td><td>승인하면 실제로 얼마가 나가는지가 결정에 쓰임 (목록 화면의 '보류 예정 21건'과 같은 숫자)</td></tr>
+</table>
+<div class="note" style="margin-top:8px">확인할 점<br>
+· 21건·9건과 금액 합은 이 화면의 30줄을 보류 예정 표시 기준으로 나눠 더한 값입니다(합계 25,923,128원 일치). 보류액은 연체액 한도라서 장려금 합과 다를 수 있어 '장려금 합'으로 적었습니다.<br>
+· 한라인상사18 정산계좌 변경(6/25)은 정보 변경 규칙(R9 보류)에 걸리지 않은 채 묶음에 들어와 있습니다. 묶음에 둘지 건별 확인으로 뺄지는 규칙 판단이라 이 시안에서는 '맨 위에 보이기'까지만 제안합니다.</div>
+</div>
+</body></html>
