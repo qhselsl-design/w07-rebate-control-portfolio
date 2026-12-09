@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>영업지원팀 결재 · 건별 화면 비포·애프터 (12/09)</title>
+<style>
+body{font-family:"Malgun Gothic",sans-serif;background:#f3f4f6;margin:0;padding:20px;color:#1f2937;font-size:13px}
+h1{font-size:18px;margin:0 0 4px}h2{font-size:15px;margin:0 0 8px}
+.note{color:#6b7280;font-size:12px}
+.wrap{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}
+.pane{background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 3px #0001}
+.lbl{display:inline-block;font-weight:700;padding:2px 10px;border-radius:12px;margin-bottom:8px}
+.bef{background:#fee2e2;color:#991b1b}.aft{background:#dcfce7;color:#166534}
+.scr{display:grid;grid-template-columns:1.6fr 1fr;gap:10px}
+.box{border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin-bottom:8px;position:relative}
+.tabs span{display:inline-block;padding:3px 8px;margin-right:4px;border-bottom:2px solid transparent}.tabs .on{border-color:#c53030;color:#c53030}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #f0f0f0;padding:4px;vertical-align:top;font-size:12px;text-align:left}
+.chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:#eef2ff;color:#3730a3;margin-right:4px}
+.gry{background:#f3f4f6;color:#4b5563}.yel{background:#fef3c7;color:#92400e}.red{background:#fee2e2;color:#991b1b}.grn{background:#dcfce7;color:#166534}
+.kill{outline:2px dashed #dc2626;outline-offset:-2px;background:#fff5f5}
+.fold{outline:2px dashed #d97706;outline-offset:-2px;background:#fffbeb}
+.tag{position:absolute;right:4px;top:4px;font-size:10px;font-weight:700;padding:0 5px;border-radius:6px;color:#fff}
+.tk{background:#dc2626}.tf{background:#d97706}
+.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.tile{border:1px solid #e5e7eb;border-radius:6px;padding:4px;font-size:11px}.tile b{display:block;font-size:13px}
+.tile.w{border-color:#f59e0b;background:#fffbeb}
+.btn{display:block;text-align:center;padding:6px;border-radius:6px;margin-top:6px;font-weight:600}
+.pri{background:#c53030;color:#fff}.sec{border:1px solid #d1d5db}
+.big{font-size:18px;font-weight:800}
+.banner{background:#fff7ed;border-left:4px solid #ea580c;padding:6px 8px;border-radius:4px;margin-bottom:8px}
+details summary{cursor:pointer;color:#374151}
+.legend span{margin-right:12px}
+.kl td:first-child{white-space:nowrap;font-weight:600}
+</style></head><body>
+<h1>영업지원팀 결재 · 건별 확인 화면 — 비포 · 애프터 시안</h1>
+<div class="note">예시 건: 6월 정상 일괄 승인(AP-0001) 중 <b>한라인상사34</b> (8/11번째) · 숫자는 12/09 화면(8509) 그대로 · 시안일 뿐 아직 코드에 반영하지 않음</div>
+<div class="legend note" style="margin-top:6px"><span><span class="tag tk" style="position:static">빼기</span> 없어도 판단에 지장 없음·중복</span><span><span class="tag tf" style="position:static">접기</span> 필요할 때만 펼쳐 봄</span><span>테두리 없는 칸 = 첫 화면에 남김</span></div>
+
+<div class="wrap">
+<!-- ================= BEFORE ================= -->
+<div class="pane">
+<span class="lbl bef">비포 (지금)</span>
+<div class="scr">
+<div>
+  <div class="box kill"><span class="tag tk">빼기</span><span class="note">기한 D-7 · 담당 영업지원팀 · 결재선 영업지원팀 전결 ⏳ → 지급(회계팀)</span></div>
+  <div class="tabs"><span class="on">AI 브리핑</span><span>장려금 증감</span></div>
+  <div class="box">
+    <div class="box kill" style="margin:0 0 6px"><span class="tag tk">빼기</span><b>한라인상사34 AI 브리핑</b> <span class="note">시스템 판정 · AI 확인 · 부서 신호 (사실만)</span></div>
+    <table>
+      <tr class="kill"><td><span class="chip">시스템 판정</span></td><td>채권 검토 · 필요 승인권자 영업지원팀 · 그룹 합산 1,353,657원 <span class="tag tk">빼기</span></td></tr>
+      <tr class="kill"><td><span class="chip yel">AI 확인할 점</span></td><td>없음 (부정 진단 신호·정산 지표에 나온 내용은 그 칸에서 봄) <span class="tag tk">빼기</span></td></tr>
+      <tr><td><span class="chip grn">AI 처리 추천</span></td><td><b>확인 표시</b><div class="note">관계 신호 단독, 근거가 엇갈리거나 동명이인 예상 → 확인 표시까지 (정황 ≠ 부정, M6)</div></td></tr>
+      <tr><td><span class="chip gry">부서 신호</span></td><td><b>채권관리팀</b> 한라인상사34 미회수 10,084,374원 · 최대 연체 112일 · 지급일 기준 146일 · 장려금의 7.4배 · 회수율 79%</td></tr>
+    </table>
+  </div>
+  <div class="box">
+    <b>정산 지표 · 부정 진단 신호</b> <span class="note fold" style="padding:0 3px">경고 기준은 예시값 · 확인할 거리 · 이익·원가율은 주문 표본 기준 추정</span>
+    <div class="tiles" style="margin-top:4px">
+      <div class="tile">① 장려율<b>13.4%</b>중앙값 대비 +1.6%p · 정책보다 +272,509원</div>
+      <div class="tile">② 장려금 후 이익<b>527,452원</b>이익률 5.2% · 추정</div>
+      <div class="tile">③ ÷ 매출총이익<b>72.0%</b>정책 몫 55.7% · 추정</div>
+      <div class="tile">④ 30일 초과 보류<b>1,353,657원</b>이체 때 자동</div>
+      <div class="tile">⑤ 주문 ÷ 실적<b>0.25</b>기준선 0.23~0.28</div>
+    </div>
+    <div class="note" style="margin-top:4px">부정 진단 신호 식별정보 일치 · 신호 1개 (2개 이상이면 의심 후보) · 정황이지 부정 판단 아님</div>
+  </div>
+  <div class="box fold"><span class="tag tf">접기</span><b>[장려금 증감 탭]</b> 1~7월 기초·증가·감소·기말 7줄 표 (천원)<div class="note">매달 발생 → 다음 달 지급이 반복될 뿐, 판단에 쓰는 숫자는 6월 미지급 1,354 하나</div></div>
+</div>
+<div>
+  <div class="box"><b>결정 · 8/11</b>
+    <div class="box" style="margin-top:4px">장려금<div class="big">1,353,657</div><span class="note">6월 · 원</span></div>
+    <div class="box">필요 승인권자<div class="big">영업지원팀</div><span class="note">규칙 판정</span></div>
+    <div class="box kill" style="padding:4px"><span class="tag tk">빼기</span>한라인상사34 <span class="note">D-034 · 6월</span></div>
+    이 건 처리 (AI 추천 미리 선택)<div class="box" style="margin:2px 0">승인 ▾</div>
+    <div class="note kill" style="padding:2px">전체 결정을 따릅니다</div>
+    <span class="btn pri">이 처리로 확인 → 요약</span><span class="btn sec">확인하고 다음 건 (금강상사41) →</span>
+    <div class="note fold" style="margin-top:6px;padding:2px"><span class="chip grn">AI 추천과 같음</span> AI 추천 승인 · 이력에 남음</div>
+  </div>
+</div>
+</div>
+<div class="note" style="margin-top:6px">읽을 칸 9개 · 탭 2개 · 같은 숫자 반복: 장려금 1,353,657원 3번(시스템 판정·④·결정 칸), 필요 승인권자 2번, 대리점 이름 3번</div>
+</div>
+
+<!-- ================= AFTER ================= -->
+<div class="pane">
+<span class="lbl aft">애프터 (제안)</span>
+<div class="scr">
+<div>
+  <div class="banner"><b>이 건은 승인해도 이체 때 자동 보류됩니다</b><div class="note">④ 30일 초과 연체 → 장려금 1,353,657원 전액 보류 (채권관리팀 연체 보류 확인 업무로 넘어감)</div></div>
+  <div class="box">
+    <span class="chip grn">AI 추천</span> <b>확인 표시</b>
+    <div class="note">관계 신호 1개뿐(의심 후보 기준 2개 미만) · 동명이인 가능 → 확인 표시까지 · 정황 ≠ 부정(M6)</div>
+  </div>
+  <div class="box">
+    <b>지표</b> <span class="note">기준과 다른 것만 색 · 숫자를 누르면 설명</span>
+    <div class="tiles" style="margin-top:4px">
+      <div class="tile w">① 장려율<b>13.4%</b>중앙값 +1.6%p</div>
+      <div class="tile">② 장려금 후 이익<b>53만원</b>추정</div>
+      <div class="tile w">③ ÷ 매출총이익<b>72%</b>정책 55.7%</div>
+      <div class="tile w">④ 보류<b>전액</b>자동</div>
+      <div class="tile">⑤ 주문÷실적<b>0.25</b>정상</div>
+    </div>
+    <div style="margin-top:4px"><span class="chip gry">부정 진단 신호 1개</span> <span class="note">식별정보 일치 · 2개부터 의심 후보</span></div>
+  </div>
+  <div class="box">
+    <span class="chip gry">채권관리팀</span> 미회수 1,008만원(장려금의 7.4배) · 최대 연체 112일 · 회수율 79%
+  </div>
+  <details class="box fold"><summary><b>더 보기</b> — 장려금 증감 1~7월 · 시스템 판정 · 지표 설명</summary>
+    <div class="note" style="margin-top:4px">장려금 증감(천원): 1,231 → 1,150 → 1,134 → 740 → 1,042 → <b>1,354</b> (매달 다음 달 지급 · 6월분 미지급)<br>
+    시스템 판정: 채권 검토 · 그룹 합산 1,353,657원<br>경고 기준은 예시값 · 이익·원가율은 주문 표본 기준 추정</div>
+  </details>
+</div>
+<div>
+  <div class="box"><b>한라인상사34</b> <span class="note">D-034 · 6월 · 8/11</span>
+    <div class="box" style="margin-top:4px">장려금<div class="big">1,353,657원</div><span class="note">승인권자 영업지원팀(규칙)</span></div>
+    이 건 처리 <span class="note">(AI 추천 미리 선택)</span><div class="box" style="margin:2px 0">승인 ▾</div>
+    <span class="btn pri">확인하고 다음 건 (금강상사41) →</span><span class="btn sec">확인 → 요약으로</span>
+  </div>
+</div>
+</div>
+<div class="note" style="margin-top:6px">읽을 칸 4개 + 접기 1개 · 탭 없음 · 같은 숫자는 한 번씩 · 가장 중요한 사실(자동 보류)을 맨 위로</div>
+</div>
+</div>
+
+<div class="pane" style="margin-top:18px">
+<h2>정리 기준 (제미나이가 추천한 방식: 구역부터 나누고 → 빼기 후보부터 정함)</h2>
+<table class="kl">
+<tr><th>구분</th><th>항목</th><th>이유</th></tr>
+<tr><td><span class="tag tk" style="position:static">빼기</span></td><td>브리핑 제목 줄·부제("사실만")</td><td>탭 이름과 같은 말 · 대리점 이름은 결정 칸에 한 번</td></tr>
+<tr><td><span class="tag tk" style="position:static">빼기</span></td><td>시스템 판정 줄</td><td>승인권자·금액은 결정 칸과 같음 · '채권 검토' 표시는 ④·채권관리팀 줄과 같음 → 더 보기로</td></tr>
+<tr><td><span class="tag tk" style="position:static">빼기</span></td><td>"AI 확인할 점 없음" 줄</td><td>빈 값 안내는 자리만 차지 · 있을 때만 보이게</td></tr>
+<tr><td><span class="tag tk" style="position:static">빼기</span></td><td>결재선 줄 · "전체 결정을 따릅니다"</td><td>모든 건에서 똑같음 · 목록 화면에 이미 있음</td></tr>
+<tr><td><span class="tag tf" style="position:static">접기</span></td><td>장려금 증감 탭(7줄 표)</td><td>판단에 쓰는 숫자는 6월 미지급 하나 → 한 줄 추이 + 더 보기</td></tr>
+<tr><td><span class="tag tf" style="position:static">접기</span></td><td>지표 설명 문구 · "AI 추천과 같음" 칩</td><td>참고용 · 이력에는 그대로 남음</td></tr>
+<tr><td>남김(맨 위)</td><td>④ 자동 보류</td><td>승인해도 돈이 나가지 않는다는 사실이 이 건 결정을 바꿈 — 지금은 지표 칸 4번째에 묻혀 있음</td></tr>
+<tr><td>남김</td><td>AI 추천+이유 · 지표 5개 · 부정 진단 신호 수 · 채권관리팀 사실 · 처리 선택</td><td>결정에 직접 쓰임 · 지표는 기준과 다른 것만 색</td></tr>
+</table>
+<div class="note" style="margin-top:8px">확인할 점: ①·③을 노란색(기준과 다름)으로 칠한 것은 화면 문구(중앙값 +1.6%p, 정책 몫 55.7%)를 근거로 한 시안이며, 실제 경고 기준값으로 칠할지는 구현 때 규칙(경고 기준 예시값)에 맞춰야 합니다. 버튼 순서를 '다음 건'이 먼저 오게 바꾼 것도 제안입니다.</div>
+</div>
+</body></html>

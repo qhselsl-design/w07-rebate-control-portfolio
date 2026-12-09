@@ -48,6 +48,69 @@ def _metric_html(aid: str, ctx: dict) -> str:
             f'<span class="w-small">경고 기준은 예시값 · 확인할 거리 · 이익·원가율은 주문 표본 기준 추정</span></div>{body}</div>')
 
 
+def _brief_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, ctx: dict, flags_fn, won_fn) -> str:
+    """12/09 건별 확인 한 칸 (docs/화면개선시안_결재건별_20261209.html 애프터).
+    순서: 결정을 바꾸는 사실(자동 보류) → AI 추천 → 지표(경고만 색) · 부정 진단 신호 수 → 다른 부서 사실 → 더 보기(증감·시스템 판정).
+    같은 숫자는 한 번만 — 금액·승인권자·대리점 이름은 오른쪽 결정 칸에만."""
+    aid, rid, amt = l["agency_id"], l["rebate_id"], int(l["amount"] or 0)
+    out = ""
+    h = int((ctx.get("hold") or {}).get(rid) or 0)
+    if h:
+        whole = h >= amt
+        out += (f'<div class="w-sig" style="background:#FFF7ED;border-left:4px solid #EA580C;padding:6px 10px;border-radius:4px">'
+                f'<b>{"이 건은 승인해도 이체 때 자동 보류됩니다" if whole else f"승인해도 이체 때 {h:,}원은 자동 보류됩니다"}</b>'
+                f'<div class="w-small">30일 초과 연체 → {"장려금 " + format(amt, ",") + "원 전액" if whole else "연체액 한도"} 보류 · '
+                f'완납하면 다음 정산 때 지급 (채권관리팀 연체 보류 확인)</div></div>')
+    if f and not iv.brief_points([f]):
+        f = None
+    if item:
+        st_word = {1: "확인 표시", 2: "건별 조건", 3: "건별 보류"}.get(item.get("stage"), "-")
+        out += (f'<div class="w-sig"><span class="w-chip w-grn">AI 추천</span> <b>{st_word}</b>'
+                + (f' — {_e(item["condition"])}' if item.get("condition") else "")
+                + (f'<div class="w-small">{_e(item.get("limit_why") or "")}</div>' if item.get("limit_why") else "") + '</div>')
+    if f:
+        out += (f'<div class="w-sig"><span class="w-chip w-yel">AI 확인할 점</span> {_e(f.get("point", ""))}'
+                f'<div class="w-small">근거: {_e(f.get("evidence", ""))} · 확인 필요: {_e(f.get("check", ""))}</div></div>')
+    r = (ctx.get("settle_rows") or {}).get(aid)
+    sig = (ctx.get("diag") or {}).get(aid) or []
+    if r:
+        warn = {k for k, _ in r.get("warn", [])}
+
+        def pct(x):
+            return "-" if x is None else f"{x * 100:.1f}%"
+
+        def cell(name, val, sub, bad):
+            return (f'<div class="w-tile" style="{"border-color:#F59E0B;background:#FFFBEB" if bad else ""}">'
+                    f'<div class="w-small">{_e(name)}</div><div class="w-tnum" style="font-size:15px">{_e(val)}</div>'
+                    f'<div class="w-small">{_e(sub)}</div></div>')
+        rh = int(r.get("hold") or 0)
+        out += ('<div style="margin:8px 0 2px"><b>지표</b> <span class="w-small">기준을 벗어난 것만 색 · 경고 기준은 예시값</span></div>'
+                '<div class="w-tiles" style="grid-template-columns:repeat(5,1fr)">'
+                + cell("① 장려율", pct(r["rate"]), f'중앙값 {r["rate_gap"] * 100:+.1f}%p' if r["rate_gap"] is not None else "-", "장려율" in warn)
+                + cell("② 장려금 후 이익", f'{round(r["contrib"] / 10000):,}만원' if r["contrib"] is not None else "-", "추정", "이익" in warn)
+                + cell("③ ÷ 매출총이익", pct(r["share"]), "정책 몫 55.7%", False)
+                + cell("④ 30일 초과 보류", ("전액" if rh >= amt else f"{round(rh / 10000):,}만원") if rh else "없음", "이체 때 자동", False)
+                + cell("⑤ 주문 ÷ 실적", "-" if r["order_ratio"] is None else f'{r["order_ratio"]:.2f}',
+                       "기준선 0.23~0.28", "실적 신뢰" in warn)
+                + '</div>')
+    if sig:
+        out += (f'<div style="margin-top:6px"><span class="w-chip w-{"red" if len(sig) >= 2 else "gry"}">부정 진단 신호 {len(sig)}개</span> '
+                f'<span class="w-small">{_e(" · ".join(sig))} · 2개부터 의심 후보 · 정황이지 부정 판단 아님</span></div>')
+    dept = [(d, x) for d, x in dept or [] if not iv.overlaps_panels(x)]
+    if dept:
+        out += ('<div style="margin-top:8px">' + "".join(
+            f'<div class="w-small" style="margin:2px 0"><span class="w-chip w-gry">{_e(d)}</span> {_e(t)}</div>' for d, t in dept) + '</div>')
+    from w07 import rollforward
+    fl = flags_fn(ev.get("flags") or "")
+    more = (f'<div class="w-small" style="margin:4px 0">시스템 판정: {fl or "표시 없음"} · 필요 승인권자 {_e(ev.get("required_approver") or "-")}'
+            + (f' · 그룹 합산 {won_fn(ev.get("group_sum") or 0)}' if ev.get("group_id") else "") + '</div>'
+            + rollforward.mini_html([aid], ("장려금",), "장려금 증감 (1~6월, 천원)")
+            + '<div class="w-small">이익·원가율은 주문 표본 기준 추정 · 경고 기준은 예시값</div>')
+    out += (f'<details style="margin-top:10px"><summary><b>더 보기</b> <span class="w-small">장려금 증감 · 시스템 판정 · 지표 설명 ▸</span>'
+            f'</summary>{more}</details>')
+    return f'<div class="w-card" style="margin-top:4px">{out}</div>'
+
+
 def _state(S: dict, wid: str) -> dict:
     return S.setdefault(f"itst-{wid}", {"open": None, "sel": {}, "ok": []})
 
@@ -113,23 +176,18 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
         nm = names.get(l["agency_id"], l["agency_id"])
         kinds = (ctx.get("kinds") or {}).get(l["agency_id"]) or ([f.get("kind")] if f else [])
         kinds = [k for k in kinds if k not in iv.OVERLAP_KIND]          # 브리핑 위 칩도 겹치는 종류는 뺌 (12/09)
-        from .work import _two_col
-        (t_chk, t_rf), R = _two_col(st, f"it-{wid}-{rid}", ["AI 브리핑", "장려금 증감"])
-        t_chk.markdown(f'<div class="w-card" style="margin-top:4px"><div class="w-card-hd"><b>{_e(nm)} AI 브리핑</b>'
-                       f'<span class="w-small">시스템 판정 · AI 확인 · 부서 신호 (사실만)</span></div>'
-                       + (f'<div style="margin:4px 0 2px">{risk_chips(kinds, True)}</div>' if kinds else "")
-                       + iv._check_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), flags_fn, won_fn)
-                       + '</div>' + _metric_html(l["agency_id"], ctx))
-        from w07 import rollforward
-        t_rf.markdown(rollforward.mini_html([l["agency_id"]], ("장려금",), f'{nm} 장려금 증감 (1~6월, 천원)'))
+        # 12/09 애프터안: 탭 없이 한 칸(읽을 것) + 오른쪽 결정 칸. 금액·승인권자·이름은 결정 칸에만
+        left, right = st.columns([1.7, 1], gap=32)
+        R = right.container(border=True, key=f"decide-it-{wid}-{rid}")
+        left.markdown((f'<div style="margin:4px 0 2px">{risk_chips(kinds, True)}</div>' if kinds else "")
+                      + _brief_html(l, ev, f, item_of.get(rid), dept_of.get(l["agency_id"], []), ctx, flags_fn, won_fn))
         with R:
-            tiles = [("장려금", f'{int(l["amount"] or 0):,}', f'{int(l["period_ym"][5:])}월 · 원')]
+            tiles = [("장려금", f'{int(l["amount"] or 0):,}원', f'승인권자 {ev.get("required_approver") or "-"} (규칙)')]
             if ev.get("group_id"):
                 tiles.append(("그룹 합산", f'{int(ev.get("group_sum") or 0):,}', "원"))
-            tiles.append(("필요 승인권자", ev.get("required_approver") or "-", "규칙 판정"))
-            st.markdown(iv.decide_head(tiles, title=f"결정 · {i + 1}/{len(order)}" if i >= 0 else "결정")
-                        + f'<div style="margin:-2px 0 6px"><b>{_e(nm)}</b> <span class="w-small">'
-                          f'{l["agency_id"].replace("-", "‑")} · {int(l["period_ym"][5:])}월</span></div>')
+            st.markdown(iv.decide_head(tiles, title=f'{nm} · {int(l["period_ym"][5:])}월'
+                                       + (f' · {i + 1}/{len(order)}' if i >= 0 else ""))
+                        + f'<div class="w-small" style="margin:-4px 0 6px">{l["agency_id"].replace("-", "‑")}</div>')
             opts = options(rid)
             cur = sel_of(rid)
             pick = st.selectbox("이 건 처리 (AI 추천 미리 선택)", opts, index=opts.index(cur), key=f"itsel-{wid}-{rid}",
@@ -138,7 +196,8 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
                            else "전체 결정을 따릅니다"),
                     COND: f"승인하되 '{want2.get(rid, '')}' 확인 뒤 지급",
                     HOLD: "이 건만 소명 요청이 생기고 지급이 멈춥니다", REJ: "이 건은 지급하지 않습니다 (사유 필요)"}[pick]
-            st.markdown(f'<div class="w-small">{_e(hint)}</div>')
+            if not (pick == PASS and not ctx.get("group")):          # 12/09 모든 건 같은 안내는 뺌
+                st.markdown(f'<div class="w-small">{_e(hint)}</div>')
             need_why = pick != ai_of(rid) or pick in (HOLD, REJ)
             why = ""
             if need_why:
@@ -157,18 +216,18 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
             blocked = need_why and not why.strip()
             if blocked:
                 st.caption("사유를 적어야 확인됩니다.")
-            if st.button("이 처리로 확인 → 요약", key=f"itok-{wid}-{rid}", pri=True, wide=True, disabled=blocked):
-                _save()
-                stt["open"] = None
-                raise Rerun
             if nxt and st.button(f"확인하고 다음 건 ({names.get(by_rid[nxt]['agency_id'], nxt)}) →", key=f"itnext-{wid}-{rid}",
-                                 wide=True, disabled=blocked):
+                                 pri=True, wide=True, disabled=blocked):
                 _save()
                 stt["open"] = nxt
                 raise Rerun
-            same = pick == ai_of(rid)
-            st.markdown(f'<div class="w-small" style="margin-bottom:12px"><span class="w-chip w-{"grn" if same else "yel"}">AI 추천과 {"같음" if same else "다름"}</span>'
-                        f' AI 추천 {_e(SHOW[ai_of(rid)])} · 이력에 남음</div>')
+            if st.button("이 처리로 확인 → 요약", key=f"itok-{wid}-{rid}", pri=not nxt, wide=True, disabled=blocked):
+                _save()
+                stt["open"] = None
+                raise Rerun
+            if pick != ai_of(rid):                                    # 12/09 같을 때는 표시 안 함 (이력에는 남음)
+                st.markdown(f'<div class="w-small" style="margin-bottom:12px"><span class="w-chip w-yel">AI 추천과 다름</span>'
+                            f' AI 추천 {_e(SHOW[ai_of(rid)])} · 이력에 남음</div>')
     elif stt["open"] == BUNDLE and bundle:  # ---------------- 묶음 확인
         if st.button("← 건별 목록으로", key=f"itback-{wid}"):
             stt["open"] = None
