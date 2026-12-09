@@ -243,7 +243,7 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
         facts = [(l, d, t) for l in bundle for d, t in dept_of.get(l["agency_id"], []) if d != AR_DEPT]
 
         def ar_nums(aid):
-            t = " ".join(x for d, x in dept_of.get(aid, []) if d == AR_DEPT)
+            t = (ctx.get("ar_line") or {}).get(aid) or " ".join(x for d, x in dept_of.get(aid, []) if d == AR_DEPT)
             a = _re.search(r"지급일 기준 (\d+)일", t)
             b = _re.search(r"장려금의 ([\d.]+)배", t)
             return (f"{a.group(1)}일" if a else "-"), (f"{b.group(1)}배" if b else "-")

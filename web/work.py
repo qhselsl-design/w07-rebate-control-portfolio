@@ -750,11 +750,14 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                         finds[i_["agency"]] = {"agency": i_["agency"], "kind": i_["kind"], "point": i_["limit_why"],
                                                "evidence": "지급일 기준 90일 초과 예상 (규칙은 오늘 기준이라 아직 걸리지 않음)",
                                                "check": "채권관리팀 연체 보류 확인 필요"}
-                dept_of = {}
+                dept_of, ar_line = {}, {}
                 sg_ = s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
                 for u_ in (json.loads(sg_["facts_json"]).get("단위", []) if sg_ else []):
                     for dn_, ls_ in u_["cards"].items():
                         for l_ in ls_:
+                            m0_ = re.match(r"^(D-\d{3}) 미회수 ", l_["text"])
+                            if m0_:  # 12/09 묶음 표: 눈에 띄는 줄이 아니어도 채권 숫자(연체일·배수)는 읽음
+                                ar_line[m0_.group(1)] = l_["text"]
                             if l_["notable"]:
                                 m_ = re.match(r"^(D-\d{3})", l_["text"])
                                 for a_ in ([m_.group(1)] if m_ else u_["members"]):
@@ -766,7 +769,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                     if i_.get("agency") and i_.get("kind"):
                         kinds_.setdefault(i_["agency"], []).append(i_["kind"])
                 grp_sub = bool(stage == "상신" and one_grp)
-                ctx_ = {"dept": dept_of, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_,
+                ctx_ = {"dept": dept_of, "ar_line": ar_line, "items": {i_["rebate_id"]: i_ for i_ in f_items if i_.get("rebate_id")}, "kinds": kinds_,
                         "group": group_mode, "hold": _hold_planned(s, claim_ids),
                         "settle": settle_warn, "diag": diag_sig,
                         "settle_rows": {r_["agency"]: r_ for r_ in (settle_all or {}).get("rows", [])}}
