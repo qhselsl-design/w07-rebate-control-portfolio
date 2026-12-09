@@ -184,6 +184,25 @@ class AgentLoopTest(unittest.TestCase):
         r = K.agent(self.cards, call=call)
         self.assertIn("낮춰 말함", r["기록"][2]["결과"])
 
+    def test_current_always_and_distinct(self):
+        """12/09 사용자: 현행은 무조건 비교 기준으로 넣음, 새 후보 이름에 '현행' 금지, 결과가 거의 같은 후보는 돌려보냄."""
+        c = self._cands(0.557)
+        c[1]["이름"] = "현행 정률 유지안"
+        self.assertTrue(any("비교 기준" in p for p in K.check(c, self.cards)["problems"]))
+        same = self._cands(0.557)
+        same[1] = copy.deepcopy(same[0]); same[1]["이름"] = "거의 같은 안"; same[1]["추천"] = False
+        same[1]["값"]["몫"] = 0.56                                   # 결과 차이가 아주 작음
+        call = _script([dict(생각="계산", 행동="계산", 후보=same), dict(생각="또", 행동="계산", 후보=same),
+                        dict(생각="끝", 행동="끝", 후보=same)] + [dict(생각="또 끝", 행동="끝", 후보=same)] * (K.MAX_TURNS - 3))
+        r = K.agent(self.cards, call=call)
+        self.assertIn("결과가 거의 같음", r["AI기록"][2]["결과"])
+        res = K.run(self.cards)
+        self.assertTrue(res["결과"][0]["current"])
+        tbl = K.panels(res)[2]["표"]
+        self.assertIn("현행 유지", tbl["행"][0][0])
+        self.assertIn("20% 넘게 줄어드는 곳", tbl["열"])
+        self.assertIn("곳 /", tbl["행"][1][-2])
+
     def test_rule_agent_and_screen(self):
         r = K.run(self.cards)
         self.assertEqual(r["제안"]["source"], "규칙 에이전트(AI 없이)")

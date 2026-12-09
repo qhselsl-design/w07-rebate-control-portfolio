@@ -177,6 +177,8 @@ def template(cards: dict) -> list[dict]:
 
 SOFT = re.compile(r"다소|조금|약간|온화|완화|완만|부드러")       # 크게 줄어드는 안을 낮춰 부르는 말 (12/09 실제 Gemini 점검)
 BANMAL = re.compile(r"(있어|해|야|거든|지)\s*[.!]?\s*$")
+NOW_WORD = re.compile(r"현행|지금|기존")                       # 지금 지급은 늘 비교 기준으로 따로 들어감 (12/09 사용자)
+SAME_GAP = 0.015                                                 # 결과가 이만큼도 안 다르면 '거의 같은 후보' (12/09 실제 Gemini 점검)
 NAME_BAD = re.compile(r"후보\s*\d|[-_/]|^[A-Za-z0-9]")
 
 
@@ -224,6 +226,8 @@ def check(cands: list[dict], cards: dict, final: bool = True) -> dict:
         seen.add(sig)
         if final and NAME_BAD.search(n):
             problems.append(f"{n}: 이름은 경영진이 읽는 짧은 우리말로 (예: '원가 연동 기본안')")
+        if final and NOW_WORD.search(n):
+            problems.append(f"{n}: '현행·지금·기존'은 지금 지급(비교 기준)에만 씀 — 새 후보 이름에 쓰지 않음")
         if final and c.get("추천"):
             left = [p["이름"] for p in PIECES if not p.get("항상") and piece_status(p, cards) == "근거 확실"
                     and p["이름"] not in ps and p["이름"] not in str(c.get("이유", ""))]
@@ -271,6 +275,8 @@ AGENT_RULES = """
     '근거 확실' 조각을 추천안에서 빼면, 그 조각 이름과 뺀 이유를 이유에 씁니다.
  4) 이름과 이유는 계산 결과와 맞게 씁니다. 대리점 절반 넘게 장려금이 20% 넘게 줄어드는 안을 '다소', '온화', '완화'처럼 낮춰 쓰지 않습니다.
  5) 이름은 경영진이 읽는 짧은 우리말로 씁니다(예: '원가 연동 기본안', '성장 보상 강화안'). '후보1', 기호(-, _), 영어는 쓰지 않습니다.
+    '현행·지금·기존'은 지금 지급(재량)에만 쓰는 말이라 새 후보 이름에 쓰지 않습니다. 지금 지급은 비교 기준으로 화면에 늘 따로 들어갑니다.
+ 6) 후보끼리는 결과가 뚜렷이 달라야 합니다. 예: 더 아끼는 쪽, 대리점 영향을 줄이는 쪽, 성장에 더 주는 쪽. 결과가 거의 같은 후보는 끝에서 돌려보냅니다.
 제약: 추천 후보는 총 혜택 ÷ 매출총이익이 현행보다 낮고 실질 공헌이익률이 현행보다 높아야 합니다.
 참고(몫이 과거 범위보다 낮음·높음)는 판단 재료일 뿐 고칠 대상이 아닙니다. 몫 크기는 경영진이 고르므로, 몫이 서로 다른 후보(과거 범위 안과 그보다 낮은 것)를 함께 내고 각각의 장단을 이유에 씁니다.
 계산은 최대 {calc}번, 차례는 최대 {turns}번입니다. 계산 결과를 보고 고칠 것이 없으면 일찍 끝내도 됩니다. 이유에는 여전히 숫자를 쓰지 않습니다."""
@@ -427,6 +433,11 @@ def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Calla
                 m = seen.get(_sig(c), {}).get("impact")
                 if m and m["_down20"] * 2 >= m["곳"] and SOFT.search(f"{c.get('이름', '')} {c.get('이유', '')}"):
                     probs.append(f"{c.get('이름', '?')}: 대리점 {m['_down20']}곳이 20% 넘게 줄어드는데 이름·이유가 낮춰 말함 — 계산 결과와 맞게")
+            for i, a in enumerate(cands):
+                for b in cands[i + 1:]:
+                    za, zb = seen.get(_sig(a)), seen.get(_sig(b))
+                    if za and zb and abs(za["total_benefit"] - zb["total_benefit"]) < SAME_GAP                             and abs(za["impact"]["_med"] - zb["impact"]["_med"]) < SAME_GAP and za["june_hold_n"] == zb["june_hold_n"]:
+                        probs.append(f"{a.get('이름', '?')}·{b.get('이름', '?')}: 결과가 거의 같음 — 하나를 서로 다른 방향(더 아끼는 쪽·대리점 영향을 줄이는 쪽 등)으로 바꾸세요")
             if ncalc < MIN_CALC:
                 probs.append(f"결과를 보고 고친 계산이 없음 — 가장 약한 후보를 고쳐 한 번 더 계산하세요 (계산 최소 {MIN_CALC}번)")
             if not probs:
@@ -452,7 +463,7 @@ def run(cards: Optional[dict] = None, call: Optional[Callable[..., Any]] = None,
     ps = diag_ps or diag_panels.panels(cards)
     pr = agent(cards, ps, call)
     x = ca.inputs(cards)
-    cur = ca.measure(x, [(dict(key="현행", name="지금 (재량 지급)"), policy.Policy(current=True, label="현행"))])
+    cur = ca.measure(x, [(dict(key="현행", name="현행 유지 (지금 재량 지급) — 비교 기준"), policy.Policy(current=True, label="현행"))])   # 12/09 사용자: 현행은 무조건 넣음
     return dict(제안=pr, 결과=cur + pr["rows"], 입력=x, 카드=cards,
                 원칙="AI는 진단 조각을 골라 후보를 만들고 계산 도구로 다듬어 추천할 뿐, 숫자는 계산 엔진, 확정은 경영진(M1). G-01은 정황, 소명 필요(M6).")
 
@@ -513,13 +524,15 @@ def panels(r: dict) -> list[dict]:
                    핵심=[f"AI 추천: {rec['이름']} — {rec['이유']}"] + [f"{c['이름']}: {c['이유']}" for c in cands if not c.get("추천")],
                    주의=["검증 통과" if pr["check"]["ok"] else "검증 문제: " + "; ".join(pr["check"]["problems"][:3]), r["원칙"]]))
     cols = ["후보", "기본율", "할인 전 이익 기준 몫", "평균 장려율", "장려금 ÷ 매출총이익", "총 혜택 ÷ 매출총이익", "실질 공헌이익률 (판관비 전)", "연 절감",
-            "성장 가산 (곳 수)", "6월분 보류 (곳 수)", "계산 뒤 점검 · 참고"]
+            "성장 가산 (곳 수)", "6월분 보류 (곳 수)", "대리점 장려금 변화 (합계 · 중앙)", "20% 넘게 줄어드는 곳", "계산 뒤 점검 · 참고"]
     won = lambda v: da.won(v) if v is not None else "—"    # noqa: E731
     t = [[z["name"] + (" (AI 추천)" if z.get("recommend") else ""), da.pct(z["base_rate"], 2, False) if z["base_rate"] is not None else "재량",
           da.pct(z["equiv_share"], 1, False) if z["equiv_share"] is not None else "—",
           da.pct(z["avg_rate"], 2, False), da.pct(z["burden"], 1, False), da.pct(z["total_benefit"], 1, False), da.pct(z["real_cm"], 1, False),
           "—" if z["current"] else won(z["annual_saving"]), "—" if z["current"] else f"{won(z['bonus'])} ({z['bonus_n']}곳)",
           f"{won(z['june_hold'])} ({z['june_hold_n']}곳)" if z["june_hold_n"] else "보류 없음",
+          "기준" if z["current"] or not z.get("impact") else f"{z['impact']['장려금_합계_변화']} · {z['impact']['대리점별_중앙_변화']}",
+          "—" if z["current"] or not z.get("impact") else f"{z['impact']['20%넘게_내리는_곳']}곳 / {z['impact']['곳']}곳",
           ", ".join(z.get("주의", []) + z.get("참고", [])) or ("기준" if z["current"] else "문제 없음")]
          for z in rows]
     rz = next(z for z in rows if z.get("recommend"))
@@ -532,7 +545,7 @@ def panels(r: dict) -> list[dict]:
                    주의=["보류는 지급 시점 이동이라 절감이 아님", "G-01은 정황이며 부정 판단 아님, 소명 필요(M6)"]))
     ps.append(dict(번호=4, 종류="기준", 제목="경영진이 고를 것", 답하는질문="결정이 남은 것",
                    표=dict(열=["경영진이 고를 것", "AI 추천안의 값"], 행=[[a, b] for a, b in zip(
-                       ["후보 중 하나 (또는 조각을 바꿔 다시 계산)", "기본율 · 몫", "성장 가산", "수익성 상한", "연체 보류"], [rec["이름"], *_vals(rec)])]),
+                       ["후보 중 하나, 또는 현행 유지 (또는 조각을 바꿔 다시 계산)", "기본율 · 몫", "성장 가산", "수익성 상한", "연체 보류"], [rec["이름"], *_vals(rec)])]),
                    표2=None, 표3=None, 그래프=None,
                    근거=[], 핵심=["값은 모두 바꿀 수 있음 — 경영진이 고르면 같은 계산으로 다시 나옴. 옆 탭 '정책 선택'에서 숫자를 넣어 볼 수 있음."],
                    주의=[r["원칙"]]))

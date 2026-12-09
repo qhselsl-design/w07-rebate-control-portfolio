@@ -58,19 +58,24 @@ ESCALATE_TO = {TEAM_SALES_SUPPORT: TEAM_SALES_EXEC, TEAM_SALES_EXEC: "내부통�
 # AI (J12, C20): '가짜'(규칙 기반 문장) 또는 'gemini'(11/22 연결). 결과는 모두 검증 단계(verify.py)를 거친다.
 # 값은 환경변수 → .env → .streamlit/secrets.toml → 기본값 순서로 읽는다. 키는 코드·저장소에 쓰지 않는다.
 ENV_FILE = APP_DIR / ".env"
+# 작업 공간(.claude/worktrees/이름)에서 돌릴 때는 .env가 원래 폴더에만 있으므로 그쪽도 읽는다 (12/09)
+_MAIN_ENV = APP_DIR.parents[2] / ".env" if APP_DIR.parent.name == "worktrees" else None
 SECRETS_FILE = APP_DIR / ".streamlit" / "secrets.toml"
 
 
 def _setting(name: str, default: str = "") -> str:
     if os.environ.get(name):
         return os.environ[name]
-    try:
-        for line in ENV_FILE.read_text(encoding="utf-8-sig").splitlines():
-            k, sep, v = line.partition("=")
-            if sep and k.strip() == name and not k.strip().startswith("#"):
-                return v.strip().strip('"').strip("'") or default
-    except OSError:
-        pass
+    for env in (ENV_FILE, _MAIN_ENV):
+        if env is None:
+            continue
+        try:
+            for line in env.read_text(encoding="utf-8-sig").splitlines():
+                k, sep, v = line.partition("=")
+                if sep and k.strip() == name and not k.strip().startswith("#"):
+                    return v.strip().strip('"').strip("'") or default
+        except OSError:
+            pass
     try:
         with SECRETS_FILE.open("rb") as f:
             return str(tomllib.load(f).get(name) or default)
@@ -78,7 +83,7 @@ def _setting(name: str, default: str = "") -> str:
         return default
 
 
-AI_MODE = _setting("W07_AI_MODE", "가짜")  # '가짜' 또는 'gemini'
+AI_MODE = _setting("W07_AI_MODE", "gemini")  # 'gemini' 또는 '가짜'. 12/09 사용자: 앱 기본은 진짜(gemini). 테스트는 tests/__init__.py가 '가짜'로 고정
 # C14 입력 권한 (11/23): 사건 종류별로 입력할 수 있는 역할. 표에 없는 사건(작업 결정·날짜 진행 등)은 제한 없음.
 # 개발 중이라 검사는 꺼 둔다 → 켜려면 환경변수·.env에 W07_ENFORCE_INPUT_ROLES=1
 INPUT_ROLES = {"마스터정정": {TEAM_MASTER}, "소명회신": {TEAM_SALES_SUPPORT}, "은행회신": {"회계팀"}, "기준채택": {TEAM_MASTER}}
