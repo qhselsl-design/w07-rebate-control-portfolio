@@ -93,10 +93,10 @@ def _ar(ctx: dict) -> list[tuple[str, bool]]:
         a = (ctx["rows"].get(aid) or {}).get("채권")
         if not a:
             continue
-        big = (a.get("이번 장려금 대비 배수") or 0) >= config.NEAR_AR_LARGE
-        late = a["90일 초과 규칙"] == "해당" or a["지급일 기준 판정"] == "90일 초과"
+        # 12/09 B+: 채권관리팀으로 가는 기준(30일 초과 연체 → 이체 때 자동 보류)과 같게. 예전 기준(90일 초과·장려금의 15배)은 뺌
+        late = (a.get("최대 연체일") or 0) > config.HOLD_DAYS
         out.append((f"{aid} 미회수 {a['미회수 합계']:,}원 · 최대 연체 {a['최대 연체일']}일 · 지급일 기준 {a['지급일 기준 최대 연체일']}일"
-                    f" · 장려금의 {a['이번 장려금 대비 배수']}배 · 회수율 {a['회수율%']}%", late or big))
+                    f" · 장려금의 {a['이번 장려금 대비 배수']}배 · 회수율 {a['회수율%']}%", late))
         rc = (ctx.get("recon") or {}).get(aid)
         if rc and (rc["차이 건수"] or rc["날짜 안 맞는 입금"]):  # A6 (11/27): 입금·채권 대사 차이 (X4·X5), 정황만
             out.append((f"{aid} 입금·채권 대사 차이 {rc['차이 건수']}건 (입금 기록 없는 회수 {rc['입금 기록 없음']}건, "
