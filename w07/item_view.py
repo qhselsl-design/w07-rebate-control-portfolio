@@ -116,9 +116,29 @@ BUNDLE = "__묶음__"
 LIST_COLS = [2.2, 3.4, 1.0]  # 12/02 건별 목록 줄: 대리점+금액 · AI 추천·위험·판정 · 버튼 (좁은 2단 탭에서도 겹치지 않게)
 
 
+# 12/09 사용자: AI 브리핑에서 '부정 진단 신호'(장려율 이탈·한도 근접·식별정보 일치·대납)나 '정산 지표'(장려율·장려금 후 이익·
+# ÷매출총이익·30일 초과 보류·주문÷실적)에 이미 나오는 내용은 뺀다 — 같은 사실을 두 칸에서 보지 않게.
+OVERLAP_KIND = {"관계 위험"}                                      # = 부정 진단 신호 '식별정보 일치'
+OVERLAP_WORDS = ("한도 바로 아래", "한도 근접", "장려율", "식별정보", "만 같음", "(그룹 아님)", "대납", "다른 대리점 계좌", "연체 보류", "30일 초과",
+                 "보류 예정", "주문 ÷ 실적", "주문÷실적", "매출총이익", "장려금 후 이익")
+
+
+def overlaps_panels(text: str, kind: str | None = None) -> bool:
+    """이 문장(또는 AI 확인할 점 종류)이 부정 진단 신호·정산 지표 칸에 이미 나오는 내용인가."""
+    return (kind in OVERLAP_KIND) or any(w in (text or "") for w in OVERLAP_WORDS)
+
+
+def brief_points(points: list[dict]) -> list[dict]:
+    """AI 확인할 점 중 부정 진단 신호·정산 지표와 겹치지 않는 것만."""
+    return [x for x in points or [] if not overlaps_panels(f"{x.get('point', '')} {x.get('evidence', '')}", x.get("kind"))]
+
+
 def _check_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, flags_fn, won_fn) -> str:
     """한 건에서 확인할 것 (시스템 판정 → AI 확인할 점 → AI 처리 추천 → 부서 신호). 사실만 모아 보여 준다."""
     rows = []
+    if f and not brief_points([f]):                                # 겹치는 AI 확인할 점은 브리핑에서 뺌 (12/09)
+        f = None
+    dept = [(d, x) for d, x in dept or [] if not overlaps_panels(x)]
     fl = flags_fn(ev.get("flags") or "")
     rows.append(("시스템 판정", "w-blu", (fl or "표시 없음") + (f' · 필요 승인권자 {_e(ev.get("required_approver") or "-")}'
                                                               f' · 그룹 합산 {won_fn(ev.get("group_sum") or 0)}' if ev else "")))
@@ -127,7 +147,7 @@ def _check_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, flag
                      f'<div class="w-small">근거: {_e(f.get("evidence", ""))}</div>'
                      f'<div class="w-small">확인 필요: {_e(f.get("check", ""))}</div>'))
     else:
-        rows.append(("AI 확인할 점", "w-gry", '<span class="w-small">없음</span>'))
+        rows.append(("AI 확인할 점", "w-gry", '<span class="w-small">없음 (부정 진단 신호·정산 지표에 나온 내용은 그 칸에서 봄)</span>'))
     if item:
         st_word = {1: "확인 표시", 2: "건별 조건", 3: "건별 보류"}.get(item.get("stage"), "-")
         rows.append(("AI 처리 추천", "w-grn", f'<b>{st_word}</b>' + (f' — {_e(item["condition"])}' if item.get("condition") else "")

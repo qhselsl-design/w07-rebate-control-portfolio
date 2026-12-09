@@ -112,6 +112,7 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
         nxt = next((x for x in order[i + 1:] if x not in stt["ok"]), None) if i >= 0 else None
         nm = names.get(l["agency_id"], l["agency_id"])
         kinds = (ctx.get("kinds") or {}).get(l["agency_id"]) or ([f.get("kind")] if f else [])
+        kinds = [k for k in kinds if k not in iv.OVERLAP_KIND]          # 브리핑 위 칩도 겹치는 종류는 뺌 (12/09)
         from .work import _two_col
         (t_chk, t_rf), R = _two_col(st, f"it-{wid}-{rid}", ["AI 브리핑", "장려금 증감"])
         t_chk.markdown(f'<div class="w-card" style="margin-top:4px"><div class="w-card-hd"><b>{_e(nm)} AI 브리핑</b>'

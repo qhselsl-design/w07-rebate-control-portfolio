@@ -544,7 +544,9 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 _known = [b_ for b_ in (brief.get("규칙상 사실") or bullets[1:] if j else []) if b_][:8]
                 _fold = ("<ul class='w-small'>" + "".join(f"<li>{ui.esc(ui.named(b_, ag_names))}</li>" for b_ in _known) + "</ul>"
                          + (rollforward.mini_html(_members, ("장려금", "채권"), "장려금·채권 증감 (1~6월, 천원)") if len(_members) <= 6 else ""))
-                t_ai.markdown(ui.brief_html(_fd, _cond, ui.finding_points(pt_items, ag_names, [f_["text"] for f_ in _facts]),
+                from w07 import item_view as _iv                   # 12/09: 부정 진단 신호·정산 지표와 겹치는 확인할 점은 브리핑에서 뺌
+                t_ai.markdown(ui.brief_html(_fd, _cond, ui.finding_points(_iv.brief_points(pt_items), ag_names,
+                                                                          [f_["text"] for f_ in _facts if not _iv.overlaps_panels(f_["text"])]),
                                             [(f"확인된 사실 {len(_known)}개 · 장려금·채권 이력", _fold)],
                                             note=f"규칙 추천 {rec}이 바닥선 · 추천만, 결정은 사람"))
                 if links:
