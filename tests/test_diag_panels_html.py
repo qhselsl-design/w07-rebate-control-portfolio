@@ -84,6 +84,29 @@ class ScreenTest(unittest.TestCase):
         self.assertFalse(ck["ok"])
         self.assertTrue(any("99.9%" in p for p in ck["problems"]))
         self.assertTrue(any("확인이 아님" in p for p in ck["problems"]))        # 판단 보류인데 단정
+        bad = [dict(번호=x["번호"], 해석=("장려율을 올려도 실적이 늘지 않습니다" if x["등급"] == "가설" else "G-01 제품의 이익률이 낮습니다"),
+                    대응=di.READ_RULES.get(x["번호"], ("", "확인합니다"))[1]) for x in inp]
+        probs = di.check_reads(bad, inp)["problems"]
+        self.assertTrue(any("가설인데 단정" in p for p in probs))               # 12/09: 판 6 가설을 단정한 Gemini 답
+        self.assertTrue(any("제품 이야기가 아님" in p for p in probs))          # 12/09: G-01 판에 '특정 제품군'
+
+    def test_ai_read_plus_rule_response(self):
+        """12/09 사용자: 해석은 AI(판의 숫자 포함), 대응은 규칙 문장(READ_RULES). 숫자 없는 대응을 AI가 쓰지 않음."""
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from w07 import ai, config, diag_interpret as di
+        inp = di.read_inputs(self.ps)
+        fake = {"reads": [dict(번호=x["번호"], 해석=f"{x['분석']} 결과는 이렇게 읽힐 수 있습니다.") for x in inp]}
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(config, "AI_MODE", "gemini"),                 mock.patch.object(config, "AI_CACHE_DIR", Path(t)), mock.patch.object(ai, "_call", return_value=fake) as call:
+            r = di.read_panels(self.ps)
+        self.assertEqual(call.call_args[0][2], di.READ_SCHEMA)
+        self.assertNotIn("대응", di.READ_SCHEMA["properties"]["reads"]["items"]["properties"])
+        self.assertTrue(r["check"]["ok"], r["check"]["problems"])
+        self.assertEqual(r["source"], "해석 Gemini · 대응 규칙 문장")
+        for x in inp:
+            self.assertIn("읽힐 수 있습니다", r["reads"][x["번호"]][0])
+            self.assertEqual(r["reads"][x["번호"]][1], di.READ_RULES[x["번호"]][1])
 
     def test_g01_rows_marked_and_bars_for_rates(self):
         self.assertIn('class="g01"', self.html)
