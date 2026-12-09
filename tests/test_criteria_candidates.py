@@ -245,7 +245,8 @@ class AgentLoopTest(unittest.TestCase):
         call = _script([dict(생각="역산", 행동="역산", 후보=lo[:1], 값이름="몫", 목표="연절감", 목표값=100_000_000),
                         dict(생각="민감도", 행동="민감도", 후보=lo[:1]),
                         dict(생각="계산", 행동="계산", 후보=lo), dict(생각="고쳐 계산", 행동="계산", 후보=hi),
-                        dict(생각="목표 못 맞춘 채 끝", 행동="끝", 후보=lo), dict(생각="맞춘 안으로 끝", 행동="끝", 후보=hi)])
+                        dict(생각="목표 못 맞춘 채 끝", 행동="끝", 후보=lo), dict(생각="맞춘 안으로 끝", 행동="끝", 후보=hi),
+                        dict(생각="할인 합산을 알고도 그대로 끝", 행동="끝", 후보=hi)])
         r = K.agent(self.cards, call=call, goals=goals)
         self.assertIn("연 절감 최소", json.dumps(call.seen[0], ensure_ascii=False))
         self.assertIn("역산 몫", r["기록"][0]["결과"])
@@ -254,6 +255,34 @@ class AgentLoopTest(unittest.TestCase):
         self.assertIn("경영진 목표", r["기록"][4]["결과"])
         self.assertEqual(r["source"], "AI 에이전트")
         self.assertEqual(r["후보"][0]["값"]["몫"], 0.47)
+        self.assertIn("할인 합산", r["기록"][5]["결과"])                     # 가.는 할인 합산을 뺌 → 엔진이 넣어 보고 돌려보냄 (12/09)
+
+    def test_dropped_sure_piece_is_retried(self):
+        """12/09 사용자: AI가 '성장 가산을 넣으면 목표를 못 맞춘다'며 빼도, 엔진이 넣어 역산해 보고 맞추면 돌려보냄.
+        같은 추천안으로 다시 끝내면 받아 주되 '엔진 확인'을 화면에 남김."""
+        goals = {"연절감": 80_000_000, "줄어드는곳": 5}
+        x = K.ca.inputs(self.cards)
+        no_g = dict(이름="성장 없는 연동안", 생각="", 조각=["같은 식", "연체 보류", "이익 연동", "할인 합산", "이익 상한"],
+                    값={"몫": 0.594, "기준 이익": "할인 반영", "상한 몫": 0.65, "보류 일수": 30}, 추천=True,
+                    이유="이익 연동과 할인 합산을 넣었습니다. 성장 가산은 넣으면 줄어드는 곳 목표를 못 맞춰 뺐습니다.")
+        t = K.retry_dropped(no_g, self.cards, x, goals)
+        hit = [r for r in t if r["조각"] == "성장 가산"][0]["맞춘_후보"]
+        self.assertIsNotNone(hit)
+        self.assertIn("성장 가산", hit["조각"])
+        self.assertEqual(K.unmet(K.metrics(hit, x), goals), [])
+        other = [dict(이름="깊게 깎는 절감안", 생각="", 조각=["같은 식", "연체 보류", "이익 연동", "할인 합산", "이익 상한"],
+                      값={"몫": 0.40, "기준 이익": "할인 반영", "상한 몫": 0.50, "보류 일수": 30}, 이유="절감을 가장 크게 합니다."),
+                 dict(이름="성장 보상 비교안", 생각="", 조각=["같은 식", "연체 보류", "이익 연동", "할인 합산", "성장 가산", "이익 상한"],
+                      값={"몫": 0.45, "기준 이익": "할인 반영", "가산율": 0.10, "가산 총액 상한": 0.05, "상한 몫": 0.60, "보류 일수": 30},
+                      이유="성장한 곳에 더 줍니다.")]
+        fin = [no_g] + other
+        call = _script([dict(생각="계산", 행동="계산", 후보=fin), dict(생각="역산", 행동="역산", 후보이름=no_g["이름"], 값이름="몫", 목표="모두"),
+                        dict(생각="고쳐 계산", 행동="계산", 후보=fin), dict(생각="끝", 행동="끝", 후보=fin), dict(생각="그대로 끝", 행동="끝", 후보=fin)])
+        r = K.agent(self.cards, call=call, goals=goals)
+        self.assertIn("성장 가산", r["기록"][3]["결과"])
+        self.assertIn("넣고도", r["기록"][3]["결과"])
+        self.assertEqual(r["source"], "AI 에이전트")
+        self.assertIn("엔진 확인", r["엔진_확인"])
 
     def test_rule_agent_meets_goal(self):
         r = K.run(self.cards, goals={"연절감": 100_000_000})

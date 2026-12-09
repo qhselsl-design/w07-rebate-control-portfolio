@@ -24,7 +24,7 @@ from typing import Any, Callable, Optional
 from . import ai, config, policy
 from . import criteria_agent as ca, diag_agent as da
 
-PROMPT_VERSION = "p4-20261209"  # p4: 역산·민감도·경영진 목표, 후보이름 고르기
+PROMPT_VERSION = "p5-20261209"  # p5: 빠진 확실한 조각 엔진 재시험  # p4: 역산·민감도·경영진 목표, 후보이름 고르기
 BANNED = ("승인자", "계좌", "관련자", "인계 누락", "부정행위", "횡령", "착복", "조작했")
 GRADE_OK = ("확정", "가설")
 NO_CAP, NO_HOLD = 10.0, 10 ** 6            # 조각을 안 고르면: 상한 없음, 보류 없음
@@ -434,6 +434,38 @@ def inverse(c: dict, f: str, goal: str, target: Optional[float], x: dict, n: int
                 가장_가까운_값=v, 그때_결과=_brief(m))
 
 
+TRY_VALUES = {"성장 가산": [{"가산율": 0.05, "가산 총액 상한": 0.03}, {"가산율": 0.10, "가산 총액 상한": 0.03}],
+              "할인 합산": [{"기준 이익": "할인 반영"}, {"기준 이익": "총 혜택"}], "이익 상한": [{"상한 몫": 0.65}, {"상한 몫": 0.60}],
+              "이익 연동": [{}]}
+
+
+def retry_dropped(c: dict, cards: dict, x: dict, goals: dict) -> list[dict]:
+    """빠진 '근거 확실' 조각 다시 넣어 보기 (12/09 사용자): AI가 확실한 조각을 빼며 '넣으면 목표를 못 맞춘다'고 써도
+    엔진이 그 조각을 넣고 몫을 역산해(상한 몫도 두 가지) 목표를 맞추는 조합이 있는지 본다. 돌려줌: 조각마다 맞춘 후보(없으면 빈 목록)."""
+    out = []
+    for p in PIECES:
+        if p.get("항상") or p["이름"] in (c.get("조각") or []) or piece_status(p, cards) != "근거 확실":
+            continue
+        add = [p["이름"]] + ([p["필요"]] if p.get("필요") and p["필요"] not in c["조각"] else [])
+        ps = list(c["조각"]) + add
+        base = {k: v for k, v in c["값"].items() if not (k == "정률" and "이익 연동" in ps)}
+        if "이익 연동" in ps and "몫" not in base:
+            base["몫"] = 0.557
+        caps = [{"상한 몫": base.get("상한 몫", 0.65)}, {"상한 몫": 0.60}] if "이익 상한" in ps else [{}]
+        found = None
+        for tv in TRY_VALUES.get(p["이름"], [{}]):
+            for cap in caps:
+                c2 = dict(c, 조각=ps, 값=base | tv | cap, 추천=False)
+                o = inverse(c2, "몫", "모두", None, x, goals=goals) if "몫" in c2["값"] else {}
+                if "지금_값에서_가장_가까운_맞는_값" in o:
+                    found = _with(c2, "몫", o["지금_값에서_가장_가까운_맞는_값"])
+                    break
+            if found:
+                break
+        out.append(dict(조각=p["이름"], 맞춘_후보=found))
+    return out
+
+
 def sensitivity(c: dict, x: dict) -> dict:
     """도구 '민감도': 후보의 값마다 정해진 폭(STEP)만큼 낮추고 높였을 때 결과가 얼마나 바뀌나. 흔들림 큰 순."""
     base = metrics(c, x)
@@ -516,7 +548,7 @@ def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Calla
         r = rule_agent(cards, x, goals)
         return dict(r, source="규칙 에이전트(AI 없이)", note="", check=check(r["후보"], cards))
     f, sysmsg = facts(cards, panels), agent_system()
-    hist, log, seen, ncalc, note, final, used_inv, sent = [], [], {}, 0, "", None, False, {}
+    hist, log, seen, ncalc, note, final, used_inv, sent, tried, warned, engine_note = [], [], {}, 0, "", None, False, {}, {}, set(), None
     for turn in range(1, MAX_TURNS + 1):
         prompt = json.dumps(dict(진단=f, **({"경영진_목표": goal_text(goals)} if goal_text(goals) else {}), 지금까지=hist,
                                  남은_계산=MAX_CALC - ncalc, 남은_차례=MAX_TURNS - turn + 1), ensure_ascii=False, default=str)
@@ -540,6 +572,8 @@ def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Calla
         if not cands and act in ("역산", "민감도", "영향") and sent:   # 후보를 안 보내면 마지막에 보낸 후보 (결과에 어느 후보인지 적음)
             cands = [sent[list(sent)[-1]]]
         for c in cands:
+            if isinstance(c, dict) and isinstance(c.get("값"), dict):   # 빈 값(null)은 안 보낸 것으로 (12/09 실제 Gemini 점검)
+                c["값"] = {k: v for k, v in c["값"].items() if v is not None}
             if isinstance(c, dict) and c.get("이름"):
                 sent[c["이름"]] = c
         if act == "계산":
@@ -620,7 +654,7 @@ def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Calla
                     if za and zb and abs(za["total_benefit"] - zb["total_benefit"]) < SAME_GAP \
                             and abs(za["impact"]["_med"] - zb["impact"]["_med"]) < SAME_GAP and za["june_hold_n"] == zb["june_hold_n"]:
                         probs.append(f"{a.get('이름', '?')}·{b.get('이름', '?')}: 결과가 거의 같음 — 하나를 서로 다른 방향(더 아끼는 쪽·대리점 영향을 줄이는 쪽 등)으로 바꾸세요")
-            rec = [c for c in cands if c.get("추천")]
+            rec, engine_note = [c for c in cands if c.get("추천")], None
             if goals and len(rec) == 1 and _sig(rec[0]) in seen:
                 miss_g = unmet(_row_metrics(seen[_sig(rec[0])]), goals)
                 better = [z["name"] for z in seen.values() if not unmet(_row_metrics(z), goals)]
@@ -630,6 +664,26 @@ def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Calla
                     probs.append(f"추천안이 경영진 목표({', '.join(miss_g)})를 못 맞추는데 역산을 써 보지 않음 — 역산으로 값을 맞춰 계산해 보세요")
                 elif miss_g and not ("못 맞" in str(rec[0].get("이유", "")) and all(GOAL_WORD[g] in str(rec[0].get("이유", "")) for g in miss_g)):
                     probs.append(f"추천안이 경영진 목표({', '.join(miss_g)})를 못 맞춤 — 이유에 '{' · '.join(GOAL_WORD[g] for g in miss_g)} 목표는 못 맞춤'과 그 까닭을 쓰세요")
+                sg, new_warn, eng = _sig(rec[0]), False, None
+                if sg not in tried:                                   # 빠진 확실한 조각: 엔진이 넣어 보고 맞추면 돌려보냄 (같은 추천안엔 한 번만)
+                    tried[sg] = retry_dropped(rec[0], cards, x, goals)
+                for t in tried[sg]:
+                    if t["맞춘_후보"] and sg in warned:                # 한 번 알려 줬는데도 같은 추천안 → 받아 주되 화면에 엔진 확인으로 남김
+                        z2 = seen.get(_sig(t["맞춘_후보"])) or evaluate([t["맞춘_후보"]], x)["rows"][1]
+                        eng = (f"엔진 확인: 추천안이 뺀 '{t['조각']}'은 넣고도 경영진 목표를 맞추는 조합이 있음 "
+                               f"(연 절감 {z2['annual_saving'] / 1e4:,.0f}만, 20% 넘게 줄어드는 곳 {z2['impact']['_down20']}곳) — AI는 알고도 뺌")
+                    elif t["맞춘_후보"]:
+                        c2 = t["맞춘_후보"]
+                        seen.setdefault(_sig(c2), evaluate([c2], x)["rows"][1])
+                        z2 = seen[_sig(c2)]
+                        probs.append(f"추천안이 뺀 확실한 조각 '{t['조각']}'을 넣고도 경영진 목표를 맞추는 조합이 있음 — 엔진이 계산해 둠: "
+                                     f"조각 {' + '.join(c2['조각'])}, 값 {json.dumps(c2['값'], ensure_ascii=False)} "
+                                     f"(연 절감 {z2['annual_saving'] / 1e4:,.0f}만, 20% 넘게 줄어드는 곳 {z2['impact']['_down20']}곳). "
+                                     f"이 조각·값 그대로 추천하거나, 넣었을 때 잃는 것을 계산 결과로 이유에 쓰세요")
+                        new_warn = True
+                if new_warn:
+                    warned.add(sg)
+                engine_note = eng
             if ncalc < MIN_CALC:
                 probs.append(f"결과를 보고 고친 계산이 없음 — 가장 약한 후보를 고쳐 한 번 더 계산하세요 (계산 최소 {MIN_CALC}번)")
             if not probs:
@@ -646,7 +700,7 @@ def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Calla
         return dict(r, source="규칙 에이전트(AI 없이)", note=(note or f"AI가 {MAX_TURNS}차례 안에 끝내지 못함") + " → 규칙 에이전트로 대신",
                     check=check(r["후보"], cards), AI기록=log)
     rows = [seen[_sig(c)] | dict(name=c.get("이름", "?"), key=c.get("이름", "?"), recommend=bool(c.get("추천"))) for c in final]   # 이름은 끝낼 때 것
-    return dict(후보=final, rows=rows, 기록=log, source="AI 에이전트", note=note, check=check(final, cards))
+    return dict(후보=final, rows=rows, 기록=log, source="AI 에이전트", note=note, check=check(final, cards), 엔진_확인=engine_note)
 
 
 def run(cards: Optional[dict] = None, call: Optional[Callable[..., Any]] = None, diag_ps: Optional[list[dict]] = None,
@@ -736,6 +790,7 @@ def panels(r: dict) -> list[dict]:
                    표=dict(열=cols, 행=t), 표2=None, 표3=None, 그래프=None, 근거=_ev(cards, ["T3-2", "T0-1"]),
                    핵심=[f"추천 {rz['name']}: 연 절감 {won(rz['annual_saving'])}, 총 혜택 {da.pct(rz['total_benefit'], 1, False)} (지금 {da.pct(rows[0]['total_benefit'], 1, False)}), "
                          f"실질 공헌이익률 {da.pct(rz['real_cm'], 1, False)} (지금 {da.pct(rows[0]['real_cm'], 1, False)}), 성장 가산 {rz['bonus_n']}곳.",
+                         *([pr["엔진_확인"]] if pr.get("엔진_확인") else []),
                          *([f"경영진 목표: {', '.join(f'{a} {b}' for a, b in goal_text(goals).items())} → 추천안 "
                             + ("모두 맞춤" if not unmet(_row_metrics(rz), goals) else "못 맞춤: " + ", ".join(unmet(_row_metrics(rz), goals)))]
                            if goals and rz.get("impact") else []),
