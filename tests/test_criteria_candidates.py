@@ -284,6 +284,23 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(r["source"], "AI 에이전트")
         self.assertIn("엔진 확인", r["엔진_확인"])
 
+    def test_quota_wait_and_retry(self):
+        """12/09: 분당 호출 한도(429)면 알려 준 시간만큼 기다렸다 다시 부름."""
+        from unittest import mock
+        e = RuntimeError("429 RESOURCE_EXHAUSTED ... Please retry in 50.2s.")
+        self.assertAlmostEqual(K._quota_wait(e), 51.2, places=1)
+        self.assertEqual(K._quota_wait(ValueError("x")), 0.0)
+        n = {"i": 0}
+
+        def call(*a):
+            n["i"] += 1
+            if n["i"] < 3:
+                raise e
+            return {"ok": 1}
+        with mock.patch.object(K.time, "sleep") as sl:
+            self.assertEqual(K._call_retry(call, "s", "p", {}), {"ok": 1})
+        self.assertEqual(sl.call_count, 2)
+
     def test_rule_agent_meets_goal(self):
         r = K.run(self.cards, goals={"연절감": 100_000_000})
         rec = next(z for z in r["결과"] if z.get("recommend"))

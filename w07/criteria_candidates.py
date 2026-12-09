@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import time
 import re
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -507,6 +508,29 @@ def card_view(cards: dict, codes: list[str]) -> list[dict]:
             if k in cards else dict(코드=k, 없음=True) for k in codes[:5]]
 
 
+def _quota_wait(e: Exception, cap: float = 65.0) -> float:
+    """Gemini 분당 호출 한도(429 RESOURCE_EXHAUSTED)면 기다릴 초 (오류 글의 'retry in Ns' + 1, 최대 cap). 아니면 0."""
+    msg = str(e)
+    if "429" not in msg and "RESOURCE_EXHAUSTED" not in msg:
+        return 0.0
+    m = re.search(r"retry in ([\d.]+)s", msg) or re.search(r"retryDelay'?: '?(\d+)s", msg)
+    return min(cap, float(m.group(1)) + 1) if m else 30.0
+
+
+def _call_retry(call, sysmsg: str, prompt: str, schema: dict, tries: int = 3):
+    """한 차례 호출 — 일시 오류면 다시, 분당 호출 한도(무료 15번)면 알려 준 시간만큼 기다렸다 다시 (12/09 화면 점검: 진단 해석과 겹쳐 10차례에서 끊김)."""
+    for i in range(tries):
+        try:
+            return call(sysmsg, prompt, schema)
+        except Exception as e:  # noqa: BLE001
+            if i == tries - 1:
+                raise
+            wait = _quota_wait(e)
+            if wait:
+                time.sleep(wait)
+            ai.clear_pause()
+
+
 def _gemini_caller() -> Callable[..., Any]:
     """Gemini 차례 호출 — 차례마다 입력 전체(지금까지 기록 포함)로 저장해 다시 돌리면 같은 답 (재현)."""
     from . import verify
@@ -570,10 +594,7 @@ def agent(cards: dict, panels: Optional[list[dict]] = None, call: Optional[Calla
             schema = json.loads(json.dumps(AGENT_SCHEMA))
             schema["properties"]["후보이름"] = {"type": "string", "enum": list(sent)[-12:]}
         try:
-            try:
-                got = call(sysmsg, prompt, schema)
-            except Exception:  # noqa: BLE001 — 일시 오류면 한 번 더 (12/09 실제 Gemini 점검)
-                got = call(sysmsg, prompt, schema)
+            got = _call_retry(call, sysmsg, prompt, schema)
         except Exception as e:  # noqa: BLE001
             note = f"AI 호출 실패({type(e).__name__}, {turn}차례)"
             break
