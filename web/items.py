@@ -252,6 +252,9 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
             days, times = ar_nums(l["agency_id"])
             return (f'<tr><td>{label(l)}</td><td style="text-align:right">{won_fn(l["amount"])}</td>'
                     f'<td style="text-align:right">{days}</td><td style="text-align:right">{times}</td></tr>')
+        # 12/09 접힌 표와 펼친 표의 칸 너비를 같게 (두 표가 따로라 고정 너비로 맞춤)
+        hcols = ('<colgroup><col style="width:40%"><col style="width:22%"><col style="width:19%"><col style="width:19%"></colgroup>')
+        htbl = 'class="v-tbl" style="table-layout:fixed;width:100%;margin-top:4px"'
         hhead = ('<tr><th>대리점</th><th style="text-align:right">장려금 ▼</th><th style="text-align:right">지급일 기준 연체</th>'
                  '<th style="text-align:right">미회수 ÷ 장려금</th></tr>')
         st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>묶음 {len(bundle)}건 · {won_fn(tot)}</b>'
@@ -272,9 +275,9 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
                 f'<div class="w-card"><div><span class="w-chip" style="background:#FFEDD5;color:#9A3412">이체 때 자동 보류 {len(held)}건</span> '
                 f'<b>장려금 {won_fn(sum(int(l["amount"] or 0) for l in held))}</b></div>'
                 f'<div class="w-small">30일 초과 연체 → 승인해도 이체 때 보류(연체액 한도) · 완납하면 다음 정산 때 지급 · 장려금 큰 순</div>'
-                f'<table class="v-tbl" style="margin-top:4px">{hhead}{"".join(hrow(l) for l in top)}</table>'
+                f'<table {htbl}>{hcols}{hhead}{"".join(hrow(l) for l in top)}</table>'
                 + (f'<details><summary class="w-small">나머지 {len(rest)}곳 더 보기 ▸</summary>'
-                   f'<table class="v-tbl">{"".join(hrow(l) for l in rest)}</table></details>' if rest else "")
+                   f'<table {htbl}>{hcols}{"".join(hrow(l) for l in rest)}</table></details>' if rest else "")
                 + '</div>')
         if pay:
             st.markdown(f'<div class="w-card"><div><span class="w-chip w-grn">그대로 지급 {len(pay)}건</span> '
