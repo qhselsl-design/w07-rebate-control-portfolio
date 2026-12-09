@@ -89,6 +89,18 @@ class TestPage(unittest.TestCase):
         body = re.sub(r"<style>.*?</style>", "", crit, flags=re.S)
         self.assertEqual(re.findall(r"T\d-\d+", body.split('class="w"', 1)[1]), [])   # 화면에 카드 코드 없음 (12/08)
 
+    def test_criteria_goal_input(self):
+        """12/09: 경영진 목표 입력 → 에이전트(테스트는 규칙 계산)가 역산으로 맞추고, 표에 '경영진 목표' 열."""
+        from web import policy_view as PV
+        g, f = PV.criteria_goals({"g_save": "5,000", "g_down": "5", "g_cut": "", "g_x": "1"})
+        self.assertEqual(g, {"연절감": 50_000_000, "줄어드는곳": 5})
+        self.assertEqual(f, {"g_save": "5000", "g_down": "5"})
+        c = self._client("경영진")
+        crit = c.get("/policy/criteria?g_save=5000").get_data(as_text=True)
+        for s in ("경영진 목표", 'name="g_save" value="5000"', "목표 지우기", "연 절감 최소 5,000만"):
+            self.assertIn(s, crit)
+        self.assertIn("목표에 맞춰 다시 찾기", c.get("/policy/criteria").get_data(as_text=True))
+
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
         keys = ("diag", "options", "whatif", "sens", "month", "memo", "ask")

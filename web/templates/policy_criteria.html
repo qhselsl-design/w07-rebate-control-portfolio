@@ -6,6 +6,18 @@
 {% else %}
 {{ st.alert("**지급 기준 후보 (AI 에이전트)** — 옆 탭 '채널 진단' 결과 하나하나를 지급 기준의 규칙 조각으로 바꾸고, 조각을 골라 지급 기준 후보를 조합합니다. 에이전트는 계산 도구를 불러 결과를 보며 후보를 고치다 스스로 끝내고, 숫자는 모두 계산 엔진이 냅니다. AI는 후보·추천만, 확정은 경영진(M1). 지급 기준만 다루고 통제는 그대로입니다.", "info") }}
 {{ st.caption("1~6월 실제 데이터 · 숫자는 정책 계산 함수(w07.policy) · 다음 단계: 옆 탭 '정책 선택'에서 숫자를 넣어 보고 확정") }}
+<form method="get" action="/policy/criteria" class="cr-goal">
+  <b>경영진 목표</b> <span class="cr-note">넣으면 에이전트가 역산으로 값을 맞춰 목표에 맞는 후보를 찾습니다. 빈칸은 목표 없음. 처음 계산은 수십 초 걸릴 수 있습니다.</span>
+  <div class="cr-row">
+    <label>연 절감 최소 <input class="st-input" name="g_save" value="{{ goal.g_save or '' }}" placeholder="예: 5000" inputmode="decimal"> 만 원</label>
+    <label>20% 넘게 줄어드는 곳 최대 <input class="st-input" name="g_down" value="{{ goal.g_down or '' }}" placeholder="예: 5" inputmode="numeric"> 곳</label>
+    <label>대리점 장려금 합계 감소 최대 <input class="st-input" name="g_cut" value="{{ goal.g_cut or '' }}" placeholder="예: 15" inputmode="decimal"> %</label>
+    <button class="st-btn pri">목표에 맞춰 다시 찾기</button>
+    {% if goal %}<a href="/policy/criteria">목표 지우기</a>{% endif %}
+  </div>
+</form>
+<style>.cr-goal{border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin:10px 0 16px}.cr-note{color:#64748b;font-size:.85rem}
+.cr-row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:8px}.cr-row label{font-size:.9rem}.cr-row .st-input{width:7em;display:inline-block}</style>
 {{ screen }}
 {% endif %}
 {% endblock %}

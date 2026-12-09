@@ -313,9 +313,37 @@ def criteria_view():
         return render_template("policy_criteria.html", missing=True, screen="", **ctx)
     from markupsafe import Markup
     from w07 import criteria_candidates, diag_panels_html
-    if "c" not in _DIAG or "cr" not in _DIAG:
-        _DIAG["c"] = criteria_candidates.panels(criteria_result())
-    return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(_DIAG["c"])), **ctx)
+    goals, form = criteria_goals(request.args)
+    if not goals:                                         # 목표 없음: 정책 선택 탭과 같은 후보 (criteria_result를 같이 씀)
+        if "c" not in _DIAG or "cr" not in _DIAG:
+            _DIAG["c"] = criteria_candidates.panels(criteria_result())
+        screen = _DIAG["c"]
+    else:                                                 # 경영진 목표마다 한 번 계산 (서버가 켜져 있는 동안)
+        cache = _DIAG.setdefault("cg", {})
+        key = tuple(sorted(goals.items()))
+        if key not in cache:
+            d = diag_result()
+            cards = {c["코드"]: c for c in d["out"]["카드"]}
+            cache[key] = criteria_candidates.app_panels(cards, d["panels"], goals=goals)
+        screen = cache[key]
+    return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(screen)), goal=form, **ctx)
+
+
+def criteria_goals(src) -> tuple[dict, dict]:
+    """경영진 목표 입력 (12/09): 연 절감 최소(만 원), 20% 넘게 줄어드는 곳 최대(곳), 장려금 합계 감소 최대(%). 빈칸은 목표 없음.
+    돌려줌: (엔진 단위 목표, 화면에 다시 보일 입력 값)."""
+    goals, form = {}, {}
+    for name, key, conv in (("g_save", "연절감", lambda v: round(v * 10000)), ("g_down", "줄어드는곳", lambda v: int(v)),
+                            ("g_cut", "합계감소", lambda v: round(v / 100, 4))):
+        raw = str(src.get(name, "")).replace(",", "").strip()
+        try:
+            v = float(raw)
+        except ValueError:
+            continue
+        if v < 0:
+            continue
+        goals[key], form[name] = conv(v), raw
+    return goals, form
 
 
 @bp.get("/policy")
