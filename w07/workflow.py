@@ -599,6 +599,8 @@ class Processor:
         지급 판정은 바꾸지 않는다 — 1 부정 진단에 '다음 정산부터 볼 신호'로 보인다."""
         from . import hole_rules
         p = ev.payload
+        if "items" in p:      # 12/09 규칙 묶음 채택 (AI 묶음 추천, w07/rule_agent.py)
+            return self._adopt_hole_bundle(ev)
         try:
             item = json.loads(p["item"])
             hole_rules.check(item["rule"])
@@ -619,6 +621,34 @@ class Processor:
         self.s.audit(Actor.사람, p.get("by", ""), "흔적 규칙 채택", "구멍", f"{pol} {key}",
                      (prev or {}).get("say"), item.get("say", ""), "M1",
                      " · ".join(x for x in (ev.reason, cur["version"], p.get("summary", "")) if x))
+
+    def _adopt_hole_bundle(self, ev: Event) -> None:
+        """12/09 2 규칙 검증: AI(또는 코드)가 낸 규칙 묶음 하나를 통째로 채택한다 — 구멍마다 규칙 하나, 앞 채택 규칙은 묶음으로 바뀐다.
+        묶음에 없는 구멍은 규칙을 두지 않는다. 결정은 마스터관리담당(M1~M4), 지급 판정은 바꾸지 않는다."""
+        from . import hole_rules
+        p = ev.payload
+        try:
+            items = json.loads(p["items"])
+            for it in items:
+                hole_rules.check(it["rule"])
+                it["hole"]
+            pol = p["policy"]
+        except (KeyError, ValueError, TypeError) as e:
+            raise WorkflowError(f"{ev.event_id}: 규칙 묶음이 올바르지 않습니다 — {e}") from None
+        if not items:
+            raise WorkflowError(f"{ev.event_id}: 규칙이 없는 묶음입니다")
+        now = (self.policy or {}).get("version", "현행")
+        if pol != now:
+            raise WorkflowError(f"{ev.event_id}: 지금 적용 지급 기준({now})이 아닌 기준({pol})의 묶음입니다")
+        before = (self.hole_rules or {}).get("version")
+        prev = self.hole_rules["rules"] if self.hole_rules and self.hole_rules["policy"] == pol else {}
+        n = int(before.split("-")[1]) + 1 if before else 1
+        extra = dict(by=p.get("by", ""), on=self.today.isoformat(), event_id=ev.event_id, bundle=p.get("bundle", ""))
+        self.hole_rules = {"policy": pol, "rules": {it["hole"]: dict(it, **extra) for it in items}, "version": f"HR-{n:03d}"}
+        self.s.audit(Actor.사람, p.get("by", ""), "흔적 규칙 묶음 채택", "구멍", f"{pol} {', '.join(it['hole'] for it in items)}",
+                     " / ".join(f"{k}: {v.get('say', '')}" for k, v in prev.items()) or None,
+                     " / ".join(f"{it['hole']}: {it.get('say', '')}" for it in items), "M1",
+                     " · ".join(x for x in (ev.reason, self.hole_rules["version"], p.get("summary", "")) if x))
 
     def _apply_rules(self, prev: dict, rs: dict) -> None:
         """채택 직후 이번 회차(장려금이 있는 마지막 달)에 새 묶음을 다시 돌려, 새로 의심 후보가 된 대리점마다

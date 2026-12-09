@@ -555,6 +555,40 @@ def rules_hole_adopt():
     return redirect("/rules#holes")
 
 
+@app.post("/rules/bundle_adopt")
+@gate
+def rules_bundle_adopt():
+    """12/09: AI(또는 코드)가 낸 규칙 묶음 하나를 통째로 채택 (마스터관리담당)."""
+    from . import cycle
+    if role() != config.TEAM_MASTER:
+        fsession["flash"] = shell.flash_err("규칙 묶음 채택은 마스터관리담당만 할 수 있습니다", "흔적 규칙 채택")
+        return redirect("/rules#bundles")
+    try:
+        got = cycle.bundle_items(int(request.form.get("i", "-1")))
+    except ValueError:
+        got = None
+    if not got or not got[1]:
+        fsession["flash"] = shell.flash_err("채택할 묶음을 찾지 못했습니다 (계산이 끝난 뒤 다시 눌러 주세요)", "흔적 규칙 채택")
+        return redirect("/rules#bundles")
+    b, items = got
+    summary = f"{b['name']}({b['kind']}{', AI 추천' if b['recommend'] else ''}) — 규칙 {len(items)}개, 실제 대리점 잘못 잡음 {len(b['wrong'])}곳"
+    submit(EventType.흔적규칙채택, {"items": json.dumps(items, ensure_ascii=False), "policy": cycle.hole_view()["policy"],
+                                 "bundle": f"{b['name']} ({b['kind']})", "summary": summary, "by": role()},
+           "-", f"2 규칙 검증 규칙 묶음 채택 ({b['kind']})", head_word="채택됨")
+    return redirect("/rules#bundles")
+
+
+@app.post("/rules/agent_retry")
+@gate
+def rules_agent_retry():
+    """AI 묶음 계산이 실패했을 때 다시 시작."""
+    from w07 import hole_rules as HR
+    from w07 import policy_spec as PS
+    from . import cycle
+    HR.ensure_agent(cycle.confirmed_policy().get("spec") or PS.SPEC_A, retry=True)
+    return redirect("/rules#bundles")
+
+
 @app.post("/rules/adopt")
 @gate
 def rules_adopt():

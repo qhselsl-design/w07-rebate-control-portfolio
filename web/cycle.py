@@ -125,7 +125,128 @@ def hole_view() -> dict:
     if out["ready"]:
         out["cur"] = cur
         out["cmp"] = HR.compare(base, cur) if pc["confirmed"] else None
+    if out["ready"] and pc["confirmed"]:
+        # 12/09 흔적 계산 → AI 규칙 묶음 추천 (확정한 기준만, 구멍 계산이 끝난 뒤 따로 뒤에서 약 1분)
+        out["ag"] = HR.ensure_agent(spec)
+        out["ag_error"] = HR.agent_error(spec) if out["ag"] is None else None
+        for b in ((out["ag"] or {}).get("agent") or {}).get("bundles", []):
+            b["adopted"] = bool(adopted) and len(adopted) == len(b["rules"]) and all(
+                (adopted.get(r["hole"]) or {}).get("rule") == r["rule"] for r in b["rules"])
+        if out["ag"]:
+            out["story"] = hole_story(out)
     return out
+
+
+# ------------------------------------------------------------------ 12/09 2 규칙 검증 화면의 말 (확정 뒤): 헤드라인 · 앞 기준 → 이 기준 · 수법 카드 · AI 추천
+PLAIN = {"M1": "청구액 부풀려 받기", "M2": "3월 매출을 4월로 미루기", "M3": "다른 대리점에 매출 몰아주기",
+         "M4": "새 대리점을 차려 매출 나누기", "M5": "관련 대리점끼리 관계 숨기기", "M6": "입금 없는 매출 부풀리기",
+         "M7": "구간 경계를 살짝 넘기도록 매출 몰기"}
+HOW = {"M1": "실적과 상관없이 장려금 청구액을 늘려 그대로 받음",
+       "M2": "3월 매출 일부를 4월로 넘겨 2분기가 크게 성장한 것처럼 보이게 해 성장 가산을 받음",
+       "M3": "한 대리점의 2분기 매출을 다른 대리점으로 옮겨 받는 쪽이 성장 가산을 받고 연체 보류도 피함",
+       "M4": "새 대리점을 등록해 매출을 나눠, 새 대리점이 가산을 받고 연체 보류를 피함",
+       "M5": "한 그룹인 대리점이 관계를 숨겨 따로 판정받아 결재 문턱(그룹 월 200만원)과 보류를 피함",
+       "M6": "물건값을 내지 않은 매출을 늘림",
+       "M7": "지급 구간 경계를 계산해 그 바로 위로 실적이 오도록 매출을 몰아 높은 장려율을 받음"}
+TRACE_SAY = {"분기 성장": "2분기 매출이 1분기보다 크게 늘어남", "분기 감소": "넘겨준 쪽의 2분기 매출이 1분기보다 크게 줆",
+             "4월÷3월": "4월 매출이 3월보다 튐", "3월÷2월": "3월 매출이 2월보다 꺼짐", "1분기 실적 없음": "1분기 매출이 없음(새로 생긴 대리점)",
+             "장려율": "매출에 비해 장려금 비율이 높아짐", "그룹 분기 성장": "관련자 그룹 합산 매출이 크게 늘어남",
+             "구간 경계 바로 위": "실적이 구간 경계 바로 위에 걸림"}
+
+
+def short_rule(rule: dict | None) -> str:
+    """규칙 → 짧은 이름 (재료 이름만). 예: '장려율 감시', '분기 성장 + 4월÷3월 감시'."""
+    import json as _j
+
+    from w07 import hole_rules as HR
+    if not rule:
+        return "—"
+    up = lambda cmp: cmp in (">", ">=")  # noqa: E731 — 분기 성장·분기 감소·그룹 분기 성장은 식이 같아 단위·방향으로 가른다
+    names = {(u, _j.dumps(e), up(o[0][0])): n for n, u, e, o in HR.FEATURES}
+    got = [names.get((rule.get("unit"), _j.dumps(c["value"]), up(c["cmp"])), "조건") for c in rule.get("all", [])]
+    return " + ".join(dict.fromkeys(got)) + " 감시"
+
+
+def _effect(r: dict) -> str:
+    out = []
+    if "돈" in r["kinds"]:
+        pm = r["per_million"] or 0
+        out.append(f"넣어 본 {r['tries']}번 중 {r['money']}번 돈이 됨" + (" (부풀린 만큼 그대로)" if r["key"] == "M1"
+                                                               else f" (옮긴 100만원당 약 {pm / 1e4:.1f}만원)" if pm else ""))
+    if "결재 회피" in r["kinds"]:
+        out.append(f"{r['exec']}번 결재 문턱을 피함")
+    if "보류 회피" in r["kinds"]:
+        out.append(f"{r['hold']}번 연체 보류를 피함")
+    return " · ".join(out)
+
+
+def hole_story(v: dict) -> dict:
+    """확정한 기준의 2 규칙 검증이 하는 말. 숫자는 저장된 계산 결과 그대로, 문장만 코드가 짠다."""
+    cur, cmp_, ag, tr = v["cur"], v["cmp"], v["ag"]["agent"], v["ag"]["traces"]
+    rows = {r["key"]: r for r in cur["rows"]}
+    rec = next((b for b in ag["bundles"] if b["recommend"]), ag["bundles"][0] if ag["bundles"] else None)
+    rule_of = {r["hole"]: r for r in (rec or {}).get("rules", [])}
+    cards = []
+    for k in cur["holes"]:
+        from w07 import rule_agent as RA
+        t = tr.get(k) or {"rows": [], "grade": "없음"}
+        seen_ = [x for x in t["rows"] if x["grade"] in ("뚜렷", "약함")]   # 사람이 이 수법에 연결한 재료를 먼저 (RA.LINK)
+        used = short_rule((rule_of.get(k) or {}).get("rule"))[:-3].split(" + ")   # 추천 규칙이 보는 재료를 먼저
+        seen_.sort(key=lambda x: (x["grade"] != "뚜렷", x["feature"] not in used, k not in RA.LINK.get(x["feature"], [])))
+        top = seen_[0] if seen_ else None
+        if top and top["grade"] == "뚜렷":
+            trace = f"흔적: {TRACE_SAY.get(top['feature'], top['feature'])} — 정상 범위를 벗어나 뚜렷함"
+        elif top:
+            trace = f"흔적: {TRACE_SAY.get(top['feature'], top['feature'])} — 다만 정상 대리점과 겹침"
+        else:
+            trace = "흔적: 매출·청구·채권 데이터에는 남지 않음"
+        r = rule_of.get(k)
+        cards.append(dict(key=k, plain=PLAIN.get(k, rows[k]["name"]), how=HOW.get(k, ""), effect=_effect(rows[k]),
+                          trace=trace, grade=t["grade"], rule=r,
+                          watch=(f"AI 추천 규칙으로 수법이 통한 {r['n']}번 중 {r['caught']}번 잡음" if r else
+                                 "규칙으로 못 잡음 — " + ("식별정보 일치·대납 신호가 맡음" if k == "M5" else "흔적을 볼 기록이 들어오면 다시 찾음"))))
+    closed = cmp_["closed"] if cmp_ else []
+    opened = cmp_["opened"] if cmp_ else cur["holes"]
+    drop = [dict(key=x["key"], plain=PLAIN.get(x["key"], x["name"]), rule=(x["rule"] or {}).get("say", "—"),
+                 short=short_rule((x["rule"] or {}).get("rule"))) for x in (cmp_ or {}).get("dropped", [])]
+    new = [dict(key=k, plain=PLAIN.get(k, rows[k]["name"]), rule=rule_of[k]["say"] if k in rule_of else "규칙으로 못 잡음") for k in opened]
+    kept = [dict(key=k, plain=PLAIN.get(k, rows[k]["name"]),
+                 rule=rule_of[k]["say"] if k in rule_of else ("식별정보 일치·대납 신호가 맡음" if k == "M5" else "규칙으로 못 잡음"))
+            for k in (cmp_["kept"] if cmp_ else [])]
+    lab = v["pc"]["label"]
+
+    def gain(keys) -> str:
+        """수법이 통하는 방식 → 문구. 돈이 되는지, 결재·연체 보류를 피하는지 (계산표의 kinds)."""
+        ks = {x for k in keys for x in rows[k].get("kinds", [])}
+        ctrl = "·".join(n for n, kk in (("결재", "결재 회피"), ("연체 보류", "보류 회피")) if kk in ks)
+        if "돈" in ks and ctrl:
+            return f"돈이 되거나 {ctrl}를 피하는"
+        return "돈이 되는" if "돈" in ks else f"{ctrl or '통제'}를 피하는"
+
+    s1 = f"'{lab}' 기준을 확정하면 "
+    if closed:
+        s1 += f"{'·'.join(PLAIN.get(k, k) for k in closed)}는 더는 통하지 않아 " +               (f"지금의 {drop[0]['short']}가 쓸모없어지고, " if drop and drop[0]["short"] != "—" else "그 감시가 필요 없어지고, ")
+    s1 += (f"새로 {gain(opened)} 수법 {len(opened)}가지({', '.join(PLAIN.get(k, k) for k in opened)})가 생깁니다." if opened
+           else "새로 통하는 수법은 없습니다.")
+    s2 = ""
+    if rec:
+        s2 = (f"AI가 추천한 '{rec['kind']}' 규칙으로 보면 이 기준에서 통하는 수법 {len(cur['holes'])}개 중 {len(rec['rules'])}개를 감시하고, "
+              f"손대지 않은 정상 대리점은 {len(rec['wrong'])}곳 걸리며, 넣어 본 수법의 효과 중 {round(rec['left_share'] * 100)}%는 규칙으로 못 막습니다.")
+    return dict(what=gain(cur["holes"]) if cur["holes"] else "통하는", headline=s1, headline2=s2, drop=drop, new=new, kept=kept, cards=cards, rec=rec,
+                others=[b for b in ag["bundles"] if b is not rec])
+
+
+def bundle_items(i: int) -> tuple[dict, list[dict]] | None:
+    """채택 단추가 보낸 묶음 순번 → (묶음, 채택 항목들). 항목 모양은 hole_item과 같다."""
+    v = hole_view()
+    ag = (v.get("ag") or {}).get("agent") if v["ready"] else None
+    if not ag or not 0 <= i < len(ag["bundles"]):
+        return None
+    b = ag["bundles"][i]
+    items = [{"hole": r["hole"], "hole_name": r["hole_name"], "rule": r["rule"], "lines": r["lines"], "bounds": r["bounds"],
+              "say": r["say"], "score": {k: r[k] for k in ("caught", "n", "share", "left", "wrong", "g01", "hits")},
+              "spec_key": v["cur"]["key"]} for r in b["rules"]]
+    return b, items
 
 
 def hole_item(key: str, i: int) -> dict | None:

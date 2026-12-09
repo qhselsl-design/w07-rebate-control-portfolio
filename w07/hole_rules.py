@@ -417,6 +417,61 @@ def _cache_path(spec: dict):
     return config.APP_DIR / "data" / "hole_cache" / f"{spec_key(spec)}.json"
 
 
+# ---------------------------------------------------------------- 12/09 흔적 계산 → AI 규칙 묶음 추천 (2 규칙 검증만 부름)
+
+def agent_summary(spec: dict, d: Optional[dict] = None) -> dict:
+    """확정 정책 하나: 구멍마다 흔적(w07/hole_traces.py) + 성격이 다른 규칙 묶음 3개와 추천(w07/rule_agent.py)."""
+    from . import hole_traces as HT
+    from . import rule_agent as RA
+    ex = Exam(spec, d)
+    tr = HT.traces(ex)
+    return dict(key=spec_key(spec), traces=tr, agent=RA.agent(ex, tr))
+
+
+def _agent_path(spec: dict):
+    from . import config
+    # AI 모드가 다르면 따로 저장 (가짜 모드의 코드 묶음을 gemini 모드에서 다시 쓰지 않게)
+    return config.APP_DIR / "data" / "hole_cache" / f"{spec_key(spec)}-agent-{config.AI_MODE}.json"
+
+
+agent_failed: dict[str, str] = {}
+
+
+def agent_error(spec: dict) -> Optional[str]:
+    return agent_failed.get("agent-" + spec_key(spec))
+
+
+def ensure_agent(spec: dict, wait: bool = False, retry: bool = False) -> Optional[dict]:
+    """저장된 흔적·묶음이 있으면 돌려주고, 없으면 뒤에서 계산을 시작한다(약 1분, AI 차례 포함).
+    앞 계산이 실패했으면 retry일 때만 다시 시작한다."""
+    import threading
+    p = _agent_path(spec)
+    if p.exists():
+        return json.loads(p.read_text(encoding="utf-8"))
+    k = "agent-" + spec_key(spec)
+    if k in agent_failed and not retry:
+        return None
+
+    def work():
+        try:
+            res = agent_summary(spec)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(res, ensure_ascii=False, default=str), encoding="utf-8")
+            agent_failed.pop(k, None)
+        except Exception as e:  # noqa: BLE001 — 화면이 계속 기다리지 않게 실패를 남김 (저장은 안 해서 다시 열면 다시 계산)
+            agent_failed[k] = f"{type(e).__name__}: {e}"
+        finally:
+            _running.discard(k)
+    if wait:
+        _running.add(k)
+        work()
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    if k not in _running:
+        _running.add(k)
+        threading.Thread(target=work, daemon=True).start()
+    return None
+
+
 def cached(spec: dict) -> Optional[dict]:
     p = _cache_path(spec)
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
