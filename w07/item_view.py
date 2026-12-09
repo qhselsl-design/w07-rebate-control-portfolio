@@ -248,7 +248,7 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
             why = ""
             if need_why:
                 why = st.text_input("이 건 사유 (필수 — 이력에 남음)", value=whys.get(rid, ""), key=f"itwhy-{wid}-{rid}",
-                                    placeholder="예: 회수 계획 이미 받음 / 반려 사유 확인 필요")
+                                    placeholder="예: 대표자 확인 완료 / 반려 사유 확인 필요")
 
             def _save():
                 stt["sel"][rid] = pick

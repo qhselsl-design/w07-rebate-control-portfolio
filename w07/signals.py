@@ -248,7 +248,7 @@ def ai_input(facts: dict) -> list[dict]:
 
 FAKE_TASK = {DEPT_SALES: (config.TEAM_SALES_SUPPORT, "지난 회차 반려 사유·결재 근거 확인"),
              DEPT_MASTER: (config.TEAM_SALES_SUPPORT, "관계·정보 변경 사유 소명 확인"),
-             DEPT_AR: (config.TEAM_AR, "회수 계획·상계안 확인"),
+             DEPT_AR: (config.TEAM_AR, "연체 보류 확인"),
              DEPT_ACC: (config.TEAM_SALES_SUPPORT, "다른 대리점 계좌 입금 사유 확인 (소명 질문)"),
              DEPT_IC: (config.TEAM_SALES_SUPPORT, "1~5월 권한 미달 사후검토 진행 확인"),
              DEPT_FLOW: (config.TEAM_SALES_SUPPORT, "기한 지난 업무 확인")}

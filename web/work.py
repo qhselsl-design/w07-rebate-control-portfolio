@@ -749,7 +749,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                     if i_.get("floor") and i_["agency"] not in finds:
                         finds[i_["agency"]] = {"agency": i_["agency"], "kind": i_["kind"], "point": i_["limit_why"],
                                                "evidence": "지급일 기준 90일 초과 예상 (규칙은 오늘 기준이라 아직 걸리지 않음)",
-                                               "check": "채권관리팀 회수 계획 확인 필요"}
+                                               "check": "채권관리팀 연체 보류 확인 필요"}
                 dept_of = {}
                 sg_ = s.one("SELECT facts_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
                 for u_ in (json.loads(sg_["facts_json"]).get("단위", []) if sg_ else []):
