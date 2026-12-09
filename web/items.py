@@ -232,20 +232,55 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
         if st.button("← 건별 목록으로", key=f"itback-{wid}"):
             stt["open"] = None
             raise Rerun
+        # 12/09 애프터안 (docs/화면개선시안_결재묶음_보류5건_20261209.html): 칸 표 대신
+        # 머리 1줄 → 채권 말고 다른 부서 사실(열기) → 이체 때 자동 보류(장려금 큰 순 5곳 + 나머지 펼치기) → 그대로 지급(접기)
+        import re as _re
         tot = sum(int(l["amount"] or 0) for l in bundle)
-        n_dept = sum(1 for l in bundle if dept_of.get(l["agency_id"]))
-        body = "".join(
-            f'<tr><td>{label(l)}</td><td style="text-align:right;white-space:nowrap">{won_fn(l["amount"])}</td>'
-            f'<td>{flags_fn(evals.get(l["rebate_id"], {}).get("flags") or "") or "<span class=w-small>표시 없음</span>"}'
-            + "".join(f' <span class="w-chip w-red">{_e(x)}</span>' for _, x in (ctx.get("settle") or {}).get(l["agency_id"], []))
-            + '</td>'
-            f'<td><span class="w-small">없음</span></td>'
-            f'<td>{"<br>".join(f"<span class=w-small><b>{_e(d)}</b> {_e(t)}</span>" for d, t in dept_of.get(l["agency_id"], [])) or "<span class=w-small>없음</span>"}</td></tr>'
-            for l in bundle)
-        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>묶음 {len(bundle)}건 확인</b>'
-                    f'<span class="w-small">{won_fn(tot)} · AI 확인할 점 없음 · 부서 신호 있는 곳 {n_dept}곳</span></div>'
-                    f'<table class="v-tbl"><tr><th>대리점</th><th style="text-align:right">금액</th><th>시스템 판정</th>'
-                    f'<th>AI 확인할 점</th><th>부서 신호</th></tr>{body}</table></div>')
+        hold_of = ctx.get("hold") or {}
+        held = sorted([l for l in bundle if hold_of.get(l["rebate_id"])], key=lambda l: -int(l["amount"] or 0))
+        pay = [l for l in bundle if not hold_of.get(l["rebate_id"])]
+        AR_DEPT = "채권관리팀"
+        facts = [(l, d, t) for l in bundle for d, t in dept_of.get(l["agency_id"], []) if d != AR_DEPT]
+
+        def ar_nums(aid):
+            t = " ".join(x for d, x in dept_of.get(aid, []) if d == AR_DEPT)
+            a = _re.search(r"지급일 기준 (\d+)일", t)
+            b = _re.search(r"장려금의 ([\d.]+)배", t)
+            return (f"{a.group(1)}일" if a else "-"), (f"{b.group(1)}배" if b else "-")
+
+        def hrow(l):
+            days, times = ar_nums(l["agency_id"])
+            return (f'<tr><td>{label(l)}</td><td style="text-align:right">{won_fn(l["amount"])}</td>'
+                    f'<td style="text-align:right">{days}</td><td style="text-align:right">{times}</td></tr>')
+        hhead = ('<tr><th>대리점</th><th style="text-align:right">장려금 ▼</th><th style="text-align:right">지급일 기준 연체</th>'
+                 '<th style="text-align:right">미회수 ÷ 장려금</th></tr>')
+        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>묶음 {len(bundle)}건 · {won_fn(tot)}</b>'
+                    f'<span class="w-small">AI · 정산 지표 · 부정 진단 모두 해당 없음</span></div></div>')
+        if facts:
+            st.markdown(f'<div class="w-card" style="border-left:4px solid #D97706"><div class="w-card-hd">'
+                        f'<b>한 번 보고 넘어갈 사실 {len(facts)}건</b><span class="w-small">다른 부서만 아는 사실 · 열면 그 건만 건별 화면으로</span></div></div>')
+            for l, d, t in facts:
+                cc = st.columns([5.2, 1.4, 1.0], vertical_alignment="center")
+                cc[0].markdown(f'{label(l)} <span class="w-chip w-yel">{_e(d)}</span> <span class="w-small">{_e(t)}</span>')
+                cc[1].markdown(f'<span class="w-small">{won_fn(l["amount"])}</span>')
+                if cc[2].button("열기", key=f"itbf-{wid}-{l['rebate_id']}-{d}"):
+                    stt["open"] = l["rebate_id"]
+                    raise Rerun
+        if held:
+            top, rest = held[:5], held[5:]
+            st.markdown(
+                f'<div class="w-card"><div><span class="w-chip" style="background:#FFEDD5;color:#9A3412">이체 때 자동 보류 {len(held)}건</span> '
+                f'<b>장려금 {won_fn(sum(int(l["amount"] or 0) for l in held))}</b></div>'
+                f'<div class="w-small">30일 초과 연체 → 승인해도 이체 때 보류(연체액 한도) · 완납하면 다음 정산 때 지급 · 장려금 큰 순</div>'
+                f'<table class="v-tbl" style="margin-top:4px">{hhead}{"".join(hrow(l) for l in top)}</table>'
+                + (f'<details><summary class="w-small">나머지 {len(rest)}곳 더 보기 ▸</summary>'
+                   f'<table class="v-tbl">{"".join(hrow(l) for l in rest)}</table></details>' if rest else "")
+                + '</div>')
+        if pay:
+            st.markdown(f'<div class="w-card"><div><span class="w-chip w-grn">그대로 지급 {len(pay)}건</span> '
+                        f'<b>{won_fn(sum(int(l["amount"] or 0) for l in pay))}</b></div>'
+                        f'<details><summary class="w-small">{len(pay)}곳 보기 ▸</summary><div class="w-small">'
+                        + " · ".join(_e(names.get(l["agency_id"], l["agency_id"])) for l in pay) + '</div></details></div>')
         if st.button(f"묶음 {len(bundle)}건 {SHOW[PASS]}으로 확인 → 목록", key=f"itbok-{wid}", pri=True, wide=True):
             for l in bundle:
                 stt["sel"][l["rebate_id"]] = PASS
