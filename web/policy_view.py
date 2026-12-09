@@ -191,14 +191,34 @@ def criteria_view():
     ctx = dict(top=TOP, subs=SUBS, sub="지급 기준안", stage=STAGE, stages=shell.STAGES, view="policy_criteria", role=r)
     if not policy.available():
         return render_template("policy_criteria.html", missing=True, screen="", **ctx)
-    if "c" not in _DIAG:
+    goals, form = criteria_goals(request.args)
+    cache = _DIAG.setdefault("c", {})                     # 목표마다 한 번 계산 (자료가 바뀌지 않으니 서버가 켜져 있는 동안)
+    key = tuple(sorted(goals.items()))
+    if key not in cache:
         from w07 import criteria_candidates
         d = diag_result()
         cards = {c["코드"]: c for c in d["out"]["카드"]}
-        _DIAG["c"] = criteria_candidates.app_panels(cards, d["panels"])
+        cache[key] = criteria_candidates.app_panels(cards, d["panels"], goals=goals or None)
     from markupsafe import Markup
     from w07 import diag_panels_html
-    return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(_DIAG["c"])), **ctx)
+    return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(cache[key])), goal=form, **ctx)
+
+
+def criteria_goals(src) -> tuple[dict, dict]:
+    """경영진 목표 입력 (12/09): 연 절감 최소(만 원), 20% 넘게 줄어드는 곳 최대(곳), 장려금 합계 감소 최대(%). 빈칸은 목표 없음.
+    돌려줌: (엔진 단위 목표, 화면에 다시 보일 입력 값)."""
+    goals, form = {}, {}
+    for name, key, conv in (("g_save", "연절감", lambda v: round(v * 10000)), ("g_down", "줄어드는곳", lambda v: int(v)),
+                            ("g_cut", "합계감소", lambda v: round(v / 100, 4))):
+        raw = str(src.get(name, "")).replace(",", "").strip()
+        try:
+            v = float(raw)
+        except ValueError:
+            continue
+        if v < 0:
+            continue
+        goals[key], form[name] = conv(v), raw
+    return goals, form
 
 
 @bp.get("/policy")

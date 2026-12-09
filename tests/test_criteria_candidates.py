@@ -99,13 +99,32 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(r["후보"][0]["값"]["몫"], 0.58)
         self.assertEqual(next(z for z in r["rows"] if z["recommend"])["주의"], [])
 
-    def test_end_needs_computed_candidates(self):
+    def test_end_computes_missing_candidates(self):
+        """12/09: 계산 안 해 본 후보로 끝내면 엔진이 끝에서 계산해 검사함(차례를 날리지 않게). 고친 계산 횟수에는 안 듦."""
         a, b = self._cands(0.557), self._cands(0.55)
-        call = _script([dict(생각="계산", 행동="계산", 후보=a), dict(생각="안 해 본 걸로 끝", 행동="끝", 후보=b)]
-                       + [dict(생각="또", 행동="끝", 후보=b)] * (K.MAX_TURNS - 2))
+        call = _script([dict(생각="계산", 행동="계산", 후보=a), dict(생각="안 해 본 걸로 끝", 행동="끝", 후보=b),
+                        dict(생각="고쳐 계산", 행동="계산", 후보=b), dict(생각="끝", 행동="끝", 후보=b)])
         r = K.agent(self.cards, call=call)
-        self.assertEqual(r["source"], "규칙 에이전트(AI 없이)")
-        self.assertIn("계산 안 해 본 후보", r["AI기록"][1]["결과"])
+        self.assertIn("고친 계산이 없음", r["기록"][1]["결과"])
+        self.assertNotIn("계산 안 해 본", r["기록"][1]["결과"])
+        self.assertEqual(r["source"], "AI 에이전트")
+
+    def test_inverse_by_name_and_all_goals(self):
+        """12/09: 역산은 이미 보낸 후보를 이름으로 부를 수 있고, '모두'면 경영진 목표 전부를 한 번에 맞춤. 찾은 안은 계산해 둠."""
+        goals = {"연절감": 80_000_000, "줄어드는곳": 5}
+        c = self._cands(0.557)
+        call = _script([dict(생각="계산", 행동="계산", 후보=c),
+                        dict(생각="이름으로 역산", 행동="역산", 후보이름=c[0]["이름"], 값이름="몫", 목표="모두")])
+        try:
+            K.agent(self.cards, call=call, goals=goals)
+        except IndexError:
+            pass
+        got = call.seen[2]["지금까지"][1]["결과"]["역산"]
+        self.assertEqual(got["목표"], "경영진 목표 모두")
+        x = K.ca.inputs(self.cards)
+        c2 = got.get("이 값으로 계산해 둔 후보")
+        self.assertIsNotNone(c2)
+        self.assertEqual(K.unmet(K.metrics(c2, x), goals), got.get("못맞춘_목표", []))
 
     def test_calc_budget_and_bad_values(self):
         c = self._cands(0.557)
@@ -202,6 +221,47 @@ class AgentLoopTest(unittest.TestCase):
         self.assertIn("현행 유지", tbl["행"][0][0])
         self.assertIn("20% 넘게 줄어드는 곳", tbl["열"])
         self.assertIn("곳 /", tbl["행"][1][-2])
+
+    def test_inverse_and_sensitivity_tools(self):
+        """12/09: 역산 = 값을 범위 안에서 훑어 목표를 맞추는 값, 민감도 = 값마다 낮게·높게. 숫자는 엔진."""
+        x, c = K.ca.inputs(self.cards), self.tpl[0]
+        o = K.inverse(c, "몫", "연절감", 100_000_000, x)
+        self.assertIn("맞는_값", o)
+        m = K.metrics(K._with(c, "몫", o["지금_값에서_가장_가까운_맞는_값"]), x)
+        self.assertGreaterEqual(m["annual_saving"], 100_000_000)
+        far = K.inverse(c, "가산율", "연절감", 300_000_000, x)
+        self.assertIn("못맞춤", far)
+        self.assertIn("오류", K.inverse(c, "정률", "연절감", 1, x))              # 이익 연동 후보엔 정률 없음
+        sv = K.sensitivity(c, x)
+        self.assertEqual(sv["값별"][0]["값이름"], "몫")                          # 몫이 가장 크게 흔듦
+        self.assertEqual(sv["값별"][-1]["값이름"], "보류 일수")                    # 보류는 절감을 안 바꿈
+        self.assertTrue(all(0.40 <= r[k]["값"] <= 0.65 for r in sv["값별"] if r["값이름"] == "몫" for k in ("낮게", "높게") if k in r))
+
+    def test_agent_uses_tools_and_goals(self):
+        """12/09: 에이전트가 역산·민감도를 부르고, 경영진 목표를 못 맞춘 추천은 맞춘 안이 있으면 돌려보냄."""
+        goals = {"연절감": 100_000_000}
+        lo = self._cands(0.557)                                  # 기본안: 연 절감 약 6천만 → 목표 못 맞춤
+        hi = copy.deepcopy(lo); hi[0]["값"]["몫"] = 0.47             # 몫 47% → 1억 넘게 아낌 (나.와도 결과가 다름)
+        call = _script([dict(생각="역산", 행동="역산", 후보=lo[:1], 값이름="몫", 목표="연절감", 목표값=100_000_000),
+                        dict(생각="민감도", 행동="민감도", 후보=lo[:1]),
+                        dict(생각="계산", 행동="계산", 후보=lo), dict(생각="고쳐 계산", 행동="계산", 후보=hi),
+                        dict(생각="목표 못 맞춘 채 끝", 행동="끝", 후보=lo), dict(생각="맞춘 안으로 끝", 행동="끝", 후보=hi)])
+        r = K.agent(self.cards, call=call, goals=goals)
+        self.assertIn("연 절감 최소", json.dumps(call.seen[0], ensure_ascii=False))
+        self.assertIn("역산 몫", r["기록"][0]["결과"])
+        self.assertIn("맞는_값", json.dumps(call.seen[1]["지금까지"][0]["결과"], ensure_ascii=False))
+        self.assertIn("민감도 몫", r["기록"][1]["결과"])
+        self.assertIn("경영진 목표", r["기록"][4]["결과"])
+        self.assertEqual(r["source"], "AI 에이전트")
+        self.assertEqual(r["후보"][0]["값"]["몫"], 0.47)
+
+    def test_rule_agent_meets_goal(self):
+        r = K.run(self.cards, goals={"연절감": 100_000_000})
+        rec = next(z for z in r["결과"] if z.get("recommend"))
+        self.assertGreaterEqual(rec["annual_saving"], 100_000_000)
+        ps = K.panels(r)
+        self.assertIn("경영진 목표", ps[2]["표"]["열"])
+        self.assertTrue(any("모두 맞춤" in h for h in ps[2]["핵심"]))
 
     def test_rule_agent_and_screen(self):
         r = K.run(self.cards)
