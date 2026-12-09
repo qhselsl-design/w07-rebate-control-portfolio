@@ -581,11 +581,45 @@ def nf(_):
     return "찾을 수 없습니다. 주소를 확인해 주세요.", 404
 
 
+# 화면 개발 모드 (W07_DEV=1, 12/09) — web/devmode.py. 시연(시연시작.bat)은 이 값을 안 켜므로 그대로.
+from . import devmode  # noqa: E402
+
+DEV = devmode.DEV
+_DEV_JS = ("<script>(function(){var b=null;function t(){fetch('/__dev/boot',{cache:'no-store'}).then(function(r){return r.text()})"
+           ".then(function(v){if(b===null)b=v;else if(v!==b){location.reload();return}setTimeout(t,500)})"
+           ".catch(function(){setTimeout(t,500)})}t()})();</script>")
+
+if DEV:
+    import logging
+    app.config["TEMPLATES_AUTO_RELOAD"] = True
+    logging.getLogger("werkzeug").addFilter(lambda r: "/__dev/boot" not in r.getMessage())  # 0.5초마다 묻는 줄은 로그에서 숨김
+
+    @app.get("/__dev/boot")
+    def _dev_boot():
+        return Response(devmode.token, mimetype="text/plain")
+
+    @app.after_request
+    def _dev_inject(resp):
+        if resp.mimetype == "text/html" and not resp.direct_passthrough:
+            body = resp.get_data(as_text=True)
+            if "</body>" in body:
+                resp.set_data(body.replace("</body>", _DEV_JS + "</body>", 1))
+        return resp
+
+
 def main():
     port = int(os.environ.get("W07_PORT", "8507"))
-    state.store()
-    print(f"W07 화면: http://localhost:{port}", flush=True)
-    app.run(host="127.0.0.1", port=port, debug=False, threaded=False)
+    if not DEV:  # 개발 모드는 서버가 다른 스레드에서 돌아 DB 연결을 첫 요청 때 연다 (SQLite는 만든 스레드에서만 씀)
+        state.store()
+    print(f"W07 화면: http://localhost:{port}{' (개발 모드: 저장하면 자동 새로고침)' if DEV else ''}", flush=True)
+    if DEV:
+        if os.environ.get("WERKZEUG_RUN_MAIN") == "true":  # 다시 켜지는 쪽(실제 서버)에서만 화면 파일을 지켜봄
+            devmode.start_watch()
+        skip = [str(f) for f in devmode.screen_files()]
+        app.run(host="127.0.0.1", port=port, debug=False, threaded=False, use_reloader=True,
+                extra_files=devmode.restart_files(), exclude_patterns=skip)
+    else:
+        app.run(host="127.0.0.1", port=port, debug=False, threaded=False)
 
 
 if __name__ == "__main__":

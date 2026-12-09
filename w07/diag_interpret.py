@@ -237,7 +237,83 @@ def read_panels(ps: list[dict]) -> dict:
     if reads is None:
         reads = [dict(번호=x["번호"], 해석=READ_RULES[x["번호"]][0], 대응=READ_RULES[x["번호"]][1]) for x in inp if x["번호"] in READ_RULES]
         source = "규칙 문장(AI 없이)"
-    return dict(reads={r["번호"]: (r["해석"], r["대응"]) for r in reads}, source=source, note=note, check=check_reads(reads, inp))
+    rd = {r["번호"]: (r["해석"], r["대응"]) for r in reads}
+    return dict(reads=rd, short=short_reads(rd, ps), source=source, note=note, check=check_reads(reads, inp))
+
+
+# 카드용 요약 (사용자 12/09: 두 줄로 자르지 말고 요약해서). 원래 해석·대응은 그대로 두고 짧은 판을 따로 만든다.
+SHORT_PROMPT = "s2-20261209"
+SHORT_MAX = 32   # 카드 한 줄 반 정도 (4열 카드에서 1~2줄)
+SHORT_SYSTEM = f"""당신은 경영진용 화면의 카드 문구를 줄이는 편집자입니다. 받은 판마다 '해석'과 '대응' 문장을 각각 {SHORT_MAX}자 이내로 줄입니다.
+줄이는 방법 (추출 요약):
+- 원래 문장의 낱말을 골라 이어 붙입니다. 원래 문장에 없는 낱말로 바꿔 말하지 않습니다. 주어와 대상을 바꾸지 않습니다.
+- 해석: 이유(앞 절)는 빼고 결론(뒷 절)을 남깁니다. 결론을 이해하는 데 꼭 필요한 숫자 하나는 남겨도 됩니다.
+- 대응: '무엇을 어떻게'만 남기고 "~하는 것을 추천합니다"는 "~ 추천", "~할 것을 추천합니다"는 "~ 추천"으로 줄입니다.
+- 끝은 명사형(~함, ~없음, ~추천, ~확인)으로 맺습니다. 문법이 맞는 완결된 구절이어야 합니다.
+- 등급의 말투를 지킵니다: '가설'은 "~수 있음", '판단 보류'는 결론 없이 대응에 '확인'을 넣습니다.
+예) 원문 해석 "반품률이 다른 곳보다 높지만 표본이 작아 품질 문제가 있다고 아직 단정할 수 없습니다."
+    → "표본이 작아 품질 문제는 아직 단정할 수 없음"
+    원문 대응 "반품 사유를 제품별로 나눠 다시 확인하는 것을 추천합니다." → "반품 사유를 제품별로 다시 확인 추천"
+답: {{"short": [{{"번호": 판 번호, "해석": "...", "대응": "..."}}]}} — 받은 판마다 하나씩."""
+SHORT_SCHEMA = {"type": "object", "properties": {"short": {"type": "array", "items": {"type": "object", "properties": {
+    "번호": {"type": "integer"}, "해석": {"type": "string"}, "대응": {"type": "string"}}, "required": ["번호", "해석", "대응"]}}},
+    "required": ["short"]}
+
+
+def _short_ok(sh: dict, full: tuple, grade: str) -> bool:
+    """요약 한 판 검증: 길이, 원래 문장에 없는 숫자, 금지 낱말, 판단 보류면 대응에 '확인'."""
+    a, b = sh.get("해석", ""), sh.get("대응", "")
+    if not a or not b or len(a) > SHORT_MAX + 6 or len(b) > SHORT_MAX + 6:
+        return False
+    known = {n.lstrip("+-−") for n in _NUM.findall(" ".join(full))}
+    if any(n.lstrip("+-−") not in known and not re.fullmatch(r"G-0?1|\d", n) for n in _NUM.findall(f"{a} {b}")):
+        return False
+    if any(w in f"{a} {b}" for w in BANNED):
+        return False
+    for short, src in ((a, full[0]), (b, full[1])):     # 원문 낱말로 줄였는지 (글자 두 개 묶음이 원문에 60% 이상)
+        bg = [short[i:i + 2] for i in range(len(short) - 1) if " " not in short[i:i + 2]]
+        if bg and sum(x in src for x in bg) / len(bg) < 0.6:
+            return False
+    return grade in GRADE_OK or "확인" in b
+
+
+def short_reads(reads: dict, ps: list[dict]) -> dict:
+    """카드용 요약 {번호: (해석, 대응)}. AI를 못 부르거나 검증에 떨어진 판은 원래 문장 그대로 (화면이 두 줄로 줄여 보임)."""
+    grade = {p["번호"]: (p.get("요약") or {}).get("등급", "") for p in ps}
+    inp = [dict(번호=n, 등급=grade.get(n, ""), 해석=a, 대응=b) for n, (a, b) in sorted(reads.items())]
+    out = dict(reads)
+    if config.AI_MODE != "gemini" or not inp:
+        return out
+    model = f"Gemini {config.GEMINI_MODEL}"
+    key = verify.cache_key("진단 판 해석 요약", dict(판=inp, _prompt=SHORT_PROMPT), model)
+    path = config.AI_CACHE_DIR / f"{key}.json"
+    good: dict = {}
+    if path.exists():
+        for sh in json.loads(path.read_text(encoding="utf-8")).get("answer", {}).get("short", []):
+            good[int(sh["번호"])] = sh
+    fresh = False
+    for _ in range(2):                                   # 검증에 떨어진 판만 한 번 더 묻는다
+        ask = [x for x in inp if x["번호"] not in good]
+        if not ask:
+            break
+        try:
+            ai.clear_pause()
+            got = ai._call(SHORT_SYSTEM, json.dumps({"판": ask}, ensure_ascii=False), SHORT_SCHEMA)
+        except Exception:  # noqa: BLE001 — 실패하면 원래 문장
+            break
+        for sh in got.get("short", []):
+            n = int(sh.get("번호", -1))
+            if n in reads and n not in good and _short_ok(sh, reads[n], grade.get(n, "")):
+                good[n] = dict(번호=n, 해석=str(sh["해석"]).strip(), 대응=str(sh["대응"]).strip())
+                fresh = True
+    for n, sh in good.items():
+        if n in reads:
+            out[n] = (sh["해석"], sh["대응"])
+    if fresh:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"kind": "진단 판 해석 요약", "model": model, "prompt": SHORT_PROMPT,
+                                    "answer": {"short": [good[n] for n in sorted(good)]}}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return out
 
 
 def write(out: Optional[dict] = None) -> dict:

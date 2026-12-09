@@ -196,12 +196,18 @@ _DIAG: dict = {}  # 진단 결과 (자료가 바뀌지 않으니 서버가 켜�
 def diag_result() -> dict:
     if "r" in _DIAG:
         return _DIAG["r"]
+    from . import devmode
+    r = devmode.load("diag")  # 화면 개발 모드: 엔진·원본이 그대로면 저장한 결과 (서버를 다시 켜도 다시 계산 안 함)
+    if r is not None:
+        _DIAG["r"] = r
+        return r
     from w07 import diag_run
     r = diag_run.compute()
     # AI 호출이 실패해 규칙 문장으로 대신한 결과는 남기지 않는다 → 새로고침하면 다시 시도 (12/08).
     # 성공한 답은 data/ai_cache에 저장되므로 다음 계산 때는 호출 없이 나온다.
     if "호출 실패" not in r["interp"]["note"] and "호출 실패" not in r["reads"]["note"]:
         _DIAG["r"] = r
+        devmode.save("diag", r)
     return r
 
 

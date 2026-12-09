@@ -40,12 +40,16 @@ tr.sum td{font-weight:500}
 .bar{height:8px;border-radius:4px;background:var(--bg-neutral);position:relative}
 .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:#888780}
 .bar i.hot{background:#D85A30}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:10px}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:10px}
+@media (max-width:900px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .cd{border:0.5px solid var(--border);border-radius:10px;padding:12px 14px;background:var(--surface-2);display:flex;flex-direction:column}
 .cd.red{border-left:4px solid #DC2626}
 .cd h4{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--text-secondary);display:flex;justify-content:space-between;gap:6px;align-items:flex-start}
 .big{font-size:15px;font-weight:700;line-height:1.4;color:var(--text-primary)}
 .nt{font-size:12px;color:var(--text-secondary);margin-top:6px;line-height:1.55;flex:1}
+.nt .ln{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.nt .ln+.ln{margin-top:4px}
+.pd table:not(.wrap) th,.pd table:not(.wrap) td{white-space:nowrap}
 .dt{margin-top:10px;align-self:flex-start;font-size:12px;padding:4px 12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-neutral);color:var(--text-primary);cursor:pointer}
 .dt[aria-expanded="true"]{background:#2563EB;color:#fff;border-color:#2563EB}
 .sec{font-size:15px;font-weight:700;margin:18px 0 4px}
@@ -90,15 +94,63 @@ def _e(x) -> str:
     return html.escape(short(x))
 
 
+# 사용자 12/09: 세부 표 컬럼·줄 이름을 짧게, 한 줄로. 원래 이름은 마우스를 올리면 보임.
+LABELS = {
+    "장려율 중앙(2026H1)": "장려율 중앙", "30일 넘은 연체 있는 곳": "30일+ 연체 곳",
+    "묶음 (취급 제품 주문, 2024H2 = 100)": "묶음 (24H2=100)", "주문 금액 2026H1": "주문액", "전년비 2026H1": "전년비",
+    "시장 (외부 제품군 × 대리점 구성, 연)": "시장 (연)", "대리점 전체 (50곳)": "대리점 전체",
+    "월 (2026)": "2026년", "장려금 기준 매출 실적 (대상 전체, G-01 포함 40곳 — 비대상은 실적 없음)": "실적 (대상 40곳)",
+    "장려금 기준 매출 실적 2026H1": "실적", "매출총이익률 (직거래 단가 기준)": "매출총이익률", "단가 할인 (주문 비중 가중)": "단가 할인",
+    "할인 반영 매출총이익률": "할인 후 이익률", "장려금 ÷ 매출": "장려금÷매출", "실질 공헌이익률 (판관비 전)": "공헌이익률",
+    "실질 공헌이익 (판관비 전)": "공헌이익", "대상 전체(G-01 포함)": "대상 전체",
+    "판관비 가정 (대리점에 드는 회사 비용)": "대리점 판관비", "A. 대리점 판관비 0.0% (판관비는 직거래에만)": "A. 0%",
+    "B. 대리점 판관비 3.5% (직거래의 1/4)": "B. 3.5% (직거래 1/4)", "C. 대리점 판관비 7.0% (직거래의 절반)": "C. 7.0% (직거래 1/2)",
+    "D. 대리점 판관비 14.0% (직거래와 같은 비율)": "D. 14.0% (직거래와 같음)", "손익이 0이 되는 대리점 판관비 (매출 대비)": "손익 0 판관비",
+    "매출총이익률 (대리점 구성, 직거래 단가)": "매출총이익률",
+    "주문 전년비 2026H1 (합계)": "주문 전년비 (합계)", "주문 단가 (직거래 대비, 월 중앙 — 채널 단위라 대상 칸은 G-01 포함 40곳)": "주문 단가 (직거래 대비)",
+    "매출총이익률 (직거래 단가 기준, 추정)": "매출총이익률 (추정)", "30일 넘은 연체 ÷ 청구액 (금액)": "30일+ 연체율",
+    "계절 (2~3월 저점)": "계절성", "곳 수 (주문 있는 곳)": "곳 수 (주문)", "장려율 (장려금 ÷ 실적)": "장려율",
+    "실질 공헌이익률 (판관비 전, 판 3)": "공헌이익률", "30일 넘은 연체 ÷ 청구액 (곳별 중앙)": "30일+ 연체율 (중앙)",
+    "장려율 구간": "구간", "실적 2026H1": "실적", "주문 전년비 중앙": "주문 전년비",
+    "실적 2분기÷1분기 중앙": "2분기÷1분기", "장려금 ÷ 매출총이익": "장려금÷매출총이익",
+    "시험": "검정", "장려율 높은 1/3 − 낮은 1/3 (주문 전년비 중앙 차; T4-6은 절반끼리 비교)": "장려율 상위⅓−하위⅓ 주문 전년비",
+    "장려율(그달) ↔ 다음 달 실적 증감 상관": "장려율 ↔ 다음 달 실적 증감",
+    "장려율 구간 2026H1 (0.5%p 폭)": "장려율 구간", "평균과 거리 (표준편차)": "평균과 거리(σ)",
+    "장려금 ÷ 매출총이익 (묶음 합계)": "장려금÷매출총이익", "몰림 (T4-4, 장려금 많은 순)": "장려금 많은 순",
+    "같은 곳들의 실적 몫": "실적 몫", "곳 수 비율": "곳 수 몫",
+    "대리점 주문 비중": "주문 비중", "외부 시장 성장 (연)": "시장 성장(연)", "주원료 값": "원료 통화",
+    "매출총이익률 2024H1 → 2026H1": "매출총이익률 24H1→26H1", "대리점 구성 전체": "전체", "달러 (환율 영향 받음)": "달러 (환율 영향)",
+    "대리점 구성 매출총이익률": "매출총이익률", "장려금 ÷ 매출총이익 (G-01 포함)": "장려금÷매출총이익",
+}
+_LABEL_RE = ((re.compile(r"^(.+) 실질 공헌이익률$"), r"\1"),
+             (re.compile(r"^장려금 ÷ 매출총이익 \(장려율 (.+) 고정 계산\)$"), r"장려금÷매출총이익 (장려율 \1 고정)"))
+
+
+def _label(c) -> str:
+    s = str(c)
+    if s in LABELS:
+        return LABELS[s]
+    for rx, to in _LABEL_RE:
+        if rx.match(s):
+            return rx.sub(to, s)
+    return s
+
+
+def _cell(tag: str, c, style: str = "") -> str:
+    lb = _label(c)
+    tip = f' title="{_e(c)}"' if lb != str(c) else ""
+    return f"<{tag}{style}{tip}>{_e(lb)}</{tag}>"
+
+
 def _table(t: Optional[dict], first_w: str = "", mark_g01: bool = True) -> str:
     if not t:
         return ""
-    head = "".join(f'<th{f" style={chr(34)}width:{first_w}{chr(34)}" if i == 0 and first_w else ""}>{_e(c)}</th>' for i, c in enumerate(t["열"]))
+    head = "".join(_cell("th", c, f' style="width:{first_w}"' if i == 0 and first_w else "") for i, c in enumerate(t["열"]))
     rows = []
     for r in t["행"]:
         cls = "g01" if mark_g01 and any(str(c) == "G-01" for c in r[:3]) else ("sum" if "손익이 0" in str(r[0]) else "")
-        rows.append(f'<tr class="{cls}">' + "".join(f"<td>{_e(c)}</td>" for c in r) + "</tr>")
-    wrap = any(len(str(c)) > 40 for r in t["행"] for c in r)      # 긴 문장 칸이 있으면 줄바꿈 (지급기준 판)
+        rows.append(f'<tr class="{cls}">' + "".join(_cell("td", c) for c in r) + "</tr>")
+    wrap = any(len(_label(c)) > 40 for r in t["행"] for c in r)      # 긴 문장 칸이 있으면 줄바꿈 (지급기준 판)
     return f'<div class="tw"><table{" class=" + chr(34) + "wrap" + chr(34) if wrap else ""}><tr>{head}</tr>{"".join(rows)}</table></div>'
 
 
@@ -229,22 +281,23 @@ function go(){draw(document);var h=location.hash.slice(1),b=h&&document.querySel
 
 def cards_html(ps: list[dict], reads: Optional[dict] = None) -> str:
     """진단 요약 = 판마다 카드 (사용자 12/08: 정책 선택 진단 카드처럼 제목 + 굵은 한 줄, '세부 확인'을 누르면 그 판이 열림)."""
-    rd = (reads or {}).get("reads", {})
+    rd = (reads or {}).get("short") or (reads or {}).get("reads", {})   # 사용자 12/09: 카드에는 요약 (원문은 마우스를 올리면)
+    full = (reads or {}).get("reads", {})
     cs = []
     for p in ps:
         s = p.get("요약")
         if not s:
             continue
         n = p["번호"]
-        ai = (f'<b>AI 해석</b> {_e(rd[n][0])} <b>대응</b> {_e(rd[n][1])}' if n in rd else f"분석 결과: {_e(s['글'])}")
+        ai = (f'<div class="ln" title="{_e(full.get(n, rd[n])[0])}"><b>AI 해석</b> {_e(rd[n][0])}</div>'
+              f'<div class="ln" title="{_e(full.get(n, rd[n])[1])}"><b>대응</b> {_e(rd[n][1])}</div>'
+              if n in rd else f'<div class="ln" title="{_e(s["글"])}">분석 결과: {_e(s["글"])}</div>')   # 사용자 12/09: 해석·대응 줄 나눔, 각 최대 2줄
         cs.append(f'<div class="cd{" red" if n in KEY_PANELS or "G-01" in s.get("굵게", "") else ""}"><h4><span>{n} {html.escape(p["제목"])}</span>'
                   f'<span class="pill {GRADE_CLS.get(s["등급"], "ho")}">{html.escape(s["등급"])}</span></h4>'
                   f'<div class="big">{_e(s.get("굵게") or s["글"])}</div><div class="nt">{ai}</div>'
                   f'<button type="button" class="dt" aria-expanded="false" aria-controls="dp-{n}">세부 확인 ▾</button></div>')
-    src = f' · AI 해석 작성: {html.escape(reads["source"])}{" (" + html.escape(reads["note"]) + ")" if reads.get("note") else ""}' if reads else ""
     return (f'<div class="sec">진단 요약</div><div class="q">판마다 분석 결과(굵은 줄)와 AI 해석·대응. 확정은 근거가 확실한 것, 가설·판단 보류는 더 확인이 필요한 것 · '
-            f'\'세부 확인\'을 누르면 그 판의 표·그래프가 열림</div><div class="cards">{"".join(cs)}</div>'
-            f'<div class="wn">AI는 추천, 결정은 권한 있는 사람(M1~M4) · 정황은 부정 판단 아님(M6){src}</div>')
+            f'\'세부 확인\'을 누르면 그 판의 표·그래프가 열림</div><div class="cards">{"".join(cs)}</div>')   # 사용자 12/09: 원칙·작성 AI 줄 뺌
 
 
 def body(ps: list[dict], interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:

@@ -51,6 +51,16 @@
       ],
       "port": 8508,
       "autoPort": false
+    },
+    {
+      "name": "w07-web-dev",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set W07_PORT=8510&& set W07_DEV=1&& python -X utf8 -m web.server"
+      ],
+      "port": 8510,
+      "autoPort": false
     }
   ]
 }
