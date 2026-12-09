@@ -23,8 +23,7 @@ TOP = ["업무 요약", "결재", "소명", "정보변경", "채권 검토", "�
 # 위쪽 메뉴 → (하위 화면 이름, 주소). 하위 화면이 하나면 띠를 그리지 않는다 (app.py SUBS / TOP_PAGE)
 SUBS = {"업무 요약": [("오늘 업무", "/"), ("적재·판정", "/intake")],
         "소명": [("소명 요청", "/inquiries"), ("소명 회신", "/inquiries/reply"), ("소명 완료", "/inquiries/done")],
-        "이력": [("이력", "/history"), ("장려금 조회", "/history/claims"), ("거래처 증감표", "/history/rollforward"),
-                 ("원천 데이터", "/history/raw")]}
+        "이력": [("이력", "/history"), ("장려금 조회", "/history/claims"), ("거래처 증감표", "/history/rollforward")]}
 TOP_URL = {"업무 요약": "/", "결재": "/t/결재", "소명": "/inquiries", "정보변경": "/fix", "채권 검토": "/t/채권 검토",
            "사후검토": "/t/사후검토", "지급": "/pay", "이력": "/history",
            "장려금 정책": "/policy"}
@@ -59,7 +58,7 @@ SCENES = [
 SCENE_TEXT = {n: t for n, t, _ in SCENES}
 SCENE_NAV = {n: v for n, _, v in SCENES}
 # app.py PAGES 번호(1부터) → 주소
-PAGE_URL = {1: "/", 3: "/inquiries/reply", 4: "/history/claims", 5: "/history", 6: "/history/raw", 7: "/pay", 8: "/intake",
+PAGE_URL = {1: "/", 3: "/inquiries/reply", 4: "/history/claims", 5: "/history", 7: "/pay", 8: "/intake",
             9: "/history/rollforward", 10: "/fix", 11: "/inquiries/done"}
 
 

@@ -17,6 +17,7 @@ from collections import defaultdict
 from datetime import date
 
 MONTHS = ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"]
+SHOW_FIRST = 10  # 거래처 증감표: 처음엔 정렬 순서대로 이만큼만 · 나머지는 '더보기' (12/09)
 COLS = ["장려금 기초", "장려금 증가", "장려금 감소(지급)", "장려금 감소(상계)", "장려금 감소(반려)", "장려금 기말",
         "채권 기초(상한)", "채권 증가(청구)", "채권 감소(날짜 있음)", "채권 감소(상계)", "채권 기말(상한)", "회수(시점 미상) 누계",
         "채권 기말(하한)"]
@@ -241,11 +242,6 @@ def render(st, s, ds, names: dict, glabel) -> None:
            "장려금 대비 채권 큰 순": lambda r: -(r["채권 기말(하한)"] / r["장려금 증가"] if r["장려금 증가"] else 0),
            "거래처 순": lambda r: r["단위"]}[order]
     tops.sort(key=key)
-    shown = []
-    for r in tops:
-        shown.append(r)
-        if members and r["단위"] in groups:
-            shown += [x for x in rows if x["구성원"] and x["단위"] in groups[r["단위"]]]
     total = {k: sum(r[k] for r in rows if not r["구성원"]) for k in COLS}
     ties = tie_out(rows, ds.rebates, ds.receivables, month)
 
@@ -266,7 +262,14 @@ def render(st, s, ds, names: dict, glabel) -> None:
                 unsafe_allow_html=True)
     ar_cols = ([(h_.replace("(하한)", "").replace("(상한)", ""), k_) for h_, k_ in AR if k_ != "채권 기말(상한)"]
                if month > MONTHS[-1] else AR)  # 12/01 7월부터는 상한 = 하한 → 기말 한 칸
-    left, right = st.columns(2)
+    tbl_box = st.container()  # 표 자리 · '더보기'는 그 아래에 두고, 누른 값을 읽은 뒤 표를 채움
+    more = len(tops) > SHOW_FIRST and st.toggle(f"더보기 — 나머지 {len(tops) - SHOW_FIRST}곳도 펼치기", value=False, key="rf-more")
+    shown = []
+    for r in (tops if more else tops[:SHOW_FIRST]):  # 12/09 정렬 순서대로 앞 몇 곳만 · 합계 줄은 전체 그대로
+        shown.append(r)
+        if members and r["단위"] in groups:
+            shown += [x for x in rows if x["구성원"] and x["단위"] in groups[r["단위"]]]
+    left, right = tbl_box.columns(2)
     left.markdown(_html(shown, REB, label, "장려금 (미지급 잔액)", "감소 반려는 결재 회차(귀속 다음 달)에 반영 [가정]",
                         total, "장려금 기말"), unsafe_allow_html=True)
     right.markdown(_html(shown, ar_cols, label, "채권 (매출채권 잔액)", "감소 회수 = 입금일 있는 회수만 · 나머지는 시점 미상",

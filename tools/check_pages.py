@@ -18,7 +18,7 @@ sys.path.insert(0, str(APP))
 from web.server import app  # noqa: E402
 
 PAGES = ["/", "/intake", "/inquiries", "/inquiries/reply", "/inquiries/done", "/fix", "/pay",
-         "/history", "/history/claims", "/history/rollforward", "/history/raw",
+         "/history", "/history/claims", "/history/rollforward",
          "/t/결재", "/t/채권 검토", "/t/사후검토", "/policy", "/diag", "/rules"]
 CASES = [(u, "영업지원팀") for u in PAGES] + [
     ("/work/PR-0001", "영업지원팀"), ("/work/CO-0001", "채권관리팀"), ("/work/AP-0001", "영업지원팀"),

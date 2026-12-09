@@ -19,7 +19,8 @@ def header_html(title: str, tiles: list[tuple[str, str, str]], crumb: str = "결
                 box: str = "결재 요약", note: str = "") -> str:
     """결재 화면 머리 (시연 영상 04·07): 경로 + 제목 + 단계(앞 단계 ✓, 마지막이 지금) + 요약 3칸."""
     parts = [f'<span class="on">✓ {_e(x)}</span><span class="ln"></span>' for x in steps[:-1]]
-    steps_h = f'<div class="w-steps">{"".join(parts)}<span class="cur">{len(steps)} {_e(steps[-1])}</span></div>'
+    steps_h = (f'<div class="w-steps">{"".join(parts)}<span class="cur">{len(steps)} {_e(steps[-1])}</span></div>'
+               if steps else "")
     th = "".join(f'<div class="w-tile"><div class="w-small">{_e(a)}</div><div class="w-tnum">{_e(str(b))}</div>'
                  f'<div class="w-small">{_e(str(x))}</div></div>' for a, b, x in tiles)
     return ((f'<div class="v-crumb">{_e(crumb)}</div>' if crumb else "")
@@ -549,28 +550,34 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
              ("회차 제외", f"{len(out)}건", _won(out) + " · 확인 끝나면 다음 회차")]
     body = "".join(f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{b}</div><div class="w-small">{x}</div></div>'
                    for a, b, x in tiles)
-    st.markdown('<div class="v-crumb">지급 › 이체 결과</div><div class="w-head"><div class="w-title">지급 회차 이체 결과</div></div>'
+    st.markdown('<div class="w-head"><div class="w-title">지급 회차 이체 결과</div></div>'  # 12/09 경로는 위쪽 메뉴와 겹쳐 뺌
                 f'<div class="w-card"><div class="w-card-hd"><b>지급 회차 요약</b></div><div class="w-tiles">{body}</div></div>',
                 unsafe_allow_html=True)
     cnt = {k: sum(1 for c in cl if c["status"] in sts) for k, sts in PAY_STEPS}
     steps = "".join(f'<div class="p-step{" on" if cnt[k] else ""}"><div class="p-dot">{"✓" if cnt[k] else i + 1}</div>'
                     f'<div><b>{k}</b></div><div class="w-small">{cnt[k]}건</div></div>' for i, (k, _) in enumerate(PAY_STEPS))
-    st.markdown('<div class="w-card"><div class="w-card-hd"><b>진행 단계</b> <span class="w-small">승인 → 조건 확인 → 지급예정 → 송금 → 완료</span></div>'
-                f'<div class="p-steps">{steps}</div></div>', unsafe_allow_html=True)
+    st.markdown('<div class="w-card"><details><summary><b>진행 단계</b> <span class="w-small">'  # 12/09 요약 칸과 겹쳐 접어 둠
+                + " → ".join(f"{k} {cnt[k]}" for k, _ in PAY_STEPS) + ' ▸</span></summary>'
+                f'<div class="p-steps" style="margin-top:10px">{steps}</div></details></div>', unsafe_allow_html=True)
     if pay:
         def chip(stt):
             col = "grn" if stt == "지급완료" else "red" if stt == "지급실패" else "blu"
             return f'<span class="w-chip w-{col}">{_e(stt)}</span>'
-        rows = "".join(f'<tr><td>{_e(names.get(c["agency_id"], c["agency_id"]))} '
-                       f'<span class="w-small">{c["agency_id"].replace("-", "‑")}</span></td>'  # ‑: 번호가 상호로 다시 바뀌지 않게
-                       f'<td style="text-align:right">{int(c["amount"] or 0):,}</td>'
-                       f'<td style="text-align:right">{(int(c["amount"] or 0) - sent[c["rebate_id"]]):,}</td>'
-                       f'<td style="text-align:right"><b>{sent[c["rebate_id"]]:,}</b></td><td>{chip(c["status"])}</td></tr>' for c in pay)
-        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>이체 목록</b> <span class="w-small">{len(pay)}건 · '
-                    f'송금 = 장려금 − 보류(약정일 지나 {config.HOLD_DAYS}일 초과 연체, 연체액 한도) + 완납 시 지난 보류 해제 · 상계 없음 · 원</span></div>'
-                    f'<table class="g-tbl"><tr><th>대리점</th><th style="text-align:right">장려금</th><th style="text-align:right">보류(−)·해제(+)</th>'
-                    f'<th style="text-align:right">송금</th><th>상태</th></tr>{rows}</table></div>',
-                    unsafe_allow_html=True)
+        def rows(xs):
+            return "".join(f'<tr><td>{_e(names.get(c["agency_id"], c["agency_id"]))} '
+                           f'<span class="w-small">{c["agency_id"].replace("-", "‑")}</span></td>'  # ‑: 번호가 상호로 다시 바뀌지 않게
+                           f'<td style="text-align:right">{int(c["amount"] or 0):,}</td>'
+                           f'<td style="text-align:right">{(int(c["amount"] or 0) - sent[c["rebate_id"]]):,}</td>'
+                           f'<td style="text-align:right"><b>{sent[c["rebate_id"]]:,}</b></td><td>{chip(c["status"])}</td></tr>' for c in xs)
+        head = ('<tr><th>대리점</th><th style="text-align:right">장려금</th><th style="text-align:right">보류(−)·해제(+)</th>'
+                '<th style="text-align:right">송금</th><th>상태</th></tr>')
+        todo = [c for c in pay if c["status"] != "지급완료"]  # 12/09 회신을 넣을 건만 펼치고, 끝난 지급완료는 접음
+        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>이체 목록</b> <span class="w-small">{len(pay)}건 · 원 · '
+                    f'보류 = {config.HOLD_DAYS}일 초과 연체분</span></div>'
+                    + (f'<table class="g-tbl">{head}{rows(todo)}</table>' if todo else "")
+                    + (f'<details style="margin-top:8px"><summary><b>지급완료 {len(done)}건</b> <span class="w-small">{_money(done)} · 펼쳐서 보기 ▸</span>'
+                       f'</summary><table class="g-tbl">{head}{rows(done)}</table></details>' if done else "")
+                    + '</div>', unsafe_allow_html=True)
     if out:
         by = {}
         for c in out:

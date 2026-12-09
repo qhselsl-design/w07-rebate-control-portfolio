@@ -478,7 +478,7 @@ for _p, _kind, _top in [("/inquiries", "list", "소명"), ("/inquiries/reply", "
     app.add_url_rule(_p, "inq_" + _kind, gate(lambda _kind=_kind, _top=_top: _inq_page(_kind, _top)), methods=["GET", "POST"])
 
 for _p, _kind, _top in [("/pay", "pay", "지급"), ("/history", "history", "이력"), ("/history/claims", "claims", "이력"),
-                        ("/history/rollforward", "rollforward", "이력"), ("/history/raw", "raw", "이력")]:
+                        ("/history/rollforward", "rollforward", "이력")]:  # 12/09 원천 데이터 화면 삭제
     app.add_url_rule(_p, "pg_" + _kind, gate(lambda _kind=_kind, _top=_top: _inq_page(_kind, _top, pagesv)),
                      methods=["GET", "POST"])
 
