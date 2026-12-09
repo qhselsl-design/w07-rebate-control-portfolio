@@ -70,7 +70,7 @@ def _claims(st, S, s, today):
     c_all = {r["rebate_id"]: r for r in s.q("SELECT * FROM claim WHERE period_ym='2026-06'")}
     pick_ = S.get("w", {}).get("lookup-rid") or "RB-00180"
     c0 = c_all[pick_]
-    _md(st, ui.page_head("이력 › 장려금 조회", f"{ui.NAMES.get(c0['agency_id'], c0['agency_id'])} 6월분 조회",
+    _md(st, ui.page_head("", f"{ui.NAMES.get(c0['agency_id'], c0['agency_id'])} 6월분 조회",
                          "한 건의 판정·작업·이력을 한 화면에"))
     rid = st.selectbox("장려금 (6월)", ids, index=ids.index("RB-00180"), key="lookup-rid",
                        format_func=lambda x: f"{ui.NAMES.get(c_all[x]['agency_id'], c_all[x]['agency_id'])} · {ui.won(c_all[x]['amount'])} · {c_all[x]['status']}")
@@ -125,7 +125,7 @@ def _claims(st, S, s, today):
 
 # ------------------------------------------------------------------ 이력
 def _history(st, S, s, today):
-    _md(st, ui.page_head("이력 › 이력", "누가 · 언제 · 무엇을 했나", "추가만 가능 · 수정·삭제는 DB가 막음"))
+    _md(st, ui.page_head("", "누가 · 언제 · 무엇을 했나", "추가만 가능 · 수정·삭제는 DB가 막음"))
     actors = {r["actor_type"]: r["n"] for r in s.q("SELECT actor_type, COUNT(*) n FROM audit_log GROUP BY actor_type")}
     decisions = s.one("SELECT COUNT(*) n FROM event WHERE event_type='작업결정'")["n"]
     _md(st, ui.card("이력 요약", "모든 상태 변화가 한 줄씩 남음",
@@ -144,7 +144,7 @@ def _history(st, S, s, today):
             where.append("action != '원본 적재'")
         rows = s.q(f"SELECT * FROM audit_log WHERE {' AND '.join(where)} ORDER BY log_id DESC LIMIT ?", (*actor, int(limit)))
         _df(st, [{"#": r["log_id"], "업무일": r["biz_date"], "누가": f"{r['actor_type']}·{r['actor']}",
-                  "무엇을": r["action"], "대상": r["target_id"], "전": r["before"], "후": r["after"],
+                  "무엇을": r["action"], "대상": r["target_id"], "전": r["before"] or "", "후": r["after"] or "",
                   "근거": r["rule"], "사유": r["reason"], "사건": r["event_id"]} for r in rows], height=400)
     ev = s.q("SELECT event_id, event_type, occurred_at, received_at, effective_from, source, reason FROM event ORDER BY seq")
     with st.expander(f"사건 목록 {len(ev)}건 (원본 적재 + 시연 입력)"):

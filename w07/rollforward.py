@@ -224,7 +224,7 @@ def render(st, s, ds, names: dict, glabel) -> None:
         groups[r["group_id"]] = [m.strip() for m in r["group_members"].split(",") if m.strip()]
     st.markdown('<style>[data-testid="stMainBlockContainer"]{max-width:1560px}.v-tbl.rf td,.v-tbl.rf th{padding:7px 8px;height:46px}</style>',
                 unsafe_allow_html=True)  # 이 화면만 넓게 (두 표를 나란히)
-    st.markdown(page_head("이력 › 거래처 증감표", "거래처별 장려금 · 채권 증감",
+    st.markdown(page_head("", "거래처별 장려금 · 채권 증감",
                           "원본 1~6월 + 7월부터 시연 중 생긴 일(지급·상계·입금) · 관련자 그룹은 한 줄 · 시스템 계산(AI 없음)"),
                 unsafe_allow_html=True)
     c = st.columns([1.2, 1.4, 1.4, 2], vertical_alignment="bottom")

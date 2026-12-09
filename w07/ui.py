@@ -541,7 +541,7 @@ def status_chip(status: str) -> str:
 
 def page_head(crumb: str, title: str, right: str = "") -> str:
     """11/29 시연 영상 틀: 경로(작게) + 큰 제목 + 오른쪽 보조 (HTML 그대로)."""
-    return (f'<div class="v-crumb">{esc(crumb)}</div><div class="v-head"><div class="v-title">{esc(title)}</div>'
+    return ((f'<div class="v-crumb">{esc(crumb)}</div>' if crumb else "") + f'<div class="v-head"><div class="v-title">{esc(title)}</div>'
             f'<div class="v-right">{right}</div></div>')
 
 

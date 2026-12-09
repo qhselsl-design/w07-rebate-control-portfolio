@@ -142,18 +142,15 @@ def render_hold_check(st, S: dict, s, w, d: dict, role: str, names: dict, submit
     wid = w["work_id"]
     plan = s.processor.hold_plan(d["귀속월"])
     units = [u for u in plan["units"] if u["held"]]
+    # 12/09 위 요약 칸과 같던 숫자 칸 3개는 뺌 · 설명은 한 줄로
     st.markdown(f'<div class="w-q">{_e(d["귀속월"])} 이번 달 보류 대상 {len(units)}단위를 확인했나요?</div>'
-                f'<div class="w-small" style="margin:-2px 0 8px">약정일(청구 후 60일)이 지나 {plan["hold_days"]}일 넘게 연체한 판정단위(관련자 그룹)는 '
-                f'그 달 장려금을 <b>연체액 한도로 자동 보류</b>하고, 완납되면 다음 정산에 지급합니다. 상계는 없습니다. '
-                f'채권 {plan["asof"]} 기준 + 이후 입금 반영 · 결정은 없고 확인만 합니다.</div>'
-                + ui.tiles([("보류 대상", f"{len(units)}단위", f"대리점 {plan['held_agencies']}곳"),
-                            ("보류액", f"{_man(plan['hold_total'])}원", "이체 때 자동 차감"),
-                            ("이번 달 장려금", f"{_man(plan['amount_before'])}원", f"보류 후 {_man(plan['amount_after'])}원")]))
+                f'<div class="w-small" style="margin:-2px 0 8px">약정일(청구 후 60일) 지나 {plan["hold_days"]}일 넘게 연체한 단위는 '
+                f'그 달 장려금을 연체액 한도로 자동 보류 · 완납되면 다음 정산에 지급 · 채권 {plan["asof"]} 기준 + 이후 입금 반영</div>')
     st.markdown('<div class="v-sec" style="margin-top:10px"><b>이번 달 보류 대상</b><span>보류액 큰 순 · 원</span></div>')
-    if units:
+    if units:  # '사유' 칸은 '최대 연체일 > 30일 → 연체 잔액 한도 보류'를 줄마다 되풀이해 뺌
         _df(st, [{"대리점": ", ".join(f'{names.get(a, a)} ({a})' for a in u["members"]) + (f' · {u["unit"]}' if u["unit"].startswith("G-") else ""),
-                  "최대 연체일": f'{u["max_overdue_days"]}일', "연체액": f'{u["overdue"]:,}', "보류액": f'{u["hold"]:,}',
-                  "사유": u["reason"]} for u in units])
+                  "최대 연체일": f'{u["max_overdue_days"]}일', "연체액": f'{u["overdue"]:,}', "보류액": f'{u["hold"]:,}'}
+                 for u in units])
     else:
         st.caption("지금 기록으로는 보류 대상이 없습니다 (완납했거나 30일 이하 연체).")
     if d.get("정정 요청"):
@@ -171,7 +168,7 @@ def render_hold_check(st, S: dict, s, w, d: dict, role: str, names: dict, submit
         if c2.button("기록 정정 요청", key=f"hcfix-{wid}", disabled=not mine or not note.strip(), wide=True, busy=True):
             submit({"work_id": wid, "decision": "추가 확인 요청", "decided_by": role, "items": "", "condition": "", "note": note,
                     "checked": "", "opinion": ""}, f"{wid} 기록 정정 요청 ({role}, 화면)")
-        st.caption("보류 확인은 기록만 남고 지급액을 바꾸지 않습니다. 기록이 틀리면 '기록 정정 요청' → 회계팀 확인 뒤 입금이 바로잡히면 보류가 다시 계산됩니다.")
+        st.caption("보류 확인은 기록만 남고 지급액은 그대로 · 기록이 틀리면 '기록 정정 요청'")
 
 
 def _is_open(w) -> bool:

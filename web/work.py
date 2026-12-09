@@ -143,13 +143,14 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         go_work(S, None)
     if viewing:
         _w = by_id[cur]
-        tcol[1].markdown(f'<div class="w-small">열어 본 업무 (처리 {ui.esc(_w["assignee"])} · {ui.esc(_w["status"])})</div>'
-                         f'<b>{ui.esc(ui.name(_w))}</b>')
+        if _w["kind"] not in (WorkKind.사후검토.value, WorkKind.채권협의.value):  # 12/09 아래 큰 제목과 같은 줄이라 뺌
+            tcol[1].markdown(f'<div class="w-small">열어 본 업무 (처리 {ui.esc(_w["assignee"])} · {ui.esc(_w["status"])})</div>'
+                             f'<b>{ui.esc(ui.name(_w))}</b>')
         if ids and st.button(f"← 내 대기 업무로 ({len(ids)}건)", key="back-open"):
             raise Go(f"/work/{ids[0]}")
         wid = cur
     elif len(ids) == 1:
-        if by_id[ids[0]]["kind"] != WorkKind.사후검토.value:  # 사후검토는 아래 큰 제목과 같은 줄이라 뺌
+        if by_id[ids[0]]["kind"] not in (WorkKind.사후검토.value, WorkKind.채권협의.value):  # 아래 큰 제목과 같은 줄이라 뺌
             tcol[1].markdown(f'<div class="w-small">대기 업무 1건</div><b>{ui.esc(ui.name(by_id[ids[0]]))}</b>')
         wid = ids[0]
     else:
@@ -360,15 +361,14 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                  [("대상", f"{n}건", f"{amt:,.0f}원" + (f" · {d['기간']}" if d.get("기간") else "")),
                   ("원인", d.get("원인") or ("회수 협의" if d.get("type") == "회수협의" else "-"),
                    ", ".join(ag_names.get(m_, m_) for m_ in d.get("members", []))[:40])]
-                 + ([] if pr_sub else [("지금 단계", st_word, f"담당 {w['assignee']}")])
                  + [("AI 추천", rec_, "추천만 · 결정은 사람")])
     elif kind == WorkKind.채권협의 and d.get("유형") == "보류확인":  # 12/07 B+ 연체 보류 확인 (상계 대신)
         _hp = s.processor.hold_plan(d["귀속월"])
-        head_ = ("채권 검토 › 연체 보류 확인", ("규칙 판정", "30일 보류 계산", "보류 확인"), "연체 보류 확인 요약",
+        head_ = ("", (), "연체 보류 확인 요약",  # 12/09 경로·단계 칩 뺌 · 아래 칸과 겹치던 '단계'는 '이번 달 장려금'으로
                  "보류는 규칙대로 이체 때 자동 · 채권관리팀은 확인과 기록 정정 요청만",
                  [("보류 대상", f"{_hp['held_units']}단위", f"대리점 {_hp['held_agencies']}곳"),
                   ("보류액", ui.man(_hp["hold_total"]), f"{_hp['hold_total']:,}원 · 완납 시 다음 정산 지급"),
-                  ("단계", stage or ("확인 완료" if not is_open else "확인"), f"담당 {w['assignee']}")])
+                  ("이번 달 장려금", ui.man(_hp["amount_before"]), f"보류 후 {_hp['amount_after']:,}원")])
     elif kind == WorkKind.채권협의:
         _cards, _recs, _ = ar_view._latest(s, wid)
         _cnt = {}
@@ -567,8 +567,9 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                       + (f" · 결재 부서 진술: 관계 인지 '{_stmt['관계 인지']}'(증빙 아님)" if _stmt.get("관계 인지") not in (None, "기록 없음") else "")),
                      ("승인 요청의 그룹 합산액", "원본 기록 없음"
                       + (f" · 결재 부서 진술: '{_stmt['합산액 기재']}'(증빙 아님)" if _stmt.get("합산액 기재") not in (None, "기록 없음") else ""))]
+            pr_dec = is_open and stage == "결정"  # 영업임원이 결정하는 단계만 추천을 펼쳐 둠
             _ok = [f"{q_['work_id']} {q_['id']} " + (f"({q_['연결']}) " if q_.get("연결") else "") + (q_["answer"] or "")[:90]
-                   for q_ in _rel if q_["status"] == "답함"]
+                   for q_ in _rel if q_["status"] == "답함" and not pr_dec]  # 결정 단계는 아래 '관계 회신' 칸에 같은 답이 있음
             _rok = [q_ for q_ in _rel if q_["status"] == "답함" and (q_["answer"] or "").strip()]
             _ok += [x for x in rep_.get("다른 업무에서 확인된 정보", []) if not x.startswith("부서 신호")
                     and not any(x.startswith(q_["work_id"] + " ") and q_["answer"].strip()[:30] in x for q_ in _rok)][:4]
@@ -577,32 +578,30 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             _sig = [x for x in _sig if _tot not in x]  # 대상 건수·금액을 다시 적은 줄은 뺌
             _sig_li = "".join(f"<li>{ui.esc(ui.named(x, ag_names))}</li>" for x in _sig[:6])
             _pg = ui.RISK_STYLE["지급 적정성 위험"]
+            _card_open, _card_close = (('<details class="w-card"><summary><b>결정 전 AI 확인할 점</b> <span class="w-small">펼쳐서 보기 ▸</span></summary>', '</details>')
+                                       if not is_open else
+                                       ('<div class="w-card"><div class="w-card-hd"><b>AI 확인할 점</b> <span class="w-small">이미 지급된 1~5월 건</span></div>', '</div>'))
             st.markdown(
-                '<div class="w-card"><div class="w-card-hd"><b>AI 확인할 점</b> '
-                '<span class="w-small">이미 지급된 1~5월 건</span></div>'
+                _card_open
                 + "".join(f'<div class="w-sig"><span class="w-chip" style="{_pg};font-weight:600">지급 적정성 위험</span> '
                           f'<b>{ui.esc(a_)}</b><div class="w-small">{ui.esc(b_)}</div></div>' for a_, b_ in _risk)
                 + (f'<div class="w-sig"><span class="w-chip w-grn">확인된 것</span> <b>1~5월 관계 회신·다른 업무에서 확인</b>'
                    f'<ul class="w-small">{"".join(f"<li>{ui.esc(ui.named(x, ag_names))}</li>" for x in _ok)}</ul></div>' if _ok else
-                   "" if pr_sub else  # 상신 단계에선 늘 '아직 없음'이라 뺌
-                   '<div class="w-sig"><span class="w-chip w-yel">아직 없음</span> <b>1~5월 관계 회신</b>'
-                   '<div class="w-small">회신 전 · 영업지원팀 상신 뒤 확인 (이미 인정된 답이 있으면 다시 묻지 않음)</div></div>')
+                   "")  # 12/09 '아직 없음'은 위 질문 문장('회신을 기다리는 중')과 같아 뺌
                 + ((f'<details class="w-sig"><summary><span class="w-chip w-gry">부서 신호 {len(_sig[:6])}건</span> '
-                    f'<span class="w-small">펼쳐서 보기 ▸</span></summary><ul class="w-small">{_sig_li}</ul></details>' if pr_sub else
-                    f'<div class="w-sig"><span class="w-chip w-gry">부서 신호</span><ul class="w-small">{_sig_li}</ul></div>')
+                    f'<span class="w-small">펼쳐서 보기 ▸</span></summary><ul class="w-small">{_sig_li}</ul></details>')
                    if _sig else "")
-                + '</div>')
+                + _card_close)
             _rec_chips = (f'{ui.chip("사실 정확도 " + r["fact_conf"], ui.conf_color(r["fact_conf"]))}'
                           f'{ui.chip("권고 확신 " + r["rec_conf"], ui.conf_color(r["rec_conf"]))}'
                           f'{ui.chip("검증 " + r["verdict"], "grn" if r["verdict"] == "통과" else "yel" if r["verdict"] == "사람 확인" else "red")}')
             _rec_txt = f'<div style="margin-top:4px">{ui.esc((rep_.get("권고") or "").split(" — ", 1)[-1][:220])}</div>'
-            if pr_sub:  # 영업지원팀은 결정하지 않음 → 추천은 위 요약 칸에 두고 근거는 접음
+            if not pr_dec:  # 결정하는 단계가 아니면 추천은 위 요약 칸에 두고 근거는 접음
                 st.markdown(f'<details class="w-ai"><summary><b>AI 추천 근거</b> <span class="w-small">{ui.esc(j["recommendation"])} · 펼쳐서 보기 ▸</span></summary>'
                             f'<div style="margin-top:6px">{_rec_chips}</div>{_rec_txt}</details>')
             else:
                 st.markdown(
-                    f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> {_rec_chips}{_rec_txt}'
-                    f'<div class="w-small">사후 승인은 빠진 결재를 채우는 것이며 장려금이 적정했는지 판정이 아닙니다 · 추천만, 결정은 사람</div></div>')
+                    f'<div class="w-ai"><b>AI 추천: {ui.esc(j["recommendation"])}</b> {_rec_chips}{_rec_txt}</div>')  # 12/09 '추천만 · 결정은 사람'·'사후 승인은…' 문장 뺌 (위 요약 칸·아래 결정 안내와 겹침)
             _prpdf = pdfdoc.md_to_pdf(report.post_review_report(s, wid))
             st.download_button("사후검토 보고서 PDF 내려받기",
                                _prpdf, file_name=f"사후검토보고서_{wid}_{today:%Y%m%d}.pdf", mime="application/pdf", key=f"prr-{wid}")
@@ -651,7 +650,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                        if sub.get("의견") in config.OPINIONS else "")
             empty = ("(규칙 도입 전 상신이라 의견·판단 기록이 없습니다)" if (sub.get("의견") or "").startswith("기록 없음")
                      else "(의견 없음)")
-            if sub.get("이해충돌"):
+            if sub.get("이해충돌") and not (kind == WorkKind.사후검토 and is_open):  # 열려 있으면 위 이해충돌 안내 띠와 같음
                 op_chip += ui.chip(config.POST_CONFLICT, "red")
             if sub.get("AI 초안"):
                 op_chip += ui.chip("AI 초안 " + sub["AI 초안"], "yel" if sub["AI 초안"] == "그대로" else "gry")
@@ -676,6 +675,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             _prs = sorted({q_["사후검토"] for q_ in d.get("questions", [])})
             st.info(f"이 소명은 1~5월 사후검토({', '.join(_prs)})용입니다. 회신 판단은 **영업임원이 사후검토 결정에서 함께** 합니다. "
                     "영업지원팀은 요청서 발송과 회신 입력만 하고, 결정이 나면 이 소명은 자동으로 닫힙니다.")
+        elif is_open and not allowed_decisions(w) and kind == WorkKind.사후검토:
+            pass  # 12/09 위 질문 문장('회신을 기다리는 중')과 같아 뺌
         elif is_open and not allowed_decisions(w):
             st.info("지금은 결정할 단계가 아닙니다. " + ("소명 회신이 끝나면 같은 결재자에게 다시 돌아옵니다." if stage == "보류"
                                                     else "관계 확인 회신이 오면 영업임원 결정 단계로 넘어갑니다."))
@@ -710,7 +711,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             checked = []
             if stage in ("승인", "결정") and d.get("사실 확인"):
                 if not two:
-                    st.markdown("<div class='w-small'>" + "<br>".join("· " + ui.esc(ui.named(f["text"], ui.NAMES)) for f in d["사실 확인"])
+                    st.markdown("<div class='w-small'>" + "<br>".join("· " + ui.esc(re.sub(r"\s*\((?:D|G)\d+(?:·(?:D|G)\d+)*\)", "", ui.named(f["text"], ui.NAMES)))
+                                                    for f in d["사실 확인"])
                                 + "</div>")
                 if st.checkbox("확인할 점과 사실을 확인함" + (f" ({len(d['사실 확인'])}개 · AI 브리핑 탭)" if two else f" ({len(d['사실 확인'])}개)"),
                                key=f"chk-{wid}-all"):
@@ -945,7 +947,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
     # ---------- 근거: 건별 목록(접힘) · 이력
     listed_above = False
     corrections = [a for a in s.processor.corrections if a.event_id in set(d.get("correction_events") or [])]
-    if d.get("reason") and kind == WorkKind.사후검토:  # 요약 칸 '원인'과 같은 내용 → 접어 둠
+    if d.get("reason") and kind in (WorkKind.사후검토, WorkKind.채권협의):  # 요약 칸과 같은 내용 → 접어 둠
         with st.expander("사유"):
             st.caption(d["reason"])
     elif d.get("reason"):
