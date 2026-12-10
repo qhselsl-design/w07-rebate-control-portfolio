@@ -1,5 +1,5 @@
 {% import "_st.html" as st %}{# 2 규칙 검증 — 확정한 지급 기준에서 통하는 수법과 AI 추천 감시 규칙 (12/07 동적 구조, 12/09 화면을 확정 뒤 전용 카드로)
-   ① 헤드라인 ② 앞 기준 → 이 기준 ③ 통하는 수법 카드 ④ AI 추천 규칙 ⑤ 세부(접기). 문장은 web/cycle.py hole_story, 숫자는 저장된 계산 결과 #}
+   12/10 구성: 채택 전 = 결론 한 줄 · 수법별 표 · 묶음 3개 나란히 / 채택 후 = 지금 감시 규칙 · 수법별 표 · 다른 묶음(접기) · 세부(접기). 문장은 web/cycle.py hole_story, 숫자는 저장된 계산 결과 #}
 {% macro holes(hv, can_adopt) -%}
 <style>
 .hz-head{border-left:4px solid #2563EB;background:#F5F8FF;border-radius:8px;padding:12px 16px;margin:6px 0 14px}
@@ -31,10 +31,23 @@
 .hz-rec td{border-top:1px solid #E5E7EB;padding:6px 4px;vertical-align:top}
 .hz-alt{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:10px}
 .hz-alt .a{border:1px solid #E5E7EB;border-radius:8px;padding:8px 12px;font-size:12px;background:#fff}
+.hz-now{border:1px solid #BBF7D0;border-left:4px solid #16A34A;background:#F6FEF9;border-radius:10px;padding:12px 16px;margin:6px 0 14px}
+.hz-now .t{font-size:16px;font-weight:700}.hz-now .m{font-size:13px;color:#4B5563;margin-top:4px}
+.hz-now .nums,.hz-b .nums{display:flex;gap:22px;margin:8px 0 2px;flex-wrap:wrap}
+.hz-now .nums div,.hz-b .nums div{font-size:12px;color:#6B7280}.hz-now .nums b,.hz-b .nums b{display:block;font-size:20px;color:#111827}
+.hz-tb{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #E5E7EB}
+.hz-tb th{background:#F9FAFB;color:#6B7280;font-weight:600;text-align:left;padding:8px 10px;font-size:12px}
+.hz-tb td{border-top:1px solid #E5E7EB;padding:8px 10px;vertical-align:top;line-height:1.5}
+.hz-tb td small{color:#6B7280}.hz-tb tr.off td{color:#9CA3AF;background:#FAFAFA}.hz-tb tr.off b{text-decoration:line-through}
+.hz-tb td.new{border-left:3px solid #DC2626}
+.hz-bs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.hz-b{border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px;background:#fff;display:flex;flex-direction:column;font-size:12px}
+.hz-b.rec{border:2px solid #93C5FD;background:#F8FBFF}.hz-b .k{font-size:15px;font-weight:700}.hz-b .d{color:#6B7280;margin-top:2px;line-height:1.5}
+.hz-b .why{color:#4B5563;margin-top:6px;line-height:1.5}.hz-b .act{margin-top:auto;padding-top:10px}
 </style>
 <div id="holes"></div>
 {% if not hv.pc.confirmed %}
-{{ st.alert("**5 정책 선택에서 지급 기준을 확정하면, 그 기준에서 돈을 더 받거나 결재·연체 보류를 피하는 수법과 AI가 추천하는 감시 규칙이 여기 나옵니다.** 지금은 현행(재량) 기준이라 청구액을 부풀려 받는 수법만 돈이 되고, 아래 장려율 기준선이 그것을 봅니다.", "info") }}
+{{ st.alert("**5 정책 선택에서 지급 기준을 확정하면, 그 기준에서 돈을 더 받거나 결재·연체 보류를 피하는 수법과 AI가 추천하는 감시 규칙이 여기 나옵니다.**", "info") }}
 {% elif not hv.ready %}
 {{ st.alert("**이 기준에서 통하는 수법을 찾는 중입니다** (약 30초). 1~6월 실제 데이터에 수법 7가지를 넣어 이 기준으로 지급액을 다시 계산합니다. 잠시 뒤 화면이 새로 그려집니다.", "info") }}
 <script>setTimeout(function(){ location.reload(); }, 8000);</script>
@@ -47,64 +60,56 @@
 <script>setTimeout(function(){ location.reload(); }, 8000);</script>
 {% endif %}
 {% else %}{% set s = hv.story %}{% set cur = hv.cur %}{% set ag = hv.ag.agent %}
-{# ① 헤드라인 #}
-<div class="hz-head"><div class="h1">{{ s.headline }}</div>{% if s.headline2 %}<div class="h2">{{ s.headline2 }}</div>{% endif %}</div>
-
-{# ② 앞 기준 → 이 기준 #}
-<div class="hz-sec">감시가 이렇게 바뀝니다 (현행 → {{ hv.pc.label }})</div>
-<div class="hz-ba">
-  <div class="hz-col off"><h4>빠지는 감시 — 더는 통하지 않는 수법</h4><ul style="margin:0;padding-left:18px">
-  {% for x in s.drop %}<li><b>{{ x.plain }}</b><br><small>지금 규칙: {{ x.rule }}</small></li>{% else %}<li><small>없음</small></li>{% endfor %}</ul></div>
-  <div class="hz-col new"><h4>새로 필요한 감시 — 새로 통하는 수법</h4><ul style="margin:0;padding-left:18px">
-  {% for x in s.new %}<li><b>{{ x.plain }}</b><br><small>AI 추천 규칙: {{ x.rule }}</small></li>{% else %}<li><small>없음</small></li>{% endfor %}</ul></div>
-  {% if s.kept %}<div class="hz-col"><h4>계속 보는 감시 — 두 기준 모두 통하는 수법</h4><ul style="margin:0;padding-left:18px">
-  {% for x in s.kept %}<li><b>{{ x.plain }}</b><br><small>{{ x.rule }}</small></li>{% endfor %}</ul></div>{% endif %}
-</div>
-
-{# ③ 통하는 수법 카드 #}
-<div class="hz-sec">이 기준에서 {{ s.what }} 수법 {{ s.cards|length }}가지</div>
-{{ st.caption("1~6월 실제 데이터(G‑01 제외 " ~ cur.pool ~ "곳)에 수법마다 " ~ cur.rows[0].tries ~ "번 넣어 이 기준으로 지급액을 다시 계산한 결과 · 걸리면 소명 요청 대상이지 부정 판단이 아님(M6)") }}
-<div class="hz-cards">
-{% for c in s.cards %}<div class="hz-cd{{ ' red' if c.key in hv.cmp.opened }}">
-  <h4><span>{{ c.key }}{{ ' · 새로 열림' if c.key in hv.cmp.opened }}</span><span class="hz-pill {{ 'ok' if c.grade == '뚜렷' else 'hy' if c.grade == '약함' else '' }}">흔적 {{ c.grade }}</span></h4>
-  <div class="big">{{ c.plain }}</div>
-  <div class="how">{{ c.how }}</div>
-  <div class="ln"><b>얼마나:</b> {{ c.effect }}</div>
-  <div class="ln">{{ c.trace }}</div>
-  <div class="watch{{ ' miss' if not c.rule }}">{{ c.watch }}</div>
-</div>{% endfor %}
-</div>
-
-{# ④ AI 추천 규칙 #}
-{% set r = s.rec %}
-<div class="hz-sec" id="bundles">AI가 추천하는 감시 규칙{% if hv.version %} <span class="hz-pill">채택 {{ hv.version }}</span>{% endif %}</div>
-{% if r %}
-<div class="hz-rec">
-  <div class="top"><div><span class="hz-pill ai">AI 추천</span> <b style="font-size:15px">{{ r.kind }}</b> <small style="color:#6B7280">— {{ ag.kinds[r.kind] }}</small></div>
-  <div>{% if r.adopted %}<span class="hz-pill ok">채택됨</span>{% else %}{{ st.button("이 규칙 채택", action="/rules/bundle_adopt", fields={"i": ag.bundles.index(r)}, pri=True, disabled=not can_adopt, title="" if can_adopt else "마스터관리담당만 채택합니다") }}{% endif %}</div></div>
-  <div class="nums">
-    <div>감시하는 수법<b>{{ r.rules|length }} / {{ cur.holes|length }}</b></div>
-    <div>잘못 걸리는 정상 대리점<b>{{ r.wrong|length }}곳</b>{% if r.wrong %}{{ r.wrong|join(', ') }}{% endif %}</div>
-    <div>규칙으로 못 막는 효과<b>{{ (r.left_share * 100)|round|int }}%</b></div>
-  </div>
-  <table>{% for x in r.rules %}<tr><td style="width:180px"><b>{{ x.hole }} {{ s.cards|selectattr('key', 'equalto', x.hole)|map(attribute='plain')|first }}</b></td>
-    <td>{{ x.say }}</td><td style="white-space:nowrap;text-align:right">수법이 통한 {{ x.n }}번 중 <b>{{ x.caught }}번</b> 잡음</td></tr>{% endfor %}</table>
-  <div style="font-size:12px;color:#4B5563;margin-top:8px">AI 추천 이유: {{ r.why }}</div>
-</div>
-{% if s.others %}<div class="hz-alt">{% for b in s.others %}<div class="a"><b>{{ b.kind }}</b> <small style="color:#6B7280">{{ ag.kinds[b.kind] }}</small><br>
-  감시 {{ b.rules|length }}/{{ cur.holes|length }} · 정상 대리점 {{ b.wrong|length }}곳 걸림 · 못 막는 효과 {{ (b.left_share * 100)|round|int }}%
-  <div style="margin-top:6px">{% if b.adopted %}<span class="hz-pill ok">채택됨</span>{% else %}{{ st.button("이 규칙 채택", action="/rules/bundle_adopt", fields={"i": ag.bundles.index(b)}, disabled=not can_adopt, title="" if can_adopt else "마스터관리담당만 채택합니다") }}{% endif %}</div></div>{% endfor %}</div>{% endif %}
-{{ st.caption(ag.source ~ (" — " ~ ag.note if ag.note else "") ~ " · AI는 사람이 정한 규칙 조각 안에서 흔적을 근거로 고르고, 숫자는 채점 코드가 냄 · 못 막는 효과는 수법마다 90번 넣은 합의 비율이라 회사 손실 예상액이 아님 · 채택하면 감사 이력에 남고 1 부정 진단에 '다음 정산부터 볼 신호'로 보임, 이번 회차 지급 판정은 바꾸지 않음") }}
+{% set ab = ag.bundles|selectattr('adopted')|list|first %}{% set shown = ab or s.rec %}
+{% set rule_of = {} %}{% for x in (shown.rules if shown else []) %}{% set _ = rule_of.update({x.hole: x}) %}{% endfor %}
+{% set kinds_say = {"보수": "규칙 하나당 정상 대리점이 2곳까지 걸려도 되는 대신 가장 많이 잡음", "균형": "규칙 하나당 정상 대리점 1곳까지, 묶음 전체로 잘못 걸림을 줄이면서 잡는 비율을 지킴", "낙관": "정상 대리점을 한 곳도 걸지 않는 대신 덜 잡음"} %}
+{% macro bundle_grid() -%}
+<div class="hz-bs">{% for b in ag.bundles %}<div class="hz-b{{ ' rec' if b.recommend }}">
+  <div><span class="k">{{ b.kind }}</span>{% if b.recommend %} <span class="hz-pill ai">AI 추천</span>{% endif %}{% if b.adopted %} <span class="hz-pill ok">채택됨</span>{% endif %}</div>
+  <div class="d">{{ kinds_say.get(b.kind, ag.kinds[b.kind]) }}</div>
+  <div class="nums"><div>감시 수법<b>{{ b.rules|length }}/{{ cur.holes|length }}</b></div><div>정상 대리점 잘못 걸림<b>{{ b.wrong|length }}곳</b></div><div>놓치는 이득<b>{{ (b.left_share * 100)|round|int }}%</b></div></div>
+  {% if b.recommend %}<div class="why">AI 추천 이유: {{ b.why }}</div>{% endif %}
+  <div class="act">{% if not b.adopted %}{{ st.button("이 묶음 채택", action="/rules/bundle_adopt", fields={"i": loop.index0}, pri=b.recommend and not ab, disabled=not can_adopt, title="" if can_adopt else "마스터관리담당만 채택합니다") }}{% endif %}</div>
+</div>{% endfor %}</div>
+{%- endmacro %}
+{% if ab %}{% set a1 = hv.adopted.values()|list|first %}
+<div class="hz-now"><div class="t">지금 감시 규칙 {{ hv.version }} · {{ ab.kind }}{{ ' (AI 추천)' if ab.recommend }}</div>
+  <div class="m">{{ a1.by }} {{ a1.on }} 채택 · 다음 정산부터 1 부정 진단에서 이 규칙으로 봄 · 이번 회차 지급 판정은 그대로</div>
+  <div class="nums"><div>감시하는 수법<b>{{ ab.rules|length }} / {{ cur.holes|length }}</b></div>
+  <div>정상 대리점 잘못 걸림<b>{{ ab.wrong|length }}곳</b>{{ ab.wrong|join(', ') }}</div>
+  <div>놓치는 이득<b>{{ (ab.left_share * 100)|round|int }}%</b></div></div></div>
 {% else %}
-{{ st.caption("이 기준에는 통하는 수법이 없어 감시 규칙을 만들지 않습니다.") }}
+<div class="hz-head"><div class="h1">{{ s.headline }}</div></div>
 {% endif %}
 
-{# ⑤ 세부 #}
-{% call st.expander("세부: 수법 7가지 계산표 · 흔적 수치 · 규칙 채점표 · AI 기록 · 코드 조합 비교") %}
+<div class="hz-sec">이 기준에서 통하는 수법 {{ s.cards|length }}가지 · 감시 규칙은 {{ '채택한 ' ~ shown.kind if ab else 'AI 추천 ' ~ shown.kind }} 묶음</div>
+<table class="hz-tb"><tr><th style="width:34%">수법</th><th>이득</th><th>흔적</th><th style="width:26%">감시 규칙</th><th style="white-space:nowrap">잡은 비율</th></tr>
+{% for c in s.cards %}{% set x = rule_of.get(c.key) %}<tr><td class="{{ 'new' if c.key in hv.cmp.opened }}"><b>{{ c.key }} {{ c.plain }}</b>{% if c.key in hv.cmp.opened %} <span class="hz-pill" style="background:#FEE2E2;color:#B91C1C">새로 생김</span>{% endif %}<br><small>{{ c.how }}</small></td>
+<td><small>{{ c.effect }}</small></td>
+<td><span class="hz-pill {{ 'ok' if c.grade == '뚜렷' else 'hy' if c.grade == '약함' else '' }}">{{ c.grade }}</span></td>
+<td>{% if x %}{{ x.rule|rule_text }}{% else %}<small>{{ '규칙 없음 — 1 부정 진단의 식별정보 일치·대납 신호가 봄' if c.key == 'M5' else '규칙 없음' }}</small>{% endif %}</td>
+<td style="white-space:nowrap">{% if x %}<b>{{ x.caught }}/{{ x.n }}</b> ({{ (x.caught / x.n * 100)|round|int if x.n else 0 }}%){% else %}—{% endif %}</td></tr>{% endfor %}
+{% for d in s.drop %}<tr class="off"><td><b>{{ d.key }} {{ d.plain }}</b> <span class="hz-pill">더는 안 통함</span></td><td>—</td><td>—</td><td><small>{{ d.short if d.short != "—" else "지금 감시" }} — 이 기준에서는 필요 없음</small></td><td>—</td></tr>{% endfor %}
+</table>
+{{ st.caption("1~6월 실제 대리점 " ~ cur.pool ~ "곳(G‑01 제외)에 수법마다 " ~ cur.rows[0].tries ~ "번씩 시험 · 걸려도 소명 요청 대상일 뿐 부정 판단은 아님(M6)") }}
+
+<div id="bundles"></div>
+{% if ag.bundles %}
+{% if ab %}
+{% call st.expander("다른 묶음으로 바꾸기 — " ~ (ag.bundles|rejectattr('adopted')|map(attribute='kind')|join(' · '))) %}{{ bundle_grid() }}{% endcall %}
+{% else %}
+<div class="hz-sec">감시 규칙 묶음 고르기 — 많이 잡을수록 정상 대리점도 더 걸림</div>
+{{ bundle_grid() }}
+{{ st.caption("채택하면 감사 이력에 남고 다음 정산부터 1 부정 진단에서 이 규칙으로 봄 · 이번 회차 지급 판정은 그대로 · 묶음마다 수법별 규칙은 세부 '규칙 채점표'") }}
+{% endif %}
+{% else %}{{ st.caption("이 기준에는 통하는 수법이 없어 감시 규칙을 만들지 않습니다.") }}{% endif %}
+
+{% call st.expander("세부: 계산 방법 · 수법 7가지 계산표 · 흔적 수치 · 규칙 채점표 · AI 기록 · 코드 조합 비교") %}
+{{ st.caption(ag.source ~ (" — " ~ ag.note if ag.note else "") ~ " · AI는 사람이 정한 규칙 조각 안에서 흔적을 근거로 고르고, 숫자는 채점 코드가 냄 · 놓치는 이득은 수법마다 90번 시험한 이득 합의 비율이라 회사 손실 예상액이 아님") }}
 <div class="cy-big" style="margin-top:4px">수법 7가지 계산표</div>
-<div class="cy-wrap"><table class="cy-t"><tr><th>수법</th><th>돈</th><th>결재 회피</th><th>보류 회피</th><th>옮긴 100만원당 이득</th><th>판정</th></tr>
+<div class="cy-wrap"><table class="cy-t"><tr><th>수법</th><th>이득</th><th>결재 회피</th><th>보류 회피</th><th>옮긴 100만원당 이득</th><th>판정</th></tr>
 {% for x in cur.rows %}<tr class="{{ 'hit' if x.hole }}"><td>{{ x.key }} {{ x.name }}</td><td>{{ x.money }}/{{ x.tries }}</td><td>{{ x.exec }}</td><td>{{ x.hold }}</td>
-<td>{{ (x.per_million|round|int|man) if x.per_million else '—' }}</td><td>{% if x.excluded %}참고(비용 미반영){% elif x.hole %}통함: {{ x.kinds|join('·') }}{% else %}<span class="off">아님</span>{% endif %}</td></tr>{% endfor %}
+<td>{{ (x.per_million|round|int|man) if x.per_million else '—' }}</td><td>{% if x.excluded %}참고(비용 미반영){% elif x.hole %}통함: {{ x.kinds|join('·')|replace('돈', '이득') }}{% else %}<span class="off">아님</span>{% endif %}</td></tr>{% endfor %}
 </table></div>
 <div class="cy-big" style="margin-top:10px">흔적 수치</div>
 {{ st.caption("정상 밖 = 수법을 넣기 전에는 정상 범위였다가 넣은 뒤 손대지 않은 실제 데이터의 상위·하위 5% 선 밖으로 나간 비율 · 움직임 = 그 방향으로 움직인 비율 · 뚜렷(정상 밖 30% 이상) · 약함(10% 이상, 또는 움직였지만 정상 범위 안)") }}
@@ -113,25 +118,17 @@
 <td style="white-space:normal;text-align:left">{% for x in t.rows if x.grade in ('뚜렷', '약함') %}{{ x.feature }} <b>{{ x.grade }}</b> <small>{{ (x.out * 100)|round|int }}% · {{ (x.moved * 100)|round|int }}%</small>{% if not loop.last %} · {% endif %}{% else %}<span class="off">없음</span>{% endfor %}</td></tr>{% endfor %}
 </table></div>
 <div class="cy-big" style="margin-top:10px">규칙 채점표 (AI 묶음 3개)</div>
-<div class="cy-wrap"><table class="cy-t"><tr><th>묶음</th>{% for k in cur.holes %}<th>{{ k }}</th>{% endfor %}<th>정상 대리점 걸림</th><th>못 막는 효과</th></tr>
+<div class="cy-wrap"><table class="cy-t"><tr><th>묶음</th>{% for k in cur.holes %}<th>{{ k }}</th>{% endfor %}<th>정상 대리점 잘못 걸림</th><th>놓치는 이득</th></tr>
 {% for b in ag.bundles %}<tr class="{{ 'hit' if b.recommend }}"><td>{{ b.kind }}{{ ' (추천)' if b.recommend }}</td>
 {% for k in cur.holes %}{% set x = b.rules|selectattr('hole', 'equalto', k)|first %}<td style="white-space:normal;text-align:left">{% if x %}{{ x.say }} <small>{{ x.caught }}/{{ x.n }} · 잘못 {{ x.wrong|length }}</small>{% else %}<span class="off">—</span>{% endif %}</td>{% endfor %}
 <td>{{ b.wrong|length }}곳</td><td>{{ (b.left_share * 100)|round|int }}%</td></tr>{% endfor %}
 </table></div>
 {% if ag.code %}<div class="cy-big" style="margin-top:10px">비교: 코드 조합 묶음 (AI 없이)</div>
-<div class="cy-wrap"><table class="cy-t"><tr><th>성격</th><th>정상 대리점 걸림</th><th>못 막는 효과</th></tr>
+<div class="cy-wrap"><table class="cy-t"><tr><th>성격</th><th>정상 대리점 잘못 걸림</th><th>놓치는 이득</th></tr>
 {% for b in ag.code %}<tr><td>{{ b.kind }}</td><td>{{ b.wrong|length }}곳</td><td>{{ (b.left_share * 100)|round|int }}%</td></tr>{% endfor %}</table></div>
 {{ st.caption("코드가 조각 조합을 수법마다 전부 채점해, 성격마다 규칙당 잘못 걸림 상한 안에서 가장 많이 잡는 규칙을 고른 것 — AI 묶음이 이보다 못하지 않은지 보는 기준") }}{% endif %}
 {% if ag.log %}<div class="cy-big" style="margin-top:10px">AI 에이전트 기록 ({{ ag.log|length }}차례)</div>
 {% for l in ag.log %}{{ st.caption("**" ~ l['차례'] ~ ". " ~ l['행동'] ~ "** — " ~ l['생각'] ~ " → " ~ l['결과']) }}{% endfor %}{% endif %}
-<div class="cy-big" style="margin-top:10px">수법마다 코드 조합 후보 (하나씩 채택)</div>
-{% for k in cur.holes %}{% set row = cur.rows|selectattr('key', 'equalto', k)|first %}{% set ad = hv.adopted.get(k) %}
-<div style="margin-top:8px"><b>{{ k }} {{ row.name }}</b>{% if ad %} <span class="w-chip">채택: {{ ad.say }} ({{ ad.by }} {{ ad.on }})</span>{% endif %}</div>
-{% if cur.cands[k] %}<div class="cy-wrap"><table class="cy-t"><tr><th>규칙</th><th>잡음</th><th>정상 대리점 걸림</th><th>G‑01</th><th></th></tr>
-{% for c in cur.cands[k] %}<tr><td style="white-space:normal;text-align:left">{{ c.say }}</td><td>{{ c.caught }}/{{ c.n }}</td>
-<td>{{ c.wrong|length }}곳{% if c.wrong %} <small>{{ c.wrong|join(', ') }}</small>{% endif %}</td><td>{{ c.g01|length }}/3</td>
-<td>{% if ad and ad.rule == c.rule %}채택됨{% else %}{{ st.button("채택", action="/rules/hole_adopt", fields={"hole": k, "i": loop.index0}, disabled=not can_adopt, title="" if can_adopt else "마스터관리담당만 채택합니다") }}{% endif %}</td></tr>{% endfor %}
-</table></div>{% else %}{{ st.caption("잘못 걸림 2곳 이하로 잡는 조합 없음") }}{% endif %}{% endfor %}
 {% endcall %}
 {% endif %}
 <hr class="st-hr">

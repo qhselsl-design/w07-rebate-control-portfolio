@@ -50,11 +50,9 @@ def overdue() -> set:
 
 # ------------------------------------------------------------------ 12/07 규칙 묶음 (docs/규칙조합_설계.md)
 def adopted() -> dict:
-    """지금 채택된 규칙 묶음 (채택 사건이 없으면 RS-001 고정 규칙)."""
+    """화면이 쓰는 부정 정황 규칙 묶음: RS-001 고정 규칙 (12/10 기준선 채택 화면 삭제 — 장려율 기준선은 매달 앞 달 전부로 다시 긋는다)."""
     from w07 import rules_spec as R
-
-    from . import state
-    return state.store().processor.rule_set or R.check_set(R.RS001)
+    return R.check_set(R.RS001)
 
 
 def _cell(rule: dict, v) -> str:
@@ -168,16 +166,51 @@ def short_rule(rule: dict | None) -> str:
 
 
 def _effect(r: dict) -> str:
+    """수법 한 줄의 이득 칸 (12/10 문구: 'n번 시험해 m번 이득')."""
     out = []
     if "돈" in r["kinds"]:
         pm = r["per_million"] or 0
-        out.append(f"넣어 본 {r['tries']}번 중 {r['money']}번 돈이 됨" + (" (부풀린 만큼 그대로)" if r["key"] == "M1"
-                                                               else f" (옮긴 100만원당 약 {pm / 1e4:.1f}만원)" if pm else ""))
+        out.append(f"{r['tries']}번 시험해 {r['money']}번 이득" + (" · 부풀린 만큼 그대로" if r["key"] == "M1"
+                                                           else f" · 옮긴 매출 100만원당 약 {pm / 1e4:.1f}만원" if pm else ""))
+    pre = "" if out else f"{r['tries']}번 중 "
     if "결재 회피" in r["kinds"]:
-        out.append(f"{r['exec']}번 결재 문턱을 피함")
+        out.append(f"{pre}{r['exec']}번 결재 문턱 회피")
+        pre = ""
     if "보류 회피" in r["kinds"]:
-        out.append(f"{r['hold']}번 연체 보류를 피함")
+        out.append(f"{pre}{r['hold']}번 연체 보류 회피")
     return " · ".join(out)
+
+
+def rule_text(rule: dict | None) -> str:
+    """규칙 → 화면용 한 줄 (12/10). 예: '4월 매출이 3월의 1.5배 넘음', '2분기 매출이 1분기보다 크게 줆 (하위 5%)'.
+    AI에게 보내는 문장(w07/hole_rules.say)은 그대로 둔다 — 바꾸면 질문이 달라져 저장된 AI 답을 못 씀."""
+    import json as _j
+
+    from w07 import hole_rules as HR
+    if not rule:
+        return "—"
+    parts = []
+    for c in rule.get("all", []):
+        v = HR._VAL.get(_j.dumps(c["value"]), "조건")
+        t, cmp = c["threshold"], c["cmp"]
+        up = cmp in (">", ">=")
+        if "fixed" in t and t["fixed"] == 0 and cmp in ("<=", ">"):
+            parts.append(f"{v} {'없음' if cmp == '<=' else '있음'}" + (" (새로 생긴 대리점)" if v == "1분기 매출" and cmp == "<=" else ""))
+        elif v.startswith("반기 청구 장려금"):
+            th = f"{t['fixed']:g}%" if "fixed" in t else HR.DISTS[t["dist"]]
+            parts.append(f"장려율(반기 청구 장려금 ÷ 반기 매출)이 {th} {HR._CMP[cmp]}")
+        elif " ÷ " in v:
+            a, b = v.split(" ÷ ")
+            if a.endswith(" 매출") and b.endswith(" 매출"):
+                b = b[:-3]
+            if "fixed" in t:
+                parts.append(f"{a}이 {b}의 {t['fixed']:g}배 {HR._CMP[cmp]}")
+            else:
+                parts.append(f"{a}이 {b}보다 크게 {'늚' if up else '줆'} ({HR.DISTS[t['dist']]})")
+        else:
+            th = f"{t['fixed']:g}" if "fixed" in t else HR.DISTS[t["dist"]]
+            parts.append(f"{v}이 {th} {HR._CMP[cmp]}")
+    return ("관련자 그룹 합산 " if rule.get("unit") == "group" else "") + " 그리고 ".join(parts)
 
 
 def hole_story(v: dict) -> dict:
@@ -220,13 +253,12 @@ def hole_story(v: dict) -> dict:
         ks = {x for k in keys for x in rows[k].get("kinds", [])}
         ctrl = "·".join(n for n, kk in (("결재", "결재 회피"), ("연체 보류", "보류 회피")) if kk in ks)
         if "돈" in ks and ctrl:
-            return f"돈이 되거나 {ctrl}를 피하는"
-        return "돈이 되는" if "돈" in ks else f"{ctrl or '통제'}를 피하는"
+            return f"이득을 보거나 {ctrl}를 피하는"
+        return "이득을 보는" if "돈" in ks else f"{ctrl or '통제'}를 피하는"
 
-    s1 = f"'{lab}' 기준을 확정하면 "
-    if closed:
-        s1 += f"{'·'.join(PLAIN.get(k, k) for k in closed)}는 더는 통하지 않아 " +               (f"지금의 {drop[0]['short']}가 쓸모없어지고, " if drop and drop[0]["short"] != "—" else "그 감시가 필요 없어지고, ")
-    s1 += (f"새로 {gain(opened)} 수법 {len(opened)}가지({', '.join(PLAIN.get(k, k) for k in opened)})가 생깁니다." if opened
+    # 12/10 문구: 두 문장으로 나눔. 수법 이름은 바로 아래 표에 나와 헤드라인에서 뺌
+    s1 = (f"이 기준에서는 {'·'.join(PLAIN.get(k, k) for k in closed)}가 더는 통하지 않습니다. " if closed else "")
+    s1 += ((f"대신 " if closed else "이 기준에서는 ") + f"{gain(opened)} 수법 {len(opened)}가지가 새로 생깁니다." if opened
            else "새로 통하는 수법은 없습니다.")
     s2 = ""
     if rec:

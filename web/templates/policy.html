@@ -53,6 +53,7 @@
 .pv-kv td{padding:3px 0;border-bottom:1px dashed #eef2f7;vertical-align:top}
 .pv-kv td:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:8px}
 .pv-kv tr.hl td{font-weight:700}
+.pv-kv-l td:last-child{text-align:left;white-space:normal}
 .pv-kv tr.cost td{color:#b45309}
 .pv-tbl{width:100%;border-collapse:collapse;font-size:.85rem}
 .pv-tbl th,.pv-tbl td{padding:5px 8px;border-bottom:1px solid #eef2f7;text-align:right;white-space:nowrap}
@@ -99,7 +100,7 @@
 {% else %}
 
 <div id="draft-top-box">{% include "_policy_draft_top.html" %}</div>
-<div class="pv-role">지금 역할: <b>{{ role }}</b> · {{ "확정(초안)을 할 수 있습니다" if can_confirm else "모든 화면을 볼 수 있고, 확정은 '" ~ exec_role ~ "' 역할만 합니다" }}</div>
+<div class="pv-role">지금 역할: <b>{{ role }}</b> · {{ "확정할 수 있습니다" if can_confirm else "모든 화면을 볼 수 있고, 확정은 '" ~ exec_role ~ "' 역할만 합니다" }}</div>
 
 {% set tabs = [("diag", "진단"), ("options", "선택지 비교"), ("whatif", "What-If"), ("sens", "민감도·목표 역산"), ("month", "이번 달 효과"), ("memo", "AI 메모·확정"), ("ask", "AI에게 묻기")] %}
 <div class="pv-tabs" role="tablist" id="pv-tabs">{% for key, name in tabs %}<button type="button" role="tab" data-tab="{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-controls="pane-{{ key }}">{{ name }}</button>{% endfor %}</div>
@@ -268,14 +269,16 @@
 <div id="memo-box" aria-live="polite">{% include "_policy_memo.html" %}</div>
 
 {# ---------------- 6. 확정 (초안) #}
-<div class="pv-sec" style="margin-top:26px">정책 확정 (초안 표시)</div>
+<div class="pv-sec" style="margin-top:26px">정책 확정</div>
 <div id="draft-box" aria-live="polite">{% include "_policy_draft.html" %}</div>
+{% if draft %}<details class="pv-redo" style="margin-top:12px"><summary style="cursor:pointer;font-size:.9rem;color:#334155">다른 안으로 다시 확정</summary>{% endif %}
 <form method="post" action="/policy/confirm" class="pv-form" data-ajax="confirm" style="margin-top:12px;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto">
   {% for x in ["base", "share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
   <div><label for="c-opt">선택안</label><select class="st-select" id="c-opt" name="option">{% for v, t in options %}<option value="{{ v }}" {{ 'selected' if v == cmp.recommended }}>{{ t }}{{ " (AI 추천)" if v == cmp.recommended }}</option>{% endfor %}</select></div>
   <div><label for="c-why">선택 이유 (결정 근거로 남김)</label><input class="st-input" id="c-why" name="reason" placeholder="예: 원가 상승 부담을 원래 비율로 나누고 G-01 재량 지급을 바로잡음"></div>
-  <div>{% if can_confirm %}<button class="st-btn pri">확정 (초안 표시)</button>{% else %}<button class="st-btn" disabled title="경영진 역할만 확정할 수 있습니다">확정 (경영진만)</button>{% endif %}</div>
+  <div>{% if can_confirm %}<button class="st-btn pri">확정</button>{% else %}<button class="st-btn" disabled title="경영진 역할만 확정할 수 있습니다">확정 (경영진만)</button>{% endif %}</div>
 </form>
+{% if draft %}</details>{% endif %}
 {% if not can_confirm %}<div class="pv-note" style="margin-top:6px">지금 역할은 <b>{{ role }}</b>입니다. 화면은 모두 볼 수 있고, 확정은 위쪽 역할을 '{{ exec_role }}'으로 바꾸면 할 수 있습니다.</div>{% endif %}
 
 </section>

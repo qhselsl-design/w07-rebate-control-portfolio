@@ -1,5 +1,4 @@
-{# 위쪽 확정 초안 띠 #}
+{# 위쪽 확정 띠 (12/10: 사건 번호 뺌, 2 규칙 검증으로 가는 길) #}
 {% if draft %}
-<div class="pv-draft" id="draft-top"><b>확정 — 다음 정산부터 적용 예정</b> · {{ draft.label }} · {{ draft.by }} {{ draft.at }}
-  <div class="pv-note">{% if draft.event_id %}사건 {{ draft.event_id }} 정책확정 · 2 규칙 검증이 이 기준을 읽습니다.{% else %}세션에만 저장한 초안입니다.{% endif %}</div></div>
+<div class="pv-draft" id="draft-top"><b>확정 · 다음 정산부터 적용</b> · {{ draft.label }} · {{ draft.by }} {{ draft.at }}{% if draft.event_id %} · <a href="/rules">2 규칙 검증에서 보기</a>{% else %} · 세션에만 저장한 초안{% endif %}</div>
 {% endif %}

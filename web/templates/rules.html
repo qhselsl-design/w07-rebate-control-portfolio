@@ -1,19 +1,6 @@
-{% extends "base.html" %}{% from "_cy.html" import rule_table %}{% from "_holes.html" import holes %}
+{% extends "base.html" %}{% from "_holes.html" import holes %}
 {% block body %}
 <div class="cy-big">적용 지급 기준: <b>{{ pc.label }}</b>{% if pc.confirmed %} · {{ pc.version }} · {{ pc.by }} {{ pc.on }} 확정{% endif %}</div>
-{{ st.caption(pc.say ~ (" — " ~ pc.note if not pc.confirmed else " (5 정책 선택에서 확정, 사건 " ~ pc.event_id ~ ")")) }}
+{{ st.caption(pc.say ~ (" — " ~ pc.note if not pc.confirmed else " (5 정책 선택에서 확정)")) }}
 {{ holes(hv, can_adopt) }}
-<div class="cy-big">지금 부정 정황 신호 (장려율 기준선)</div>
-<form method="get" action="/rules" data-auto style="max-width:260px"><label class="st-label">검증 달 (앞 달 전부로 기준을 정하고 이 달에 적용)</label>
-  <select class="st-select" name="m">{% for x in months %}<option value="{{ x }}" {{ 'selected' if x == t }}>{{ x[5:]|int }}월{{ ' · 가정' if x > '2026-06' }}</option>{% endfor %}</select></form>
-<div class="cy-big">학습 {{ m.train }} → 검증 {{ t[5:]|int }}월 · 장려율 기준선 <b>{{ '%.2f'|format(line) if line is not none else '—' }}%</b>
-  {% if m.gasang %}<span class="w-chip w-red">가정 데이터</span>{% endif %}</div>
-{{ st.caption("기준선 = 튀는 대리점을 빼고 다시 그은 평균+2σ (정답을 보지 않고 분포로만 정함)") }}
-{{ rule_table(m, only_hit=True) }}
-{{ st.caption("신호 " ~ m.min ~ "개 이상만 의심으로 올립니다 · 신호 1개뿐인 " ~ (m.rows|rejectattr("hit")|list|length) ~ "곳은 올리지 않습니다") }}
-{{ st.caption("이 기준선으로 고정하면 7~12월 채점 (정답은 규칙을 고정한 뒤 열었음): 부정 " ~ score.groups|length ~ "그룹 중 **" ~ score.caught|length ~ "그룹** 잡음 · 함정 " ~ score.traps ~ "곳 중 **" ~ score.traps_pass ~ "곳** 통과 · 잘못 잡음 **" ~ score.wrong|length ~ "곳**" ~ ((" (" ~ score.wrong|join(", ") ~ ")") if score.wrong else "")) }}
-<div>{{ st.button("이 기준선 채택", action="/rules/adopt", fields={"m": t}, pri=True, disabled=not can_adopt or line is none, title="" if can_adopt else "마스터관리담당만 채택합니다") }}</div>
-{% if rs.adopted %}{{ st.caption("채택됨: " ~ rs.version ~ " · " ~ rs.adopted.summary ~ " · " ~ rs.adopted.by ~ " · " ~ rs.adopted.on) }}
-{% else %}{{ st.caption("채택 전: 기준선을 매달 앞 달 전부로 다시 긋는 1~6월 고정 규칙(RS-001)을 씁니다") }}{% endif %}
-{{ st.caption("채택하면 감사 이력에 남고, 1 부정 진단·결재 화면 부서 신호가 이 기준선을 씁니다(지급 판정 규칙은 그대로). 새로 의심 후보가 된 대리점은 내부통제담당 확인 업무가 생깁니다.") }}
 {% endblock %}

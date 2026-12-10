@@ -465,7 +465,7 @@ CLS = {"변경 사유 확인": ("grn", "일치", "인정"), "관계 해소 주�
        "불충분": ("red", "불일치·부족", "추가자료 요청")}
 
 
-def reply_panel(st, title: str, d: dict, ai_items: dict, display, crumb: str = "소명 › 소명 회신 › 회신 검토") -> None:
+def reply_panel(st, title: str, d: dict, ai_items: dict, display, crumb: str = "") -> None:  # 12/10 경로·단계 줄 뺌
     """소명 회신 확인 (시연 영상 11): 회신 요약 3칸 → 질문별 대조 표(질문·증빙·AI 대조·AI 추천)."""
     qs = d.get("questions") or []
     reps = d.get("replies") or []
@@ -478,7 +478,7 @@ def reply_panel(st, title: str, d: dict, ai_items: dict, display, crumb: str = "
         ("회신", (last.get("date") or "-")[5:] or "아직 없음",
          ("기한 후 회신" if last.get("late") else "기한 안에 회신") + f" · 증빙 {n_files}건" if reps else "회신 기다리는 중"),
         ("AI 대조 · 일치", f"{ok}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c == "변경 사유 확인") or "-"),
-        ("AI 대조 · 불일치·부족", f"{bad}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c != "변경 사유 확인") or "-")], crumb=crumb).replace(
+        ("AI 대조 · 불일치·부족", f"{bad}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c != "변경 사유 확인") or "-")], crumb=crumb, steps=()).replace(
         "<b>결재 요약</b>", "<b>회신 요약</b>").replace(
         '<span class="cur">3 결재</span>', '<span class="cur">3 회신 확인</span>'), unsafe_allow_html=True)
     rows = ""
@@ -489,7 +489,7 @@ def reply_panel(st, title: str, d: dict, ai_items: dict, display, crumb: str = "
                  f'<td class="w-small">{_e(", ".join(display(f) for f in q["files"]) or "없음")}</td>'
                  f'<td><span class="w-{col}" style="background:none;font-weight:700">● {_e(word)}</span><div class="w-small">{_e(note)}</div></td>'
                  f'<td><span class="w-chip w-{col}">{_e(rec)}</span></td></tr>')
-    st.markdown('<div class="w-card"><div class="w-card-hd"><b>질문별 대조</b> <span class="w-small">AI가 회신 증빙을 질문에 배정하고 원본과 대조 · 불일치는 부정 판단이 아님 (M6)</span></div>'
+    st.markdown('<div class="w-card"><div class="w-card-hd"><b>질문별 대조</b> <span class="w-small">AI가 회신 증빙을 질문에 배정하고 원본과 대조 · 불일치는 부정 판단이 아님</span></div>'
                 f'<table class="g-tbl"><tr><th>질문</th><th>증빙</th><th>AI 대조</th><th>AI 추천</th></tr>{rows}</table></div>',
                 unsafe_allow_html=True)
 

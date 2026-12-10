@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
 from datetime import date
 from functools import wraps
@@ -29,6 +30,27 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("W07_WEB_SECRET") or "w07-demo"  # 역할·장면 기억용 (서버를 다시 켜도 유지)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.globals.update(colw=shell.colw)
+
+# 12/10 연결 받기는 여러 스레드(threaded=True)로, 요청 처리는 한 번에 하나씩.
+# 한 줄 서버는 크롬이 미리 열어 두는 빈 연결(요청 없음)을 붙잡고 기다리느라 첫 화면이 멈췄다. 처리 순서는 예전과 같아 SQLite·Store를 동시에 쓰지 않는다.
+_one = threading.Lock()
+_wsgi = app.wsgi_app
+
+
+def _one_at_a_time(environ, start_response):
+    with _one:
+        return list(_wsgi(environ, start_response))
+
+
+app.wsgi_app = _one_at_a_time
+
+
+def _rule_text(rule):
+    from . import cycle
+    return cycle.rule_text(rule)
+
+
+app.jinja_env.filters.update(rule_text=_rule_text)
 app.jinja_env.filters.update(nm=lambda t: Markup(shell.nm(t)), md=shell.md, mdi=shell.mdi, esc=shell.esc, man=ui.man)
 app.register_blueprint(policy_bp)  # 경영진 화면 /policy (web/policy_view.py)
 
@@ -505,29 +527,11 @@ def diag():
                 work=_work_of({r["id"] for r in m["rows"] if r["hit"]}))
 
 
-def _with_line(rs: dict, t: str):
-    """검증 달 t의 장려율 기준선(앞 달 전부, 튀는 대리점 빼고 평균+2σ)을 고정한 묶음과 그 기준선. 기준선을 못 그으면 (rs, None)."""
-    from w07 import rules_spec as R
-    r1 = next(r for r in R.check_set(R.RS001)["rules"] if r["id"] == "R1")
-    line = R.threshold(r1, t)
-    if line is None:
-        return rs, None
-    fixed = dict(r1, vs="fixed", threshold={"fixed": round(line, 2)})
-    return dict(rs, rules=[fixed if r["id"] == "R1" else r for r in rs["rules"]]), round(line, 2)
-
-
 @app.get("/rules")
 @gate
 def rules():
-    from w07 import rules_spec
     from . import cycle
-    rs = cycle.adopted()
-    t = request.args.get("m") if request.args.get("m") in cycle.TEST_MONTHS else cycle.REAL_LAST
-    cand, line = _with_line(rs, t)
-    r1 = next((r for r in rs["rules"] if r["id"] == "R1"), {})
-    now_line = r1.get("threshold", {}).get("fixed")
-    return page("rules.html", None, stage="2 규칙 검증", rs=rs, t=t, months=cycle.TEST_MONTHS, line=line, now_line=now_line,
-                m=cycle.month_rs(t, cand), score=rules_spec.score(cand), can_adopt=role() == config.TEAM_MASTER,
+    return page("rules.html", None, stage="2 규칙 검증", can_adopt=role() == config.TEAM_MASTER,
                 pc=cycle.confirmed_policy(), hv=cycle.hole_view())
 
 
@@ -589,27 +593,6 @@ def rules_agent_retry():
     return redirect("/rules#bundles")
 
 
-@app.post("/rules/adopt")
-@gate
-def rules_adopt():
-    from . import cycle
-    t = request.form.get("m") if request.form.get("m") in cycle.TEST_MONTHS else cycle.REAL_LAST
-    if role() != config.TEAM_MASTER:
-        fsession["flash"] = shell.flash_err("기준 채택은 마스터관리담당만 할 수 있습니다", "기준 채택")
-        return redirect(f"/rules?m={t}")
-    cand, line = _with_line(cycle.adopted(), t)
-    if line is None:
-        fsession["flash"] = shell.flash_err("이 달은 기준선을 그을 학습 데이터가 없습니다", "기준 채택")
-        return redirect(f"/rules?m={t}")
-    train = cycle.month_rs(t, cand)["train"]
-    body = {"rules": cand["rules"], "combine": cand["combine"]}
-    submit(EventType.기준채택, {"rules": json.dumps(body, ensure_ascii=False, sort_keys=True),
-                              "summary": f"장려율 기준선 {line:.2f}% (학습 {train})",
-                              "basis": "튀는 대리점을 빼고 다시 그은 평균+2σ", "by": role()},
-           "-", "2 규칙 검증 장려율 기준선 채택 (화면)", head_word="채택됨")
-    return redirect(f"/rules?m={t}")
-
-
 @app.errorhandler(404)
 def nf(_):
     return "찾을 수 없습니다. 주소를 확인해 주세요.", 404
@@ -650,10 +633,10 @@ def main():
         if os.environ.get("WERKZEUG_RUN_MAIN") == "true":  # 다시 켜지는 쪽(실제 서버)에서만 화면 파일을 지켜봄
             devmode.start_watch()
         skip = [str(f) for f in devmode.screen_files()]
-        app.run(host="127.0.0.1", port=port, debug=False, threaded=False, use_reloader=True,
+        app.run(host="127.0.0.1", port=port, debug=False, threaded=True, use_reloader=True,
                 extra_files=devmode.restart_files(), exclude_patterns=skip)
     else:
-        app.run(host="127.0.0.1", port=port, debug=False, threaded=False)
+        app.run(host="127.0.0.1", port=port, debug=False, threaded=True)
 
 
 if __name__ == "__main__":

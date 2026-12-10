@@ -2,7 +2,7 @@
 
 화면은 판단하지 않는다. 사건을 session.submit으로 넘기고, 다시 만든 Store를 읽기만 한다 (app.py와 같은 원칙).
 Store는 사건이 바뀔 때만 다시 만들고, 그 사이에는 메모리에 둔다.
-서버는 한 줄로(threaded=False) 돌리므로 sqlite 연결을 여러 스레드가 나눠 쓰지 않는다.
+서버는 연결 받기만 여러 스레드로 나누고 요청 처리는 한 번에 하나씩(web/server.py 잠금)이라 sqlite 연결을 동시에 쓰지 않는다.
 """
 from __future__ import annotations
 
