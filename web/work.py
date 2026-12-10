@@ -281,9 +281,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         if nb_ and not one_grp:  # 정상 일괄: 첫 화면 = 건별 처리 (위험한 건 하나씩 + 나머지 묶음 한 줄)
             (t_items, t_ai, t_fact, t_rf, t_doc), R_box = _two_col(
                 st, wid, [f"건별 처리 {n}", "정산 지표 · AI 브리핑", "규칙 근거", "장려금 증감", "문서"])
-        else:
-            (t_ai, t_fact, t_rf, t_items, t_doc), R_box = _two_col(
-                st, wid, ["AI 브리핑", "관계 근거", "장려금 증감", f"건별 처리 {n}", "문서"])
+        else:  # 12/10 그룹 결재도 정상 결재와 같은 양식: 첫 탭 '결재 확인' = 자동 보류 → AI 추천 → 지표 → 건별 줄 → 더 보기 (문서 탭 뺌)
+            (t_ai, t_items, t_fact, t_rf), R_box = _two_col(st, wid, ["결재 확인", f"건별 확인 {n}", "관계 근거", "장려금 증감"])
         _pts = [x_ for x_ in (json.loads(pt_row["findings_json"] or "[]") if pt_row and pt_row["status"] in ("AI", "저장한 답") else [])]
         _rid_of = {l_["agency_id"]: l_["rebate_id"] for l_ in lines}
         _need = {}
@@ -297,7 +296,20 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             if a_ in _rid_of and a_ not in _need:
                 _need[a_] = {"agency": a_, "kind": None, "point": "부정 진단 신호 " + " · ".join(sg_), "settle": True}
         _ai_main, _need_slot = t_ai.container(), t_ai.container()
+        grp_two = not (nb_ and not one_grp)  # 그룹 결재 (상신·영업임원 결정)
+        if grp_two:
+            _tiles_c, _more_c = t_ai.container(), t_ai.container()  # 12/10 건별 줄은 '건별 확인' 탭으로
+            _hp_ = _hold_planned(s, [l_["rebate_id"] for l_ in lines if l_["result"] != "제외"])
+            if _hp_:
+                _ha, _hn = sum(_hp_.values()), len(_hp_)
+                _all = _hn == len([l_ for l_ in lines if l_["result"] != "제외"])
+                _ai_main.markdown(
+                    '<div class="h-banner" style="background:#FFFAEB;border-color:#FEDF89;color:#93370D;margin-bottom:8px">'
+                    f'<div><b>{"모두" if _all else f"{_hn}곳"} 이체 때 자동 보류</b><div class="w-small">30일 초과 연체 → '
+                    f'{"영업임원이 " if stage == "상신" else ""}승인해도 {_ha:,}원 {"전액 " if _all else ""}보류 · 완납하면 다음 정산 때 지급</div></div></div>')
         t_ai = _ai_main
+        if grp_two:  # 건별 줄이 같은 탭에 있어 '확인이 필요한 건' 목록은 겹침 → 그리지 않음
+            _need_slot = t_ai.empty()
         with _need_slot.container(border=True):
             _rest_w = "나머지는 묶음으로 한 번에 결재" if nb_ and not one_grp else "나머지는 그룹 결정이 그대로 적용"
             st.markdown(f'<b>확인이 필요한 건 {len(_need)}건</b> <span class="w-small">AI가 짚은 건 · 정산 지표 경고 · {_rest_w}</span>'
@@ -313,6 +325,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         t_rf.markdown(_rf2.mini_html(sorted({l_["agency_id"] for l_ in lines}), ("장려금", "채권"),
                                      (f'{ui.glabel(grp_id)} 장려금·채권 증감 (1~6월, 천원)' if one_grp
                                       else f'이번 결재 {len({l_["agency_id"] for l_ in lines})}곳 장려금·채권 증감 (1~6월, 천원)')))
+        if t_doc is None:
+            t_doc = t_ai.empty()  # 그룹 결재는 문서 탭 없음 → 그린 뒤 지움
         with t_doc:
             _docs = s.q("SELECT DISTINCT w2.work_id, w2.title FROM work_claim l JOIN work_claim l2 ON l2.rebate_id=l.rebate_id "
                         "JOIN work_item w2 ON w2.work_id=l2.work_id WHERE l.work_id=? AND w2.kind='소명요청' ORDER BY w2.work_id", (wid,))
@@ -321,6 +335,9 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             for x_ in _docs:
                 if st.toggle(f"소명 요청서 {x_['work_id']} 미리보기", key=f"doc-{wid}-{x_['work_id']}"):
                     pdfdoc.show_preview(st, pdfdoc.md_to_pdf(report.inquiry_letter(s, x_["work_id"])))
+        if grp_two:
+            t_doc.clear()
+            _need_slot.clear()
     if kind == WorkKind.승인 and j and not (two or sub_wait):
         f_cnt = {}
         for i_ in final.get("items", []):
@@ -450,7 +467,9 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         _head_ph.clear()
     ar_open = kind == WorkKind.채권협의 and is_open and d.get("단계") != "확인 대기"  # 채권 검토는 ar.py가 2단으로 그림
     with (_dec_slot.container() if hide_dec else R_box if two else st.container(border=not ar_open)):
-        if two:
+        if two and one_grp:  # 12/10 건수·합산은 머리 칩에 있어 결정 칸에서 뺌 (제목은 아래 '결정' 고르기와 겹침)
+            pass
+        elif two:
             st.markdown(item_view.decide_head([("대상", f"{n}건", (f"{grp_id} 합산" if one_grp else "장려금")),
                                                ("합산 금액", ui.man(amt), f"{amt:,.0f}원")]))
         elif is_open and not ar_open:
@@ -488,7 +507,10 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 extra += "<div><b>자료 한계</b></div><ul>" + "".join(f"<li>{md(x)}</li>" for x in j["limits"]) + "</ul>"
             short = " · ".join(ui.rule_short(x) for x in sit)
             if settle_:
-                (t_ai if two else evid_slot).markdown(_settle_card(settle_, ag_names, narrow=two))  # 그룹 결재는 첫 탭(AI 브리핑)에
+                if two and grp_two:
+                    _tiles_c.markdown(_settle_card(settle_, ag_names, group=True))
+                else:
+                    (t_ai if two else evid_slot).markdown(_settle_card(settle_, ag_names, narrow=two))  # 그룹 결재는 첫 탭(AI 브리핑)에
             if two:
                 evid_slot.markdown(ui.sec("시스템 규칙 판정", "규칙이 바닥선 · AI 추천은 그 위에서"))
                 ai_box = evid_slot
@@ -541,16 +563,18 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 _fold = ("<ul class='w-small'>" + "".join(f"<li>{ui.esc(ui.named(b_, ag_names))}</li>" for b_ in _known) + "</ul>"
                          + (rollforward.mini_html(_members, ("장려금", "채권"), "장려금·채권 증감 (1~6월, 천원)") if len(_members) <= 6 else ""))
                 from w07 import item_view as _iv                   # 12/09: 부정 진단 신호·정산 지표와 겹치는 확인할 점은 브리핑에서 뺌
-                t_ai.markdown(ui.brief_html(_fd, _cond, ui.finding_points(_iv.brief_points(pt_items), ag_names,
-                                                                          [f_["text"] for f_ in _facts if not _iv.overlaps_panels(f_["text"])]),
+                _fx = [f_["text"] for f_ in _facts if not _iv.overlaps_panels(f_["text"])]
+                if grp_two:  # 12/10 머리 칩(합산 > 한도)과 같은 줄 · 자동 보류와 같은 연체 줄은 뺌
+                    _fx = [x_ for x_ in _fx if "결재 대상" not in x_ and "연체" not in x_]
+                t_ai.markdown(ui.brief_html(_fd, _cond, ui.finding_points(_iv.brief_points(pt_items), ag_names, _fx),
                                             [(f"확인된 사실 {len(_known)}개 · 장려금·채권 이력", _fold)],
-                                            note=f"규칙 추천 {rec}이 바닥선 · 추천만, 결정은 사람"))
+                                            note="추천만 · 결정은 사람" if grp_two else f"규칙 추천 {rec}이 바닥선 · 추천만, 결정은 사람"))
                 if links:
                     evid_slot.markdown("<div class='w-small'><b>관련 결재</b><ul>" + "".join(f"<li>{x}</li>" for v_ in links.values() for x in v_)
                                        + "</ul></div>")
                 _sg = s.one("SELECT result_json FROM ai_signal WHERE work_id=? ORDER BY signal_id DESC LIMIT 1", (wid,))
                 _nsig = len([u_ for u_ in json.loads(_sg["result_json"]) if u_["level"] != "낮음"]) if _sg else 0
-                merged = t_ai.expander(f"부서 신호 {_nsig}건 — 다른 부서만 아는 사실")
+                merged = (_more_c if grp_two else t_ai).expander(f"부서 신호 {_nsig}건 — 다른 부서만 아는 사실")
             else:
                 ai_box.markdown(ui.points_html(pt_row, ag_names, final, links))
         elif j and j.get("report"):  # C4 사후검토: AI 확인할 점 → AI 추천 → (접은) 보고서 PDF
@@ -689,7 +713,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             if kind == WorkKind.소명요청 and not ui.replied(d):
                 st.caption("회신이 오기 전에도 '추가자료 요청' 등 결정은 할 수 있지만, 보통은 회신을 받은 뒤 결정합니다.")
             opinion = ""
-            if stage == "상신" and risk and kind != WorkKind.사후검토:  # 사후검토는 위 이해충돌 안내와 같은 내용
+            if stage == "상신" and risk and kind != WorkKind.사후검토 and not (two and one_grp):  # 사후검토는 위 이해충돌 안내와 같은 내용 · 그룹 결재는 의견 초안 안에
                 quoted = ", ".join(f"‘{ui.esc(x)}’" for x in ui.risk_lines(facts, risk))
                 st.markdown(f"**영업임원이 특히 볼 점** — 규칙 추천의 {quoted}. <span class='w-small'>의견은 선택입니다</span>")
             if kind == WorkKind.사후검토 and stage == "결정":  # B안: 회신 판단 = 이 결정
@@ -833,7 +857,8 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                         f'<div class="w-tile"><div class="w-small">{lab}</div><div class="w-tnum w-{col}" style="background:none">{len(ids_)}건</div>'
                         f'<div class="w-small">{sum(amt_of.get(x, 0) for x in ids_):,}원 · {why}</div></div>'
                         for lab, ids_, col, why in groups) + '</div>')
-                st.caption("결과: " + " · ".join(parts))
+                if not (two and one_grp and decision == "상신"):  # 상신은 단추 이름에 있음
+                    st.caption("결과: " + " · ".join(parts))
             items_differ = bool(final.get("decision")) and decision not in (None, "반려", "보류") and (
                 set(hold) != set(want3) or (stage != "상신" and set(item_cond) != set(want2)))
             differs = differs or items_differ
@@ -867,9 +892,11 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                 draft = final.get("why", "") if final else ""
                 if draft:
                     label = "덧붙일 의견 (선택 — AI 초안을 채워 두었습니다)"
-                note = st.text_area(label, value=draft, key=f"note-{wid}", height=90,
-                                    placeholder="여기 적은 판단은 영업임원 화면에 '영업지원팀 상신 의견'으로 따로 보입니다.")
-                st.caption(f"{len(note.strip())}자")
+                with (st.expander(f"영업임원에게 덧붙일 의견 (선택" + (f" · AI 초안 {len(draft)}자)" if draft else ")"))
+                      if two and one_grp else st.container()):  # 12/10 그룹 결재: 의견은 접어 둠 (초안은 그대로 채워짐)
+                    note = st.text_area(label, value=draft, key=f"note-{wid}", height=90,
+                                        placeholder="여기 적은 판단은 영업임원 화면에 '영업지원팀 상신 의견'으로 따로 보입니다.")
+                    st.caption(f"{len(note.strip())}자")
             else:
                 _whys = ""
                 if normal_batch:
@@ -900,7 +927,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             if not ack:
                 _ln = S.get(f"itst-{wid}", {}).get("left_n")
                 why_blocked.append((f"확인 필요 {_ln}건 남음" if _ln else "확인 필요한 건이 남음")
-                                   + (" ('건별 처리' 탭의 빨간 [확인])" if two else " (위 건별 처리의 빨간 [확인])"))
+                                   + (" ('건별 확인' 탭의 빨간 [확인])" if two and one_grp else " ('건별 처리' 탭의 빨간 [확인])" if two else " (위 건별 처리의 빨간 [확인])"))
             if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
                 why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
             if decision and ui.key(decision) == "조건부승인" and not condition:
@@ -914,10 +941,14 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                     why_blocked.append(f"당시 경위를 {config.RISK_NOTE_MIN}자 이상 적으세요")
             if why_blocked and decision:
                 st.caption(" · ".join(why_blocked))
-            go_label = ("결정 제출 — 영업임원에게 상신 →" if decision == "상신" else
+            go_label = (f"영업임원에게 상신 ({len(claim_ids)}건) →" if decision == "상신" and two and one_grp else
+                        "결정 제출 — 영업임원에게 상신 →" if decision == "상신" else
                         f"결정 제출 (그룹 {len(lines)}건) →" if group_mode else
                         f"결정 제출 ({len(claim_ids)}건) →" if kind == WorkKind.승인 else "결정 제출 →")
-            if st.button(go_label, key=f"go-{wid}", pri=True, disabled=bool(why_blocked), busy=True):
+            auto_ = normal_batch and S.get("nb_auto") == wid
+            if auto_:
+                S["nb_auto"] = None  # 한 번만 (막히면 결정 칸이 그대로 보이고 사람이 단추로 제출)
+            if (auto_ and not why_blocked) or st.button(go_label, key=f"go-{wid}", pri=True, disabled=bool(why_blocked), busy=True):
                 items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
                 if items and decision != "반려":
                     items += ";*=통과"
@@ -930,7 +961,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
                              f"work_item#{wid}", f"{wid} {decision} ({role}, 화면)",
                              then=({"url": "/inquiries/done", "done_iq": wid}
                                    if kind == WorkKind.소명요청 and decision != "추가자료 요청" else None))
-            if two and decision:
+            if two and decision and (differs or not one_grp):  # 12/10 그룹 결재는 다를 때만
                 st.markdown(f'<div class="w-small" style="margin-top:4px">{ui.chip("AI 추천과 다름" if differs else "AI 추천과 같음", "yel" if differs else "grn")}'
                             f' {rec_name} {ui.esc(ai_rec or "-")} · 이력에 남음</div>')
         elif w["decision"] and kind in (WorkKind.승인, WorkKind.채권협의, WorkKind.사후검토):
@@ -1089,7 +1120,7 @@ def _settle(s, lines: list) -> dict | None:
         return None
 
 
-def _settle_card(t: dict, names: dict, narrow: bool = False) -> str:
+def _settle_card(t: dict, names: dict, narrow: bool = False, group: bool = False) -> str:
     """결재 화면 '정산 지표' 카드: 요약 다섯 칸 + 기준을 벗어난 곳만 빨간 표, 나머지는 접어 둠 (37건 결재가 무거워지지 않게)."""
     e, T = ui.esc, t["totals"]
 
@@ -1112,6 +1143,14 @@ def _settle_card(t: dict, names: dict, narrow: bool = False) -> str:
         ("⑤ 주문 ÷ 실적", "이상 없음" if T["order_ok"] else "확인",
          (f"{lo:.2f}~{hi:.2f} · 기준선 0.23~0.28" if lo is not None else "주문 기록 없음"), "" if T["order_ok"] else "bad")],
         cols=3 if narrow else 0)
+    if group:  # 12/10 그룹 결재: 네 칸(④ 보류는 위 자동 보류 안내로) · 대리점 표는 접음
+        tiles = ui.tiles([
+            ("장려율", pct(T["rate"]), f"중앙값 {pct(t['median'])}", "bad" if rate_warn else ""),
+            ("장려금 후 이익", ui.man(T["contrib"]), f"이익률 {pct(T['contrib'] / T['sales'] if T['sales'] else None)} · 추정",
+             "bad" if margin_warn else "ok"),
+            ("÷ 매출총이익", pct(T["share"]), f"정책 몫 {pct(t['share_cap'])}", "warn" if T["over_share"] else "ok"),
+            ("주문 ÷ 실적", "이상 없음" if T["order_ok"] else "확인",
+             (f"{lo:.2f}~{hi:.2f} · 기준선 0.23~0.28" if lo is not None else "주문 기록 없음"), "" if T["order_ok"] else "bad")])
 
     def row(r, warn: bool) -> str:
         nm = names.get(r["agency"], r["agency"])
@@ -1136,6 +1175,10 @@ def _settle_card(t: dict, names: dict, narrow: bool = False) -> str:
                  f'<div style="overflow-x:auto"><table class="v-tbl">{head}{"".join(row(r, True) for r in warn_rows)}</table></div>')
     else:
         body += '<div class="w-small" style="margin-top:10px;color:#667085">기준을 벗어난 곳 없음 · 경고 기준은 예시값(정책 확정 때 정함)</div>'
+    if group:
+        return tiles + (f'<details style="margin:4px 0 8px"><summary class="w-small">대리점별 정산 지표 표 ▸</summary>'
+                        f'<div style="overflow-x:auto"><table class="v-tbl">{head}{"".join(row(r, bool(r["warn"])) for r in t["rows"])}</table></div>'
+                        '<div class="w-small">확인할 거리이지 부정 판단이 아님 · 경고 기준은 예시값</div></details>')
     rest = [r for r in t["rows"] if not r["warn"]]
     if rest:
         body += (f'<details style="margin-top:8px;color:#667085"><summary>나머지 {len(rest)}곳 지표 (기준 안) ▸</summary>'
@@ -1240,8 +1283,11 @@ def _normal_list(st, S: dict, s, w, lines: list) -> None:
     st.markdown(f'<div class="w-small" style="margin:6px 0">확인 {done}/{total}'
                 + (f' · <b style="color:#b42318">{left}건 남음</b> — 모두 확인하면 결정을 제출할 수 있습니다' if left else ' · 모두 확인했습니다')
                 + '</div>')
-    if st.button(f"결정 제출로 → ({len(act)}건)", key=f"nb-go-{wid}", pri=not left, wide=True):
+    # 12/10 모두 확인했으면 이 단추가 곧 결정 제출 (결정 칸을 한 번 더 거치지 않음). 막히는 이유가 있으면 결정 칸에서 보여 줌
+    if st.button(f"결정 제출 ({len(act)}건) →" if not left else f"결정 칸으로 → ({len(act)}건)", key=f"nb-go-{wid}",
+                 pri=not left, wide=True, busy=not left):
         S["nb_pick"] = wid
+        S["nb_auto"] = wid if not left else None
         go_work(S, wid)
 
 

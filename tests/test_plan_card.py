@@ -19,6 +19,7 @@ def cond_event(s):
     return e
 
 
+@unittest.skipUnless(config.AR_OFFSET_FLOW, "12/09 B+: 30일 초과 연체는 이체 때 자동 보류 — 회수 계획 확인 조건은 상계 흐름(AR_OFFSET_FLOW)이 켜졌을 때만")
 class TestPlanCard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

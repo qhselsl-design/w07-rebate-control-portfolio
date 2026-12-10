@@ -44,7 +44,7 @@ PLAN_RULES = """할 일: 질문에 답하려면 어떤 도구를 어떤 조건�
 - 도구는 최대 4번. 두 안을 비교하려면 what_if를 조건만 바꿔 여러 번 부릅니다.
 - 퍼센트 조건은 % 숫자 그대로(55.7%면 55.7). goal_seek의 target은 원 단위(1억 = 100000000) 또는 0~1 비율.
 - '그럼 60%는?'처럼 앞 질문을 잇는 질문이면 '직전 질문'의 조건을 이어받습니다.
-- 연체 보류 기준(일)을 묻는 질문은 hold_rule을 부릅니다(직전 장려금 몫이 있으면 share_pct도 넘김). 장려금 몫만 묻는 질문은 what_if.
+- 연체 보류 기준(일)을 묻는 질문은 hold_rule을 부릅니다(직전 장려금 몫이 있으면 share_pct도 넘김). 장려금 몫만 묻는 질문은 what_if. 화면에서는 장려금 몫을 '매출총이익 배분율'(또는 '배분율')이라고 부르니 같은 말로 알아듣습니다(share_pct).
 - '진단'·'문제'를 묻는 질문은 diagnosis, '의심 신호'를 묻는 질문은 fraud_signals(질문에 나온 달, 없으면 2026-06).
 도구 목록:
 """
@@ -222,7 +222,7 @@ def fake_plan(q: str, last: Optional[dict] = None) -> dict:
         return {"in_scope": True, "calls": [{"tool": "hold_rule", "args": args}]}
     if "민감" in q:
         return {"in_scope": True, "calls": [{"tool": "sensitivity", "args": args}]}
-    if p or "몫" in q or (last and q.strip().startswith("그럼")):
+    if p or "몫" in q or "배분율" in q or (last and q.strip().startswith("그럼")):
         return {"in_scope": True, "calls": [{"tool": "what_if", "args": args}]}
     if any(w in q for w in ("비교", "선택지", "추천", "어떤 안", "무슨 안")):
         return {"in_scope": True, "calls": [{"tool": "compare_options", "args": {}}]}

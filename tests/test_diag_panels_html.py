@@ -32,15 +32,18 @@ class ScreenTest(unittest.TestCase):
 
     def test_cards_with_detail_buttons(self):
         """12/08 사용자: 진단 요약 = 정책 선택 진단 카드처럼 제목 + 굵은 한 줄, '세부 확인'을 누르면 그 판(표·그래프)이 열림."""
-        self.assertEqual(self.html.count('class="cd'), len(self.ps))
+        self.assertEqual(self.html.count('class="rw '), len(self.ps))      # 12/10: 결론 줄 (확정 → 가설 → 판단 보류)
         self.assertEqual(self.html.count(">세부 확인 ▾</button>"), len(self.ps))
         for p in self.ps:
             n = p["번호"]
             self.assertIn(f'aria-controls="dp-{n}"', self.html)
             self.assertIn(f'<div class="pd" id="dp-{n}" hidden>', self.html)      # 처음엔 닫힘
         self.assertIn("장려율–다음 달 실적 상관 +0.07", self.html)
-        self.assertLess(self.html.index('class="cards"'), self.html.index("한눈에 보기"))
-        self.assertLess(self.html.index("한눈에 보기"), self.html.index('id="dp-1"'))
+        self.assertNotIn("한눈에 보기", self.html)                          # 12/10: 한눈 그래프는 각 세부로
+        i = [self.html.index(t) for t in ("확정 — ", "가설 — ", "판단 보류 — ")]
+        self.assertEqual(i, sorted(i))
+        self.assertLess(self.html.index('aria-controls="dp-3"'), self.html.index('id="dp-3"'))   # 세부는 그 줄 바로 아래
+        self.assertLess(self.html.index('id="dp-3"'), self.html.index('aria-controls="dp-4"'))
 
     def test_charts_only_carry_table_numbers(self):
         """그래프 숫자는 판 표에 나온 값 그대로 (새로 지어내지 않음)."""
@@ -55,10 +58,13 @@ class ScreenTest(unittest.TestCase):
         det = C.by_panel(self.ps)
         self.assertEqual(sorted(det), [p["번호"] for p in self.ps])                 # 판마다 그래프
         self.assertEqual(det[7][0]["계열"]["곳 수"], [float(v) for v in P[7]["그래프"]["계열"]["곳 수"]])
-        n = sum(len(v) for v in det.values()) + len(ov)
+        self.assertTrue(all(len(v) == 2 for v in det.values()))                  # 12/10: 판마다 그래프 2개
+        n = sum(1 for v in det.values() for c in v if c["종류"] != "범위")
         self.assertEqual(self.html.count("data-c="), n)
         self.assertIn("chart.umd.min.js", self.html)
-        for c in ov + [c for v in det.values() for c in v]:
+        rg = det[6][0]
+        self.assertEqual((rg["종류"], rg["값"], rg["범위"]), ("범위", 0.072, [-0.05, 0.19]))   # 판 6 표2 그 줄 그대로
+        for c in ov + [c for v in det.values() for c in v if c["종류"] != "범위"]:
             self.assertTrue(all(x is not None for vs in c["계열"].values() for x in vs), c["제목"])
             json.dumps(c, ensure_ascii=False)
 

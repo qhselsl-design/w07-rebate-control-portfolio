@@ -60,6 +60,22 @@ tr.sum td{font-weight:500}
 .cv{position:relative;height:220px;margin-top:4px}
 .pn .cg{margin-top:10px}
 .pd .pn{border-top:3px solid #2563EB}
+.gh{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 2px}
+.go{margin-left:auto;font-size:12px;padding:4px 12px;border-radius:6px;background:#2563EB;color:#fff;text-decoration:none}
+.gs{font-size:13px;font-weight:700;margin:16px 0 4px;color:var(--text-secondary)}
+.rw{border:0.5px solid var(--border);border-radius:10px;padding:9px 12px;margin-top:6px;background:var(--surface-2);display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:start}
+.rw.g-ok{border-left:4px solid #16A34A}.rw.g-hy{border-left:4px solid #D97706}.rw.g-ho{border-left:4px solid #94A3B8}
+.rw .tt{font-size:12px;color:var(--text-secondary);font-weight:400}.rw .big{font-size:15px}.rw .dt{margin-top:0}
+.rw .nt{grid-column:1/-1;margin-top:2px}
+.rd{margin-top:8px;padding:6px 10px;border-left:3px solid #2563EB;background:var(--bg-neutral);border-radius:4px;font-size:12px;line-height:1.6}
+details.fx{margin-top:8px}details.fx summary{cursor:pointer;color:#2563EB;font-size:12px}
+.rg{position:relative;height:56px;margin:18px 8px 4px}.rg .ax{position:absolute;left:0;right:0;top:27px;height:2px;background:var(--border)}
+.rg .nb{position:absolute;top:12px;height:32px;background:var(--bg-success);border-radius:4px}
+.rg .z{position:absolute;top:8px;height:40px;width:1px;background:#64748B}
+.rg .ci{position:absolute;top:24px;height:8px;border-radius:4px;background:#2563EB}
+.rg .pt{position:absolute;top:20px;width:12px;height:12px;margin-left:-8px;border-radius:50%;background:#fff;border:3px solid #2563EB}
+.rg .lb{position:absolute;top:-16px;transform:translateX(-50%);font-size:11px;font-weight:700;white-space:nowrap}
+.rg .tk{position:absolute;top:48px;transform:translateX(-50%);font-size:10px;color:var(--text-muted)}
 """
 
 # 단독 파일로 열 때 쓰는 색 (위젯 안에서는 바깥 변수가 이김)
@@ -240,8 +256,23 @@ def summary_html(ps: list[dict], reads: Optional[dict] = None) -> str:
 CHART_JS = "https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"
 
 
+def range_html(c: dict) -> str:
+    """상관 하나 = 점 + 범위 막대, '거의 무관' 구간을 옅게 (12/10). 그리는 숫자는 판 표에 나온 값 그대로."""
+    est, (lo, hi), band = c["값"], c["범위"], c["무관"]
+    w = max(0.5, abs(lo) * 1.2, abs(hi) * 1.2, band * 1.5)
+    X = lambda v: f"{(v + w) / (2 * w) * 100:.1f}%"        # noqa: E731
+    return (f'<div class="cw"><div class="ct">{_e(c["제목"])}</div><div class="rg"><div class="ax"></div>'
+            f'<div class="nb" style="left:{X(-band)};width:{band / w * 50:.1f}%"></div><div class="z" style="left:{X(0)}"></div>'
+            f'<div class="ci" style="left:{X(lo)};width:{(hi - lo) / (2 * w) * 100:.1f}%"></div><div class="pt" style="left:{X(est)}"></div>'
+            f'<div class="lb" style="left:{X(est)}">{est:+.2f} (범위 {lo:+.2f} ~ {hi:+.2f})</div>'
+            + "".join(f'<div class="tk" style="left:{X(v)}">{v:+g}</div>' for v in (-band, 0, band))
+            + f'</div><div class="wn">초록 = 거의 무관 구간 · {_e(c["주"])}</div></div>')
+
+
 def chart_html(c: dict, cid: str) -> str:
     """그래프 한 칸: (메시지) · 제목 · 캔버스 · 주. 그리는 것은 아래 DRAW 스크립트 (정책 선택 그래프와 같은 Chart.js)."""
+    if c.get("종류") == "범위":
+        return range_html(c)
     spec = html.escape(json.dumps({k: c[k] for k in ("종류", "x", "계열", "단위", "강조")}, ensure_ascii=False), quote=True)
     msg = (f'<div class="cm">{html.escape(c["메시지"])} <span class="pill {GRADE_CLS.get(c.get("근거", ""), "ho")}">{html.escape(c.get("근거", ""))}</span></div>'
            if c.get("메시지") else "")
@@ -272,9 +303,12 @@ function make(el){var s=JSON.parse(el.getAttribute('data-c')),ks=Object.keys(s['
   scales:s['종류']==='hbar'?{x:vax,y:cax}:{y:vax,x:cax},plugins:{legend:{display:!one,labels:{boxWidth:10,font:{size:11}}},vl:{u:s['단위']},
   tooltip:{callbacks:{label:function(c){return c.dataset.label+': '+f(c.raw,s['단위']);}}}}},plugins:[labels]});el._made=1;}
 function draw(root){if(!window.Chart)return;root.querySelectorAll('canvas[data-c]').forEach(function(el){if(!el._made&&el.offsetParent)make(el);});}
-document.querySelectorAll('.w .dt').forEach(function(b){b.addEventListener('click',function(){var d=document.getElementById(b.getAttribute('aria-controls'));
- var open=d.hidden;d.hidden=!open;b.setAttribute('aria-expanded',open?'true':'false');b.textContent=open?'세부 닫기 ▴':'세부 확인 ▾';
- if(open){draw(d);d.scrollIntoView({behavior:'smooth',block:'start'});}});});
+var bs=document.querySelectorAll('.w .dt');
+function shut(b){var d=document.getElementById(b.getAttribute('aria-controls'));d.hidden=true;b.setAttribute('aria-expanded','false');b.textContent='세부 확인 ▾';}
+bs.forEach(function(b){b.addEventListener('click',function(){var d=document.getElementById(b.getAttribute('aria-controls'));
+ var open=d.hidden;bs.forEach(function(o){if(o!==b&&o.getAttribute('aria-expanded')==='true')shut(o);});
+ if(!open){shut(b);return;}d.hidden=false;b.setAttribute('aria-expanded','true');b.textContent='세부 닫기 ▴';
+ draw(d);b.closest('.rw').scrollIntoView({behavior:'smooth',block:'nearest'});});});
 function go(){draw(document);var h=location.hash.slice(1),b=h&&document.querySelector('.w .dt[aria-controls="'+h+'"]');if(b&&b.getAttribute('aria-expanded')!=='true')b.click();}if(window.Chart)go();else window.addEventListener('load',go);
 })();</script>"""
 
@@ -300,15 +334,77 @@ def cards_html(ps: list[dict], reads: Optional[dict] = None) -> str:
             f'\'세부 확인\'을 누르면 그 판의 표·그래프가 열림</div><div class="cards">{"".join(cs)}</div>')   # 사용자 12/09: 원칙·작성 AI 줄 뺌
 
 
+GROUPS = (("확정", "확정 — 지급 기준에 바로 쓰는 근거", "ok"), ("가설", "가설 — 정책에 반영하되 다시 확인", "hy"),
+          ("판단 보류", "판단 보류 — 자료만으로는 결론 못 냄 · 세부를 보고 직접 판단", "ho"))
+
+
+def _why(p: dict) -> str:
+    """판단 보류 이유 = 요약 카드의 확실성 글 (우연 확률·범위 등, 진단 결과 그대로)."""
+    code = p["요약"].get("코드")
+    return next((e.get("확실성", "") for e in p["근거"] if e.get("코드") == code), "")
+
+
+def detail_html(p: dict, charts: Optional[list], read: Optional[tuple]) -> str:
+    """세부 확인 (사용자 12/10): 묻는 것 → 그래프 2개 → AI 해석·대응 → 핵심 → 표·근거는 접음. 결론 줄 바로 아래 펼침."""
+    key = p.get("강조", p["번호"] in KEY_PANELS)
+    out = [f'<div class="pn{" key" if key else ""}"><div class="q"><b>묻는 것</b> {html.escape(p["답하는질문"])}</div>']
+    if charts:
+        out.append(chart_grid(charts, f"dc-{p['번호']}"))
+    if read:
+        out.append(f'<div class="rd"><b>AI 해석</b> {_e(read[0])}<br><b>대응</b> {_e(read[1])}</div>')
+    out.append('<ul class="k">' + "".join(f"<li>{_e(k)}</li>" for k in p["핵심"]) + "</ul>")
+    ts = [t for t in ("표", "표2", "표3") if p.get(t)]
+    if ts:
+        out.append(f'<details class="fx"><summary>표 {len(ts)}개 보기 ▸</summary>'
+                   + "".join(_table(p[t], "28%" if t == "표" else "40%", mark_g01=(t == "표")) for t in ts) + "</details>")
+    pills = "".join(f'<li><span class="pill {GRADE_CLS.get(e["등급"], "ho")}">{html.escape(e["등급"])}</span> {html.escape(e.get("질문", ""))}'
+                    f' <span class="rs">({_e(e.get("확실성", ""))})</span></li>' for e in p["근거"])
+    out.append(f'<details class="fx"><summary>근거 {len(p["근거"])}개 · 주의 {len(p["주의"])}개 ▸</summary><ul class="k sm">{pills}</ul>'
+               f'<div class="wn">{" · ".join(_e(w) for w in p["주의"])}</div></details></div>')
+    return "".join(out)
+
+
+def list_html(ps: list[dict], reads: Optional[dict] = None, link: str = "/policy/criteria") -> str:
+    """채널 진단 목록 (사용자 12/10): 확정 → 가설 → 판단 보류 순, 판마다 결론 한 줄 + 세부 확인(바로 아래 펼침, 한 번에 하나).
+    판단 보류도 접지 않음 — 사람이 세부를 보고 직접 판단할 수 있게."""
+    from . import diag_charts
+    det = diag_charts.by_panel(ps)
+    rd = (reads or {}).get("short") or (reads or {}).get("reads", {})
+    full = (reads or {}).get("reads", {})
+    g_of = lambda p: p["요약"]["등급"] if p["요약"]["등급"] in ("확정", "가설") else "판단 보류"   # noqa: E731
+    cnt = {g: sum(1 for p in ps if p.get("요약") and g_of(p) == g) for g, _, _ in GROUPS}
+    head = ('<div class="sec">진단 요약</div><div class="gh">'
+            + "".join(f'<span class="pill {c}">{g} {cnt[g]}</span>' for g, _, c in GROUPS)
+            + (f'<a class="go" href="{link}">이 진단으로 지급 기준안 보기 →</a>' if link else "") + "</div>")
+    secs = []
+    for g, title, c in GROUPS:
+        rows = [p for p in ps if p.get("요약") and g_of(p) == g]
+        if not rows:
+            continue
+        secs.append(f'<div class="gs">{html.escape(title)} <span class="pill {c}">{len(rows)}</span></div>')
+        for p in rows:
+            n, s = p["번호"], p["요약"]
+            r = rd.get(n)
+            fr = full.get(n, r)
+            if g == "확정":
+                line = f'<b>→ 지급 기준</b> {_e(r[1])}' if r else _e(s["글"])
+            elif g == "가설":
+                line = (f'{_e(r[0])} <b>→</b> {_e(r[1])}' if r else _e(s["글"]))
+            else:
+                why = _why(p)
+                line = " · ".join(([f'<b>왜 보류</b> {_e(why)}'] if why else []) + [_e(r[1]) if r else _e(s["글"])])
+            tip = html.escape(" / ".join(fr)) if fr else _e(s["글"])
+            secs.append(f'<div class="rw g-{c}"><div><span class="tt">{n} {html.escape(p["제목"])}</span><div class="big">{_e(s.get("굵게") or s["글"])}</div></div>'
+                        f'<button type="button" class="dt" aria-expanded="false" aria-controls="dp-{n}">세부 확인 ▾</button>'
+                        f'<div class="nt" title="{tip}">{line}</div></div>'
+                        f'<div class="pd" id="dp-{n}" hidden>{detail_html(p, det.get(n), full.get(n))}</div>')
+    return head + "".join(secs)
+
+
 def body(ps: list[dict], interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:
-    if not interp and any(p.get("요약") for p in ps):      # 채널 진단: 요약 카드 → 한눈 그래프 → (누르면) 세부 판
-        from . import diag_charts
-        det = diag_charts.by_panel(ps)
-        ov = diag_charts.overview(ps)
-        top = cards_html(ps, reads) + (f'<div class="sec">한눈에 보기</div>{chart_grid(ov, "dc-o")}' if ov else "")
-        pans = "".join(f'<div class="pd" id="dp-{p["번호"]}" hidden>{panel_html(p, det.get(p["번호"]))}</div>' for p in ps)
-        return (f'<style>{CSS}</style><h2 class="sr-only" style="position:absolute;left:-9999px">대리점 채널 진단 화면: 요약 카드 {len(ps)}개</h2>'
-                f'<div class="w">{top}{pans}</div><script src="{CHART_JS}"></script>{DRAW}')
+    if not interp and any(p.get("요약") for p in ps):      # 채널 진단 (12/10): 결론 목록 → (누르면 바로 아래) 세부
+        return (f'<style>{CSS}</style><h2 class="sr-only" style="position:absolute;left:-9999px">대리점 채널 진단 화면: 결론 {len(ps)}개</h2>'
+                f'<div class="w">{list_html(ps, reads)}</div><script src="{CHART_JS}"></script>{DRAW}')
     top = memo_html(interp) if interp else ""
     return (f'<style>{CSS}</style><h2 class="sr-only" style="position:absolute;left:-9999px">대리점 채널 진단 화면: 주제별 판 {len(ps)}개</h2>'
             f'<div class="w">{top}{"".join(panel_html(p) for p in ps)}</div>')
@@ -317,7 +413,7 @@ def body(ps: list[dict], interp: Optional[dict] = None, reads: Optional[dict] = 
 def embed(ps: list[dict], interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:
     """앱 화면 안에 끼우는 조각: 색 변수를 .w 안에만 두어 앱 스타일과 안 섞임."""
     scoped = ROOT.replace(":root", ".w").replace("body{", ".w-unused{")
-    return f"<style>{scoped}.w{{max-width:none}}</style>" + body(ps, interp, reads)
+    return f"<style>{scoped}.w{{max-width:none;width:100%;margin:0}}</style>" + body(ps, interp, reads)   # 12/10: 앱 칸(flex) 안에서 가운데로 쪼그라들지 않게
 
 
 def page(ps: list[dict], title: str = "대리점 채널 진단", interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:

@@ -570,7 +570,8 @@ def signals_of(row: dict) -> list[str]:
     out = []
     strong = ((ar.get("이번 장려금 대비 배수") or 0) >= AR_LARGE
               or (ar.get("회수율%") is not None and ar["회수율%"] < AR_COLLECT))
-    if ar and ar.get("90일 초과 규칙") != "해당" and (ar.get("지급일 기준 판정") != "해당 없음" or strong):
+    held = not _AR_FLOW and (ar.get("최대 연체일") or 0) > _cfg.HOLD_DAYS  # 12/10 B+: 이체 때 자동 보류되는 곳은 채권을 겹침으로 세지 않음 (보류와 조건 이중으로 걸지 않게)
+    if ar and not held and ar.get("90일 초과 규칙") != "해당" and (ar.get("지급일 기준 판정") != "해당 없음" or strong):
         out.append("채권")  # 겹침으로 세는 채권 신호는 시점(초과·근접)이거나 아주 큰 규모만 (10~15배 단독 수치는 세지 않음)
     pairs = row.get("관계 후보") or []
     if pairs:

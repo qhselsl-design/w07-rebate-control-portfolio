@@ -1,0 +1,71 @@
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>정책 선택 화면 비포 · 애프터 (12/10)</title>
+<style>
+body{font-family:"Malgun Gothic",sans-serif;background:#f3f4f6;margin:0;padding:20px;color:#1f2937;font-size:13px}
+h1{font-size:18px;margin:0 0 4px}.note{color:#6b7280;font-size:12px}
+.wrap{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.pane{background:#fff;border-radius:10px;padding:14px 16px;box-shadow:0 1px 3px #0001}
+.pane h2{font-size:15px;margin:0 0 10px}.before h2{color:#6b7280}.after h2{color:#1d4ed8}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid #e5e7eb;padding-bottom:6px;margin:8px 0}
+.tab{font-size:12px;padding:4px 10px;border-radius:6px;background:#f1f5f9}
+.tab.on{background:#2563eb;color:#fff}.tab.gone{background:#fee2e2;color:#991b1b;text-decoration:line-through}.tab.ren{background:#fef3c7;color:#92400e}
+.blk{border:1px solid #e5e7eb;border-radius:8px;padding:9px 11px;margin:8px 0}
+.strip{background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 12px}
+.chip{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;margin:1px 3px 1px 0;white-space:nowrap}
+.ok{background:#dcfce7;color:#166534}.hy{background:#fef3c7;color:#92400e}.wait{background:#e5e7eb;color:#374151}.ai{background:#dbeafe;color:#1e40af}.warn{background:#fee2e2;color:#991b1b}
+table{border-collapse:collapse;width:100%;margin-top:4px}td,th{border-bottom:1px solid #f0f0f0;padding:4px 6px;font-size:11.5px;text-align:left;vertical-align:top}th{background:#f1f5f9}
+.bad{color:#b91c1c;font-weight:700}.sec{font-weight:700;margin:12px 0 4px}
+.kill{background:#fef2f2}.move{background:#fffbeb}
+.btn{display:inline-block;border:1px solid #d1d5db;border-radius:6px;padding:2px 9px;font-size:12px;background:#f9fafb}
+</style></head><body>
+<h1>5 정책 선택 › 정책 선택 — 비포 · 애프터</h1>
+<div class="note">원칙(사용자 12/10): <b>숫자는 채널 진단과 지급 기준안이 기준</b>. 정책 선택은 그 두 화면이 고른 후보로 '숫자 조정 · 이번 달 효과 · 확정'만 함 · <b>아직 앱 코드 반영 전</b></div>
+
+<div class="wrap" style="margin-top:12px">
+<div class="pane before"><h2>비포 (지금 · 탭 7개)</h2>
+<div class="tabs"><span class="tab on">진단</span><span class="tab">선택지 비교</span><span class="tab">What-If</span><span class="tab">민감도·목표 역산</span><span class="tab">이번 달 효과</span><span class="tab">AI 메모·확정</span><span class="tab">AI에게 묻기</span></div>
+<div class="sec">진단 탭 (채널 진단과 같은 주제, 다른 숫자)</div>
+<table>
+<tr><th>정책 선택 진단 탭</th><th>채널 진단</th><th>왜 다른가 (계산으로 확인)</th></tr>
+<tr><td>장려율이 실적과 무관 — 상관 <span class="bad">−0.003</span></td><td>판 6 — 상관 <b>+0.07</b></td><td>같은 계산인데 <b>G-01 포함 여부</b>만 다름: 40곳 200쌍 → −0.003, G-01 빼고 37곳 185쌍 → +0.072</td></tr>
+<tr><td>장려금이 성장을 사지 못함 — 채널 <span class="bad">−6.0%/년</span> (G-01 제외 −3.1%)</td><td>판 2 — 주문 전년비 대상 <b>−7.7%</b>, 대리점 전체 −4.8%</td><td><b>자료와 방법이 다름</b>: 정책 선택은 장려금 실적 1~6월 월 추세 × 12, 채널 진단은 주문 같은 반기 전년비</td></tr>
+<tr><td>장려금이 이익을 잠식 — 64.8% → 2027H2 73.6%</td><td>판 8 — 64.8% · 판 3 — 할인 반영 72.3%</td><td>64.8%는 같음. 72.3%는 할인 반영 정의(다른 지표). 2027H2 전망 73.6%는 정책 선택에만 있음</td></tr>
+<tr><td>G-01 장려율 안 겹침 (15.58% &gt; 13.98%) · 장기 연체 집중 · D-031 사례</td><td>판 7 (G-01) · 연체는 보류로 따로</td><td>G-01은 판 7과 같은 이야기 · 장기 연체는 통제 쪽 · D-031은 사례 하나</td></tr>
+</table>
+<div class="sec">선택지 비교 탭 (지급 기준안과 같은 후보 · 같은 엔진)</div>
+<div class="blk">현행 + 후보 3개 · 기본율 · 평균 장려율 · 장려금÷매출총이익 · 연 장려금 · 연 절감 <span class="bad">9,304만원</span> · 회사에 남는 이익 · 2027H2 전망 · G-01 반기 · 대리점 평균 변화 · 손익분기 · 쪼개기 이득 · 6월분 지급 전→후 · 보류 …
+<div class="note">지급 기준안은 같은 후보 연 절감을 <b>9,303만 원</b>으로 표시 — 반올림 방식만 다름 (1만 원 차이)</div></div>
+<div class="sec">민감도·목표 역산 탭</div>
+<div class="blk">목표 역산: 연 절감 목표 / 회사 몫 최소 → 필요한 장려금 몫 <div class="note">지급 기준안 '경영진 목표'와 이름이 비슷 (저쪽은 AI가 후보를 다시 찾음, 이쪽은 몫 하나 계산)</div></div>
+</div>
+
+<div class="pane after"><h2>애프터 (탭 5개 · 숫자는 두 화면에서 받음)</h2>
+<div class="strip"><span class="chip ai">AI 추천만 · 확정은 경영진</span>
+<b>지금 후보: 종합 성장 연동안</b> <span class="note">(지급 기준안에서 고름 · 연 절감 9,303만 · 20% 넘게 줄어드는 곳 17곳)</span> <span class="btn">후보 바꾸기 → 지급 기준안</span><br>
+<span class="note">근거: 채널 진단 <span class="chip ok">확정 3</span><span class="chip hy">가설 2</span><span class="chip wait">판단 보류 3</span> <span class="btn">채널 진단 보기</span></span></div>
+<div class="tabs"><span class="tab on">What-If</span><span class="tab ren">민감도·몫 역산</span><span class="tab">이번 달 효과</span><span class="tab">AI 메모·확정</span><span class="tab">AI에게 묻기</span></div>
+<div class="blk"><b>What-If</b> (첫 탭) — 기준안 = 지급 기준안에서 고른 후보 · 몫·가산율·상한·보류·이익률·실적 반응을 바꿔 보기 <span class="note">(지금과 같음)</span></div>
+<div class="blk"><b>민감도·몫 역산</b> — 이름만 바꿈: "연 절감 목표에 맞는 <u>장려금 몫</u> 하나를 바로 계산" · <span class="note">대리점 영향까지 맞춘 후보 찾기는 지급 기준안 '경영진 목표'</span></div>
+<div class="blk"><b>이번 달 효과 · AI 메모·확정 · AI에게 묻기</b> — 지금과 같음 <div class="note">AI 메모에 넘기는 '진단'은 정책 선택 진단 대신 <b>채널 진단 결론</b>으로 바꿈 (메모 숫자도 채널 진단 숫자와 맞게)</div></div>
+<div class="sec">옮기는 것</div>
+<table>
+<tr><th>항목</th><th>어디로</th></tr>
+<tr><td>2027H2 전망 장려금÷매출총이익 (현행 73.6%, 후보별)</td><td>지급 기준안 '전체 열 보기' 한 열 <span class="note">(정책 선택에만 있던 숫자)</span></td></tr>
+<tr><td>손익분기(실적 감소 한도) · 회사에 남는 이익 · 연 장려금 · G-01 반기 · 6월분 지급 전→후</td><td>지급 기준안 '전체 열 보기' <span class="note">(지금 그 표에 없는 열만)</span></td></tr>
+</table>
+</div>
+</div>
+
+<div class="pane" style="margin-top:18px">
+<div class="sec" style="margin-top:0">제거 후보(Kill List)</div>
+<table>
+<tr><th>구분</th><th>항목</th><th>이유</th></tr>
+<tr class="kill"><td>빼기</td><td><b>진단 탭</b> 전체 (카드 5개 + 그래프 3개)</td><td>채널 진단이 기준 — 같은 주제를 다른 정의(G-01 포함·실적 추세)로 계산해 숫자가 둘이 됨. G-01·장려율 무관·이익 잠식은 채널 진단 판 3·6·7·8에 있음 · 장기 연체는 통제 쪽 · D-031은 사례 하나</td></tr>
+<tr class="kill"><td>빼기</td><td><b>선택지 비교 탭</b></td><td>지급 기준안 후보 비교와 같은 후보·같은 엔진 — 반올림 차(9,304만/9,303만)만 생김</td></tr>
+<tr class="move"><td>옮기기</td><td>선택지 비교에만 있던 열 6개 → 지급 기준안 '전체 열 보기'</td><td>숫자는 잃지 않음 (접힌 표 안)</td></tr>
+<tr class="move"><td>이름 바꾸기</td><td>목표 역산 → 몫 역산</td><td>지급 기준안 '경영진 목표'와 헷갈림</td></tr>
+<tr><td>남김</td><td>What-If · 민감도 · 이번 달 효과 · AI 메모·확정 · AI에게 묻기 + 맨 위 '지금 후보' 한 줄</td><td>정책 선택에만 있는 일 (숫자 조정 → 이번 달 → 확정)</td></tr>
+</table>
+<div class="note" style="margin-top:6px">· 계산 엔진(w07.policy)은 그대로 — 화면 자리만 옮김. 정책 선택의 진단 계산 함수는 AI에게 묻기가 쓰는지 확인 후 남기거나 정리.<br>
+· 바꿀 때 같이 고칠 것: 정책 선택 탭 수 테스트(7 → 5), 시연 대본의 정책 선택 장면, What-If 링크(<code>/policy?base=…#whatif</code>)는 그대로.</div>
+</div>
+</body></html>

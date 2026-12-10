@@ -44,31 +44,50 @@ def by_panel(ps: list[dict]) -> dict[int, list[dict]]:
     if 1 in P:
         t = P[1]["표"]; r = _row(t, "최근 1년 주문")
         out[1] = [C("최근 1년 주문 중앙 (곳당)", "bar", t["열"][1:4], {"주문": [won(v) for v in r[1:4]]}, "만", ["G-01"])]
+        n, a = _row(t, "곳 수"), _row(t, "30일 넘은 연체")       # 12/10: 판마다 그래프 2개 — 곳 수 대비 비율 (표의 곳 수 그대로 나눔)
+        out[1].append(C("30일 넘은 연체가 있는 곳 (곳 수 대비)", "bar", t["열"][1:4], {"비율": [num(a[i]) / num(n[i]) * 100 for i in (1, 2, 3)]}, "%", ["G-01"],
+                        " · ".join(f"{t['열'][i]} {a[i]}/{n[i]}곳" for i in (1, 2, 3))))
     if 2 in P:
         t = P[2]["표"]; rows = [r for r in t["행"] if num(r[1]) is not None and not str(r[0]).startswith("대리점 전체")]
         out[2] = [C("취급 제품 주문 지수 (2024H2 = 100)", "line", t["열"][1:5], {r[0]: [num(v) for v in r[1:5]] for r in rows}, "지수", ["G-01"])]
-        if P[2].get("표2"):
-            t2 = P[2]["표2"]; r2 = t2["행"][0]
-            out[2].append(C("월 장려금 기준 매출 실적 (대상 40곳)", "line", t2["열"][1:], {"실적": [won(v) for v in r2[1:]]}, "만"))
+        i = _col(t, "전년비")
+        yo = [("시장 (연)", "시장"), ("직거래", "직거래"), ("대상(G-01 제외)", "대상(G-01 제외)"), ("비대상", "비대상")]
+        out[2].append(C("주문 전년비 2026H1 vs 시장", "hbar", [a for a, _ in yo], {"전년비": [num(_row(t, b)[i]) for _, b in yo]}, "%"))
     if 3 in P:
         t = P[3]["표"]; i = _col(t, "실질 공헌이익률"); rows = t["행"]
         keep = [r for r in rows if not str(r[0]).startswith("대상 전체")]
-        out[3] = [C("실질 공헌이익률 (장려금·할인 뒤, 판관비 전)", "hbar", [r[0] for r in keep], {"매출 대비": [num(r[i]) for r in keep]}, "%", ["G-01"])]
-        if P[3].get("표3"):
-            t3 = P[3]["표3"]
-            out[3].append(C("장려금 ÷ 매출총이익 (장려율 고정 시, 반기)", "line", [r[0] for r in t3["행"]], {"장려금 ÷ 매출총이익": [num(r[2]) for r in t3["행"]]}, "%"))
+        r = _row(t, "대상(G-01")
+        gm, gd, rb = num(r[_col(t, "매출총이익률")]), num(r[_col(t, "할인 반영")]), num(r[_col(t, "장려금 ÷ 매출")])
+        out[3] = [C(f"대상(G-01 제외) 매출 100원에서 남는 이익", "bar", ["매출총이익", "단가 할인", "장려금", "남는 이익"],
+                    {"매출 대비": [gm, gd - gm, -rb, num(r[i])]}, "%", ["단가 할인", "장려금"], "판관비 전 · 빨강 = 빠져나가는 몫"),
+                  C("실질 공헌이익률 (장려금·할인 뒤, 판관비 전)", "hbar", [r[0] for r in keep], {"매출 대비": [num(r[i]) for r in keep]}, "%", ["G-01"])]
     if 4 in P:
         t = P[4]["표"]; r = _row(t, "30일 넘은 연체")
         out[4] = [C("30일 넘은 연체 ÷ 청구액", "bar", t["열"][1:5], {"연체 비율": [num(v) for v in r[1:5]]}, "%", ["G-01"])]
+        u = _row(t, "주문 단가")
+        prods = re.findall(r"(PL-\d+)", str(u[1]))
+        price = lambda cell: [num(re.search(rf"{pr}\s*([+\-−]?\d+(?:\.\d+)?)%", str(cell)).group(1)) for pr in prods]   # noqa: E731
+        out[4].insert(0, C("주문 단가 — 직거래 대비 (월 중앙)", "bar", prods, {"대상": price(u[1]), "비대상": price(u[3])}, "%", (),
+                           "대상 칸은 G-01 포함 40곳 (채널 단위 자료)"))
     if 5 in P:
         t = P[5]["표"]; r = _row(t, "주문 전년비 (곳별 중앙)")
         out[5] = [C("주문 전년비 2026H1 (곳별 중앙)", "bar", t["열"][1:4], {"전년비": [num(v) for v in r[1:4]]}, "%", ["G-01"])]
+        c = _row(t, "실질 공헌이익률")
+        out[5].append(C("실질 공헌이익률 (판관비 전)", "bar", t["열"][1:4], {"매출 대비": [num(v) for v in c[1:4]]}, "%", ["G-01"],
+                        "비대상은 장려금이 없어 같은 매출에서 더 남김 (추정)"))
     if 6 in P:
         t = P[6]["표"]; i = _col(t, "실적 2분기"); j = _col(t, "장려금 ÷ 매출총이익")
         x = [f"{r[0]} ({r[2]})" for r in t["행"]]
         hot = [v for v in x if v.startswith("G-01")]
-        out[6] = [C("장려율 구간별 실적 2분기÷1분기 (중앙)", "bar", x, {"실적 변화": [num(r[i]) for r in t["행"]]}, "%", hot),
-                  C("장려율 구간별 장려금 ÷ 매출총이익", "bar", x, {"장려금 ÷ 매출총이익": [num(r[j]) for r in t["행"]]}, "%", hot)]
+        out[6] = [C("장려율 구간별 장려금 ÷ 매출총이익", "bar", x, {"장려금 ÷ 매출총이익": [num(r[j]) for r in t["행"]]}, "%", hot)]
+        rr = next((r for r in (P[6].get("표2") or {}).get("행", []) if "다음 달" in str(r[0])), None)
+        m = rr and re.search(r"([+\-−]?\d+\.\d+).*범위\s*([+\-−]?\d+\.\d+)\s*~\s*([+\-−]?\d+\.\d+)", str(rr[1]))
+        if m:                                             # 12/10: 상관 하나를 '거의 무관 구간' 위 점·범위로 (그래프가 아닌 HTML 막대)
+            from .diag_agent import J
+            est, lo, hi = (num(g) for g in m.groups())
+            band = J()["null_band"]
+            out[6].insert(0, dict(제목="장려율(그달) ↔ 다음 달 실적 증감 상관", 종류="범위", 값=est, 범위=[lo, hi], 무관=band,
+                                  주=f"{rr[1]} · 범위가 ±{band:g} 안이면 '거의 무관'"))
     if 7 in P:
         g = P[7].get("그래프") or {}
         out[7] = []

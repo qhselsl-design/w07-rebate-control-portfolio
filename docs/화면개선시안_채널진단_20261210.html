@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>채널 진단 화면 비포 · 애프터 (12/10)</title>
+<style>
+body{font-family:"Malgun Gothic",sans-serif;background:#f3f4f6;margin:0;padding:20px;color:#1f2937;font-size:13px}
+h1{font-size:18px;margin:0 0 4px}.note{color:#6b7280;font-size:12px}
+.wrap{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px;align-items:start}
+.pane{background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 3px #0001}
+.lbl{display:inline-block;font-weight:700;padding:2px 10px;border-radius:12px;margin-bottom:8px}
+.bef{background:#fee2e2;color:#991b1b}.aft{background:#dcfce7;color:#166534}
+.chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;margin-right:4px;white-space:nowrap}
+.ok{background:#dcfce7;color:#166534}.hy{background:#fef3c7;color:#92400e}.wait{background:#f3f4f6;color:#4b5563}.red{background:#fee2e2;color:#991b1b}.blu{background:#dbeafe;color:#1e40af}
+.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.g2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.card{border:1px solid #e5e7eb;border-radius:8px;padding:6px 8px;font-size:11px}.card b.t{display:block;font-size:12px;margin:3px 0}
+.card.hl{border-left:3px solid #c53030}
+.btn{display:inline-block;border:1px solid #d1d5db;border-radius:5px;padding:1px 7px;font-size:10px;margin-top:4px;background:#f9fafb}
+.pri{background:#2563eb;color:#fff;border-color:#2563eb}
+.chart{border:1px solid #e5e7eb;border-radius:8px;padding:6px;height:70px;font-size:10px;color:#6b7280;display:flex;align-items:flex-end;gap:4px}
+.bar{background:#93c5fd;width:16px}.bar.r{background:#dc2626}
+.res{border:1px solid #e5e7eb;border-radius:8px;padding:8px 10px;margin-bottom:6px;display:grid;grid-template-columns:1fr 150px;gap:10px;align-items:center}
+.res .n{font-size:15px;font-weight:700}
+.mini{display:flex;flex-direction:column;gap:2px;font-size:10px}.mini span{display:flex;align-items:center;gap:4px}.mini i{display:inline-block;height:8px;background:#3b82f6}
+summary{cursor:pointer;color:#2563eb;font-size:12px}
+.kill td,.kill th{vertical-align:top;font-size:12px;padding:4px 6px;border-bottom:1px solid #f0f0f0;text-align:left}
+.sec{font-weight:700;margin:10px 0 4px}
+</style></head><body>
+<h1>5 정책 선택 › 채널 진단 — 비포 · 애프터</h1>
+<div class="note">지금 화면(경영진 역할)의 실제 문구·숫자 · 그래프는 모양만 흉내 냄 · <b>아직 앱 코드 반영 전</b></div>
+<div class="wrap">
+
+<div class="pane"><span class="lbl bef">비포 (지금 화면)</span>
+<div class="sec">진단 요약</div>
+<div class="note">판마다 분석 결과(굵은 줄)와 AI 해석·대응. 확정은 근거가 확실한 것, 가설·판단 보류는 더 확인이 필요한 것 · '세부 확인'을 누르면 그 판의 표·그래프가 열림</div>
+<div class="g4" style="margin-top:6px">
+<div class="card">1 대리점 특성 <span class="chip wait">판단 보류</span><b class="t">주문 규모 중앙 대상 2,281만 vs 비대상 1,119만</b>AI 해석 아직 결론을 내리기 어려움<br>대응 곳 수가 늘면 다시 확인<br><span class="btn">세부 확인 ▾</span></div>
+<div class="card">2 매출 추이 <span class="chip wait">판단 보류</span><b class="t">주문 전년비 대상 −7.7% · 비대상 −25.7% vs 시장 +3.35%/년</b>AI 해석 기간과 데이터가 부족함<br>대응 대상 감소 여부는 1년 자료로 다시 확인<br><span class="btn">세부 확인 ▾</span></div>
+<div class="card hl">3 장려금 지급 후 실질 공헌이익 <span class="chip ok">확정</span><b class="t">대상 대리점에 남는 이익 매출의 5.1% (G-01 0.8%)</b>AI 해석 장려금이 매출총이익의 72.3%를 차지하는 구조로 확정됨<br>대응 장려금과 할인을 합친 부담에 상한을 둠<br><span class="btn">세부 확인 ▾</span></div>
+<div class="card">4 대리점 vs 직거래 <span class="chip ok">확정</span><b class="t">실제 혜택 = 장려금 + 단가 할인(직거래보다 약 2~3%)</b>AI 해석 장려금과 단가 할인을 동시에 받는 구조가 확인됨<br>대응 장려금과 단가 할인을 합친 총 혜택으로 봄<br><span class="btn">세부 확인 ▾</span></div>
+<div class="card">5 장려금 대상 vs 비대상 <span class="chip wait">판단 보류</span><b class="t">주문 성장 곳별 중앙 대상 −2.1% vs 비대상 −66.4% — 우연 수준</b>AI 해석 장려금이 주문을 지켜 주는지 아직 판단할 수 없음<br>대응 곳 수가 늘면 대상 효과를 다시 확인<br><span class="btn">세부 확인 ▾</span></div>
+<div class="card">6 지급률별 실적 성장 <span class="chip hy">가설</span><b class="t">장려율–다음 달 실적 상관 +0.07 (거의 무관)</b>AI 해석 장려율을 올려도 실적이 늘지 않을 수 있음<br>대응 더 주는 몫은 실적 증가율에 연동하는 방안 검토<br><span class="btn">세부 확인 ▾</span></div>
+<div class="card hl">7 장려율 구간별 비교 (G-01을 따로 보는 이유) <span class="chip hy">가설</span><b class="t">G-01 장려율 16.3%대 · 장려금 ÷ 매출총이익 85.6% (나머지 62.8%)</b>AI 해석 일부 대리점의 장려율 수준이 다른 곳과 동떨어져 있을 수 있음<br>대응 모든 대상에 같은 산식을 쓰는 방안 검토<br><span class="btn">세부 확인 ▾</span></div>
+<div class="card">8 취급 제품 구성 · 환율 위험 <span class="chip ok">확정</span><b class="t">환율 +10%면 장려금 ÷ 매출총이익 64.8% → 69.6%</b>AI 해석 환율이 10% 오를 때 장려금이 69.6%로 커짐<br>대응 기본율을 반기마다 매출총이익률로 다시 계산 추천<br><span class="btn">세부 확인 ▾</span></div>
+</div>
+<div class="sec">한눈에 보기</div>
+<div class="g2">
+<div><div class="note">대리점 주문이 시장보다 느립니다 <span class="chip wait">판단 보류</span></div><div class="chart"><div class="bar" style="height:20%"></div><div class="bar" style="height:30%"></div><div class="bar" style="height:45%"></div><div class="bar" style="height:90%"></div></div></div>
+<div><div class="note">장려금이 이익을 점점 더 가져갑니다 <span class="chip ok">확정</span></div><div class="chart">55.7 → 56.6 → 59.1 → 61.8 → 64.7%</div></div>
+<div><div class="note">장려금을 주고 나면 대상 대리점에 남는 이익이 가장 작습니다 <span class="chip ok">확정</span></div><div class="chart"><div class="bar" style="height:26%"></div><div class="bar r" style="height:5%"></div><div class="bar" style="height:92%"></div><div class="bar" style="height:97%"></div></div></div>
+<div><div class="note">장려율을 더 줘도 실적이 늘지 않습니다 <span class="chip hy">가설</span></div><div class="chart"><div class="bar" style="height:25%"></div><div class="bar" style="height:6%"></div><div class="bar" style="height:50%"></div><div class="bar r" style="height:95%"></div></div></div>
+</div>
+<div class="note" style="margin-top:8px">· 판 8개가 같은 무게로 나란히 → 정책에 쓰이는 '확정' 3개가 묻힘<br>· 한눈에 보기 그래프 4개는 판 3·8 등의 '세부 확인' 그래프와 같은 것(두 번 나옴)<br>· AI 해석이 굵은 줄을 다시 말하는 판이 많음(판 4·8)</div>
+</div>
+
+<div class="pane"><span class="lbl aft">애프터 (결론 → 정책으로 이어지는 순서)</span>
+<div class="sec">진단 결론 <span class="chip ok">확정 3</span><span class="chip hy">가설 2</span><span class="chip wait">판단 보류 3</span> <span class="btn pri" style="float:right">이 진단으로 지급 기준안 보기 →</span></div>
+<div class="res"><div><span class="chip ok">확정</span> 판 3 · 실질 공헌이익<div class="n">대상 대리점에 남는 이익 매출의 5.1% (G-01 0.8%)</div><div class="note">→ 지급 기준: 장려금 + 할인 합친 부담에 상한</div><span class="btn">세부 확인 ▾</span></div>
+<div class="mini"><span>대상 <i style="width:13px"></i>5.1%</span><span>G-01 <i style="width:2px;background:#dc2626"></i>0.8%</span><span>비대상 <i style="width:46px"></i>18.3%</span><span>직거래 <i style="width:48px;background:#9ca3af"></i>19.3%</span></div></div>
+<div class="res"><div><span class="chip ok">확정</span> 판 4 · 대리점 vs 직거래<div class="n">실제 혜택 = 장려금 + 단가 할인(직거래보다 약 2~3%)</div><div class="note">→ 지급 기준: 상한은 '총 혜택'으로</div><span class="btn">세부 확인 ▾</span></div>
+<div class="note">할인 반영하면<br>장려금 ÷ 매출총이익<br><b style="font-size:14px;color:#1f2937">72.3%</b></div></div>
+<div class="res"><div><span class="chip ok">확정</span> 판 8 · 환율 위험<div class="n">환율 +10%면 장려금 ÷ 매출총이익 64.8% → 69.6%</div><div class="note">→ 지급 기준: 기본율을 반기마다 매출총이익률로 다시 계산</div><span class="btn">세부 확인 ▾</span></div>
+<div class="mini" style="font-size:9px">반기 추이<br>55.7 · 56.6 · 59.1 · 61.8 · <b>64.7%</b></div></div>
+
+<div class="sec" style="margin-top:12px">가설 — 정책에 반영하되 다시 확인 <span class="chip hy">2</span></div>
+<div class="res" style="grid-template-columns:1fr auto"><div>판 6 · <b>장려율–다음 달 실적 상관 +0.07 (거의 무관)</b><div class="note">→ 더 주는 몫은 실적 증가율에 연동 검토</div></div><span class="btn">세부 ▾</span></div>
+<div class="res" style="grid-template-columns:1fr auto"><div>판 7 · <b>G-01 장려금 ÷ 매출총이익 85.6% (나머지 62.8%)</b> <span class="chip red">정황 · 소명 필요</span><div class="note">→ 모든 대상에 같은 산식</div></div><span class="btn">세부 ▾</span></div>
+
+<div class="sec" style="margin-top:12px">판단 보류 — 자료만으로는 결론 못 냄 · 세부를 보고 직접 판단 <span class="chip wait">3</span></div>
+<div class="res" style="grid-template-columns:1fr auto"><div>판 1 · 대리점 특성 · <b>주문 규모 중앙 대상 2,281만 vs 비대상 1,119만</b><div class="note">대상이 큰 쪽 · 여러 조합을 훑은 만큼 보정하면 우연일 수 있음 → 곳 수가 늘면 다시 확인</div></div><span class="btn">세부 확인 ▾</span></div>
+<div class="res" style="grid-template-columns:1fr auto"><div>판 2 · 매출 추이 · <b>주문 전년비 대상 −7.7% · 비대상 −25.7% vs 시장 +3.35%/년</b><div class="note">둘 다 시장보다 느린 쪽 · 대상 범위 −29.4% ~ +17.2%로 0을 넘나듦 → 1년 자료로 다시 확인</div></div><span class="btn">세부 확인 ▾</span></div>
+<div class="res" style="grid-template-columns:1fr auto"><div>판 5 · 대상 vs 비대상 · <b>주문 성장 곳별 중앙 대상 −2.1% vs 비대상 −66.4%</b><div class="note">대상이 덜 줄어든 쪽 · 4번 중 1번은 우연으로도 이 정도 차이(우연 확률 0.25) → 곳 수가 늘면 다시 확인</div></div><span class="btn">세부 확인 ▾</span></div>
+<div class="note" style="margin-top:8px">'세부 확인'을 누르면 그 판의 표·그래프가 열림 (지금과 같음) · 한눈에 보기 그래프는 각 결론 줄 오른쪽 작은 그래프로 옮김</div>
+</div></div>
+
+<div class="pane" style="margin-top:18px"><b>제거 후보(Kill List)로 고른 결과</b>
+<table class="kill" style="margin-top:6px;width:100%;border-collapse:collapse"><tr><th style="width:14%">구분</th><th>항목</th><th style="width:36%">이유</th></tr>
+<tr><td><span class="chip red">1차 빼기</span></td><td>'진단 요약' 설명 문장, 굵은 줄을 다시 말하는 AI 해석(판 4 · 8), '한눈에 보기' 별도 칸(그래프 4개)</td><td>머리 칩(확정·가설·판단 보류)이 설명을 대신 · 그래프는 결론 줄 옆과 '세부 확인'에 이미 있음</td></tr>
+<tr><td><span class="chip hy">2차 접기</span></td><td>가설·판단 보류 판의 AI 해석 긴 문장(한 줄로 줄임), 세부 확인 안의 표(판관비 가정 등)</td><td>정책을 고르는 데 지금 쓰이지 않음 — 필요하면 펼침</td></tr>
+<tr><td><span class="chip ok">남김</span></td><td>확정 3개 결론(굵은 줄) + 그래프 한 개씩, 각 결론의 '→ 지급 기준' 한 줄, 가설 2개 한 줄씩, <b>판단 보류 3개도 한 줄씩(방향 · 왜 보류인지 · 세부 확인 단추)</b>, '지급 기준안 보기' 단추</td><td>경영진이 정책 선택으로 넘어가기 전에 꼭 보는 것</td></tr></table>
+<div class="note" style="margin-top:6px">
+· <b>판단 보류도 줄마다 보이게</b>: 자료로는 결론을 못 내도 사람이 세부를 보고 직접 판단할 수 있도록, 숫자 · 방향 · 보류 이유를 한 줄에 두고 세부 확인 단추를 그대로 둠(접지 않음).<br>· <b>순서를 바꾼 이유</b>: 판 번호(1~8) 순서 대신 확정 → 가설 → 판단 보류 순. '대응' 줄을 '→ 지급 기준'으로 이름 바꿔 다음 탭(지급 기준안)과 이어지게 함.<br>
+· <b>숫자 확인할 점 (고치기 전에 확인 필요)</b>: ① 장려금 ÷ 매출총이익이 판 3(할인 반영) 72.3%, 판 8 64.8%, 그래프 2026H1 64.7%로 셋 다 다름 — 기준(할인 반영 여부·반올림)을 화면에 밝혀야 함. ② 장려율–실적 상관이 채널 진단 판 6은 +0.07, 정책 선택 '진단' 탭은 −0.003 — 계산 기준이 다른지 확인 필요.</div></div>
+</body></html>
