@@ -85,7 +85,7 @@ class TestPage(unittest.TestCase):
         C = next(x for x in cmp["cards"] if x["key"] == cmp["recommended"])
         self.assertIn(M.man(C["annual_saving"]), html)
         for s in ("AI 추천", "데이터로 알 수 없는 가정값", "확정 (초안 표시)", "소명 필요",
-                  "ch-growth", "ch-tiers", "ch-range", "ch-tornado", "장려금 정책"):
+                  "wc-share", "wc-bonus", "wc-hold", "장려금 정책"):   # 12/10 진단 그래프·토네이도 대신 What-If 슬라이더별 곡선
             self.assertIn(s, html)
         self.assertIn(M.man(C["june_hold"]), html)
 
@@ -127,13 +127,15 @@ class TestPage(unittest.TestCase):
 
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
-        keys = ("diag", "options", "whatif", "sens", "month", "memo", "ask")
+        keys = ("options", "whatif", "sens", "month", "memo", "ask")   # 12/10 진단 탭 뺌 (채널 진단과 겹침), 민감도 탭은 빈 자리로 남김
         for key in keys:
             self.assertIn(f'data-tab="{key}"', html)
             self.assertIn(f'id="pane-{key}"', html)
-        self.assertIn('id="pane-diag" role="tabpanel" data-tab="diag">', html)  # 첫 탭(진단)만 보임
-        self.assertEqual(html.count('role="tabpanel"'), 7)  # 12/07 'AI에게 묻기' 탭 추가
-        self.assertEqual(html.count("hidden>"), 6)
+        self.assertNotIn('id="pane-diag"', html)
+        self.assertIn('id="pane-options" role="tabpanel" data-tab="options">', html)  # 첫 탭(선택지 비교)만 보임
+        self.assertIn("할인 전 이익 기준", html)  # 12/10 지급 기준안 '전체 열 보기'에서 옮긴 열
+        self.assertEqual(html.count('role="tabpanel"'), 6)
+        self.assertEqual(html.count("hidden>"), 5)
         from web import policy_view as V
         rec = V.compare_now()["recommended"]
         self.assertIn(f"/policy?base={rec}#whatif", html)  # 12/08 추천 후보 → What-If 기준안

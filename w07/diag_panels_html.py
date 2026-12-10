@@ -191,7 +191,8 @@ def panel_html(p: dict, charts: Optional[list] = None) -> str:
     pills = "".join(pl)
     diag = p.get("종류", "진단") == "진단"               # 판 3·7 특별 모양은 진단 판에만 (지급기준 판은 표만)
     key = p.get("강조", diag and p["번호"] in KEY_PANELS)
-    out = [f'<div class="pn{" key" if key else ""}"><div class="hd"><span class="tt">{p["번호"]} {html.escape(p["제목"])}</span>'
+    num = f'{p["번호"]} ' if diag else ""                 # 지급 기준안 판은 번호 없이 (사용자 12/10)
+    out = [f'<div class="pn{" key" if key else ""}"><div class="hd"><span class="tt">{num}{html.escape(p["제목"])}</span>'
            f"<span>{pills}</span></div>", f'<div class="q">{html.escape(p["답하는질문"])}</div>']
     if charts:                                           # 세부내역 그래프 (사용자 12/08) — 표 위에
         out.append(chart_grid(charts, f"dc-{p['번호']}"))

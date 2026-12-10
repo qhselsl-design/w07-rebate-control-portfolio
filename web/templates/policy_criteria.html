@@ -1,12 +1,14 @@
 {% extends "base.html" %}
-{# 지급 기준안 /policy/criteria (12/08, 12/10 사용자: 결정 → 비교 → 근거 순서). 화면 조각은 w07.criteria_candidates.screen_html — 이 템플릿은 순서와 목표 입력만. #}
+{# 지급 기준안 /policy/criteria (12/08). 12/10 사용자 순서: AI 추천 카드(맨 처음) → 후보 비교(우측 하단에 선택지 상세 비교) → 경영진 목표 → 근거(접음) → 원칙.
+   화면 조각은 w07.criteria_candidates.screen_html — 이 템플릿은 순서와 목표 입력만. #}
 {% block body %}
 {% if missing %}
 {{ st.alert("원본 데이터가 없어 기준안을 계산할 수 없습니다.", "warning") }}
 {% else %}
-<div class="cr-head"><span class="cr-chip ai">AI 추천만 · 확정은 경영진</span> <span class="cr-note">1~6월 실제 데이터 · 숫자는 계산 엔진 · 지급 기준만 다루고 통제는 그대로</span></div>
-{{ cr_top }}
-<div class="cr-sec">경영진 목표로 다시 찾기</div>
+{{ cr.style }}
+{{ cr.rec }}
+{{ cr.compare }}
+<div class="cr-sec">경영진 목표</div>
 <form method="get" action="/policy/criteria" class="cr-goal">
   <input type="hidden" name="g_set" value="1">
   <div class="cr-row">
@@ -18,7 +20,9 @@
   </div>
   <div class="cr-note">빈칸은 목표 없음 · 평균 감소 {{ goal_default.g_cut }}%는 처음 값(자료 근거 없음) · 처음 계산은 수십 초 걸릴 수 있음 · 옆 탭 '정책 선택'도 같은 후보로 바뀜</div>
 </form>
-{{ cr_bottom }}
+{{ cr.evidence }}
+<div class="cr-head" style="margin-top:14px"><span class="cr-chip ai">AI 추천만 · 확정은 경영진</span> <span class="cr-note">1~6월 실제 데이터 · 숫자는 계산 엔진 · 지급 기준만 다루고 통제는 그대로</span></div>
+<div class="cr-note">{{ cr.principle }}</div>
 <style>
 .cr-head{margin:4px 0 8px}.cr-note{color:#64748b;font-size:.82rem;margin-top:4px}
 .cr-chip{display:inline-block;font-size:.75rem;padding:2px 9px;border-radius:10px;margin:2px 4px 2px 0;white-space:nowrap}
@@ -28,13 +32,13 @@
 @media (max-width:900px){.cr-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .cr-t{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px}.cr-t .k{font-size:.75rem;color:#64748b}.cr-t .v{font-size:1.2rem;font-weight:700}.cr-t .d{font-size:.75rem;color:#64748b}
 .cr-t.hot{border-color:#fca5a5;background:#fff7f7}.cr-t.hot .v{color:#b91c1c}
-.cr-look{margin-top:8px;font-size:.85rem;color:#7f1d1d}.cr-why{margin-top:4px;font-size:.85rem;color:#334155}.cr-act{margin-top:10px}.cr-act a{text-decoration:none}
+.cr-look{margin-top:8px;font-size:.85rem;color:#7f1d1d}.cr-why{margin-top:4px;font-size:.85rem;color:#334155}.cr-act{margin-top:10px;text-align:right}.cr-act a{text-decoration:none}
 .cr-sec{font-weight:700;margin:18px 0 6px}
 .cr-tb{width:100%;border-collapse:collapse;font-size:.88rem}.cr-tb th,.cr-tb td{padding:6px 8px;border-bottom:1px solid #eef2f7;text-align:right;white-space:nowrap}
 .cr-tb th:first-child,.cr-tb td:first-child{text-align:left;white-space:normal}.cr-tb th{white-space:normal;vertical-align:bottom}.cr-tb th{background:#f1f5f9;font-weight:500;color:#475569}
 .cr-tb tr.rec td{background:#eff6ff;font-weight:700}.cr-tb td.hot{color:#b91c1c}
 .cr-bar{display:inline-block;height:10px;border-radius:3px;background:#2563eb;vertical-align:middle}
-.cr-fx{margin-top:8px}.cr-fx>summary{cursor:pointer;color:#2563eb;font-size:.85rem}
+.cr-fx{margin-top:8px}.cr-fx>summary{cursor:pointer;color:#2563eb;font-size:.85rem}.cr-ev{margin-top:18px}.cr-line{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}.cr-line a{text-decoration:none;margin-left:auto}.cr-ev>summary{font-weight:700;font-size:.95rem}
 .cr-goal{border:1px solid #e2e8f0;border-radius:8px;padding:10px 14px;margin:0 0 8px}
 .cr-row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}.cr-row label{font-size:.9rem}.cr-row .st-input{width:7em;display:inline-block}
 </style>

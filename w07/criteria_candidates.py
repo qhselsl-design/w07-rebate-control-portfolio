@@ -845,8 +845,9 @@ def panels(r: dict) -> list[dict]:
     return ps
 
 
-def screen_html(r: dict) -> tuple[str, str]:
-    """지급 기준안 화면 (사용자 12/10): 결정 → 비교 → 근거 순서. 돌려줌: (위 = 추천 카드 + 후보 비교 5열, 아래 = 조각 칩 + 접은 판들).
+def screen_html(r: dict) -> dict:
+    """지급 기준안 화면 조각 (사용자 12/10): 순서는 템플릿이 정함 — 목표 → 추천 카드 → 후보 비교 → 근거 → 다음 단계.
+    돌려줌: style · rec(추천 카드) · compare(후보 비교 + 접은 'AI가 조합한 후보') · evidence(조각 칩 + 접은 조각 표) · principle(원칙 한 줄).
     숫자는 모두 계산 결과(r['결과']) 그대로 — '볼 점' 글도 같은 숫자를 옮겨 쓴 것."""
     import html as _h
     from . import diag_panels_html as H
@@ -899,20 +900,18 @@ def screen_html(r: dict) -> tuple[str, str]:
     cmp_ = (f'<div class="cr-sec">후보 비교 — 고르는 데 쓰는 열만</div><div class="tw"><table class="cr-tb"><tr><th>후보</th><th>연 절감</th>'
             f'<th>총 혜택 ÷ 매출총이익</th><th>실질 공헌이익률</th><th>대리점 평균 증감</th><th>20% 넘게 줄어드는 곳</th>{"<th>경영진 목표</th>" if goals else ""}</tr>'
             + "".join(trs) + "</table></div>"
-            f'<div class="cr-note">{E("경영진 목표: " + g_txt + " · ") if g_txt else ""}보류는 지급 시점 이동이라 절감이 아님 · 숫자는 모두 계산 엔진, AI가 쓴 숫자 없음</div>'
-            f'<details class="cr-fx"><summary>전체 열 보기 (기본율 · 평균 장려율 · 장려금÷매출총이익 · 성장 가산 · 6월분 보류 · 변화 합계·중앙 · 점검) ▸</summary>'
-            f'<div class="w">{H.panel_html(ps[2])}</div></details>'
+            f'<div class="cr-line"><div class="cr-note">{E("경영진 목표: " + g_txt + " · ") if g_txt else ""}보류는 지급 시점 이동이라 절감이 아님 · 숫자는 모두 계산 엔진, AI가 쓴 숫자 없음</div>'
+            f'<a class="st-btn pri" href="/policy#options">선택지 상세 비교 →</a></div>'   # 12/10 사용자: 비교 표 구역 우측 하단
             f'<details class="cr-fx"><summary>후보마다 AI가 고른 조각과 생각 ▸</summary><div class="w">{H.panel_html(ps[1])}</div></details>')
     chips = "".join(f'<span class="cr-chip {"ok" if piece_status(p, cards) == "근거 확실" else ("hy" if piece_status(p, cards).startswith("근거 약함") else "no")}" '
                     f'title="{E(p["진단"])}">{E(p["이름"])}{" · " + E(" / ".join(_range(f, v) for f, v in p["값"].items())) if p["값"] else ""}'
                     f'{"" if piece_status(p, cards) == "근거 확실" else " (" + E(piece_status(p, cards).split(" (")[-1].rstrip(")")) + ")"}</span>' for p in PIECES)
-    bottom = (f'<div class="cr-sec">근거 — 채널 진단에서 나온 규칙 조각 {len(PIECES)}개</div><div>{chips}</div>'
+    evidence = (f'<details class="cr-fx cr-ev"><summary>근거 — 채널 진단에서 나온 규칙 조각 {len(PIECES)}개 ▸</summary><div>{chips}</div>'   # 12/10: 필요할 때 펼침
               f'<div class="cr-note">초록 = 근거 확실 · 노랑 = 근거 약함(\'~일 수 있음\'으로 씀) · 마우스를 올리면 진단 결과 · '
               f'<a href="/policy/diag">채널 진단 보기</a></div>'
-              f'<details class="cr-fx"><summary>조각 표 (진단 결과 · 규칙 · 근거가 된 진단) · 조각으로 못 만든 진단 ▸</summary><div class="w">{H.panel_html(ps[0])}</div></details>'
-              f'<div class="cr-note" style="margin-top:10px">{E(r["원칙"])}</div>')
+              f'<details class="cr-fx"><summary>조각 표 (진단 결과 · 규칙 · 근거가 된 진단) · 조각으로 못 만든 진단 ▸</summary><div class="w">{H.panel_html(ps[0])}</div></details></details>')
     style = f"<style>{H.ROOT.replace(':root', '.w').replace('body{', '.w-unused{')}.w{{max-width:none;width:100%;margin:0}}{H.CSS}</style>"
-    return style + top + cmp_, bottom
+    return dict(style=style, rec=top, compare=cmp_, evidence=evidence, principle=E(r["원칙"]))
 
 
 def app_panels(cards: dict, diag_ps: list[dict], call=None, goals: Optional[dict] = None) -> list[dict]:

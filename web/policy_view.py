@@ -28,11 +28,12 @@ TOP = "장려금 정책"
 STAGE = "5 정책 선택"  # 순환 띠의 5번 (web/shell.py STAGES)
 EXEC_ROLE = "경영진"
 SUBS = [("채널 진단", "/policy/diag"), ("지급 기준안", "/policy/criteria"), ("정책 선택", "/policy")]  # 12/08: 진단 → 기준안 → 선택
-GPM_CHOICES = [(0.1926, "19.26% (현재 추정)"), (0.178, "17.8% (하한 시나리오)"), (0.168, "16.8%"), (0.158, "15.8% (하한 끝)")]
 NO_HOLD = 10 ** 6  # 연체 보류 조각을 안 고른 후보 (w07.criteria_candidates.NO_HOLD와 같은 값)
 NO_CAP = 10.0      # 이익 상한 조각을 안 고른 후보 (w07.criteria_candidates.NO_CAP)
-HOLD_CHOICES = [(0, "연체가 있으면 모두"), (30, "약정일 지나 30일 초과"), (90, "90일 초과"), (NO_HOLD, "보류 없음")]
 HOLD_DEFAULT = policy.Policy().hold_days  # 30 (12/06 변경)
+# 12/10 민감도 탭을 What-If에 합침: 민감도에만 있던 연속 범위(연체 보류 일수 · 채널 이익률)를 슬라이더로 (선택 칸 대신)
+HOLD_RANGE = (0, 120, 10)          # 약정일 지나 며칠 초과 연체면 보류 (0 = 연체가 있으면 모두)
+GPM_RANGE = (0.150, 0.220, 0.001)  # 대리점 채널 매출총이익률 (현재 추정 19.26%)
 GOAL_CHOICES = [("annual_saving", "연 절감 목표 (만원)"), ("company_share", "회사 몫 최소 (%)")]
 GOAL_HINTS = {"annual_saving": "예: 10000 (= 연 1억원)", "company_share": "예: 45 (= 45%)"}
 
@@ -106,17 +107,17 @@ def knobs(src, opts: dict | None = None) -> dict:
     k = {x: _num(src, x, d[x]) for x in KNOBS}
     k["base"] = base
     try:
-        k["hold"] = int(src.get("hold", d["hold"]))
+        k["hold"] = int(float(src.get("hold", d["hold"])))
     except (TypeError, ValueError):
         k["hold"] = d["hold"]
-    if k["hold"] not in [h for h, _ in HOLD_CHOICES]:
-        k["hold"] = d["hold"]
+    if k["hold"] != NO_HOLD:                                 # 보류 없음(옛 후보)은 그대로, 나머지는 슬라이더 범위로
+        k["hold"] = min(max(k["hold"], HOLD_RANGE[0]), HOLD_RANGE[1])
     try:
         k["gpm"] = float(src.get("gpm", d["gpm"]))
     except (TypeError, ValueError):
         k["gpm"] = d["gpm"]
-    if all(abs(k["gpm"] - g) > 1e-9 for g, _ in GPM_CHOICES):
-        k["gpm"] = d["gpm"]
+    if abs(k["gpm"] - d["gpm"]) > 1e-9:                      # 기준안 값이 아니면 슬라이더 범위로
+        k["gpm"] = round(min(max(k["gpm"], GPM_RANGE[0]), GPM_RANGE[1]), 4)
     return k
 
 
@@ -129,6 +130,36 @@ def to_policy(k: dict, opts: dict | None = None) -> policy.Policy:
     return replace(base, share=round(k["share"] / 100, 6), bonus_rate=round(k["bonus"] / 100, 6),
                    cap_share=NO_CAP if k["cap"] >= 100 else round(k["cap"] / 100, 6), hold_days=k["hold"], ch_gpm=k["gpm"],
                    response=round(k["resp"] / 100, 6), label=f"{base.label} (조절 값)")
+
+
+# What-If 슬라이더별 변화 그림 (12/10): 슬라이더 하나만 범위 끝에서 끝까지 움직이고 나머지는 지금 값 그대로일 때의 결과 곡선.
+# (key, 이름, 결과 지표, 지표 이름) — 보류는 지급 시점 이동이라 절감이 안 바뀌므로 6월분 보류액을 그림.
+# 12/10 사용자: 상한·채널 이익률·실적 반응률은 곡선이 거의 직선·평평해 읽을 것이 없어 뺌 (슬라이더는 그대로).
+CURVES = [("share", "장려금 몫", "annual_saving", "연 절감"), ("bonus", "성장 가산율", "annual_saving", "연 절감"),
+          ("hold", "연체 보류 기준", "hold", "6월분 보류액")]
+
+
+def _with(k: dict, key: str, v) -> dict:
+    return dict(k, **{key: v})
+
+
+def wi_curves(k: dict, opts: dict) -> list[dict]:
+    """슬라이더마다 결과 곡선. 숫자는 계산 엔진(policy._what_if_raw) — 화면은 그리기만. 점 21개 + 지금 값·기준안 값."""
+    d, base = policy._d(None), base_knobs(opts["by_key"][k["base"]])
+    rng = {x: (lo, hi) for x, (_, lo, hi, _) in KNOBS.items()}
+    rng["hold"], rng["gpm"] = HOLD_RANGE[:2], GPM_RANGE[:2]
+    out = []
+    for key, name, metric, mname in CURVES:
+        lo, hi = rng[key]
+        cur, b0 = k[key], base[key]
+        if key == "hold" and NO_HOLD in (cur, b0):
+            continue                                         # '보류 없음' 옛 후보는 곡선 대신 숫자만
+        xs = sorted({round(lo + (hi - lo) * i / 20, 6) for i in range(21)} | {round(cur, 6), round(b0, 6)} - {None})
+        xs = [x for x in xs if lo - 1e-9 <= x <= hi + 1e-9] or [cur]
+        ys = [policy._what_if_raw(d, to_policy(_with(k, key, x), opts))[metric] for x in xs]
+        out.append(dict(key=key, name=name, metric=mname, xs=xs, ys=[round(y) for y in ys], cur=cur, base=b0,
+                        pct=key != "hold", gpm=key == "gpm"))
+    return out
 
 
 def _qs(k: dict) -> str:
@@ -270,7 +301,7 @@ def ai_options() -> dict:
         return _DIAG["opts"]
     from w07 import criteria_candidates
     r = criteria_result()
-    pols, rec, pieces = [policy.Policy(current=True, label="A 현행")], None, {"A": []}
+    pols, rec, pieces, names = [policy.Policy(current=True, label="A 현행")], None, {"A": []}, {}
     used: set = {"A"}
     for i, c in enumerate(r["제안"]["후보"], 1):
         p = criteria_candidates.policy_of(c, r["입력"])
@@ -279,11 +310,12 @@ def ai_options() -> dict:
         p = replace(p, label=_cand_label(i, c.get("이름", "?"), used))
         key = p.label.split()[0]
         pols.append(p)
+        names[key] = c.get("이름", "?")
         pieces[key] = list(c.get("조각") or []) + [n for n in criteria_candidates.ALWAYS if n not in (c.get("조각") or [])]
         if c.get("추천") and rec is None:
             rec = key
     rec = rec or pols[1].label.split()[0]
-    out = dict(policies=pols, by_key={p.label.split()[0]: p for p in pols}, recommended=rec, pieces=pieces,
+    out = dict(policies=pols, by_key={p.label.split()[0]: p for p in pols}, recommended=rec, pieces=pieces, names=names,
                source=r["제안"].get("source", ""), note=r["제안"].get("note", ""))
     if "cr" in _DIAG:
         _DIAG["opts"] = out
@@ -294,6 +326,31 @@ def rec_policy() -> policy.Policy:
     """AI 추천 후보 — AI에게 묻기의 기준안 (조건을 안 준 칸은 이 안 그대로, 12/09)."""
     o = ai_options()
     return o["by_key"][o["recommended"]]
+
+
+def criteria_cols(opts: dict | None = None) -> dict:
+    """선택지 비교에 덧붙이는 지급 기준안 표의 열 (12/10 — 지급 기준안 '전체 열 보기'를 없애고 여기로 옮김).
+    숫자는 후보 에이전트가 이미 계산해 둔 결과(criteria_result()['결과']) 그대로 — 다시 계산하지 않고 모양만 냄. 선택지 key → 글."""
+    from w07 import criteria_candidates as cc
+    opts = opts or ai_options()
+    r = criteria_result()
+    rows, goals = r["결과"], r.get("목표")
+    by_name = {z["name"]: z for z in rows[1:]}
+    zs = {"A": rows[0], **{k: by_name.get(n) for k, n in opts.get("names", {}).items()}}
+    out = {}
+    for key, z in zs.items():
+        if z is None:
+            continue
+        im, cur = z.get("impact"), z["current"]
+        miss = cc.unmet(cc._row_metrics(z), goals) if goals and im and not cur else []
+        out[key] = dict(
+            equiv_share="—" if z["equiv_share"] is None else pct(z["equiv_share"]),
+            total_benefit=pct(z["total_benefit"]), real_cm=pct(z["real_cm"]),
+            change="기준" if cur or not im else f"{im['장려금_합계_변화']} · {im['대리점별_중앙_변화']}",
+            down20="—" if cur or not im else f"{im['20%넘게_내리는_곳']}곳 / {im['곳']}곳",
+            goal="—" if cur or not im else ("못 맞춤: " + ", ".join(miss) if miss else "맞춤"),
+            check=", ".join(z.get("주의", []) + z.get("참고", [])) or ("기준" if cur else "문제 없음"))
+    return dict(cols=out, goals=", ".join(f"{a} {b}" for a, b in cc.goal_text(goals).items()))
 
 
 def compare_now(opts: dict | None = None) -> dict:
@@ -321,7 +378,26 @@ def diag_view():
     d = diag_result()
     return render_template("policy_diag.html", top=TOP, subs=SUBS, sub="채널 진단", stage=STAGE, stages=shell.STAGES,
                            view="policy_diag", missing=False, role=r,
-                           screen=Markup(diag_panels_html.embed(d["panels"], reads=d["reads"])), grades=_grades(d["out"]["등급수"]))
+                           screen=Markup(diag_panels_html.embed(_with_relation(d["panels"]), reads=d["reads"])), grades=_grades(d["out"]["등급수"]))
+
+
+def _with_relation(panels: list) -> list:
+    """판 6 핵심에 '같은 대리점 안에서도 장려금이 실적을 따라가지 않음' 두 줄을 덧붙인 사본 (12/10 — 정책 선택 진단 탭의 '관계' 카드를 옮김).
+    숫자는 policy.diagnosis()['relation'] 그대로. 화면에서만 붙이므로 저장한 진단 결과·AI 해석·후보 에이전트 입력은 그대로."""
+    rel = policy.diagnosis()["relation"]
+    cs, lines = rel.get("more_sold_less_paid"), []
+    if cs:
+        mo = lambda ym: f"{int(ym[5:])}월"
+        lines.append(f"같은 대리점 안에서도 장려금이 실적을 따라가지 않음 — 한 대리점은 {mo(cs['month_b'])}에 {mo(cs['month_a'])}보다 더 팔고"
+                     f"({man(cs['sales_a'])} → {man(cs['sales_b'])}) 장려금은 {pct(-cs['rebate_change'], 0)} 덜 받음"
+                     f"({man(cs['rebate_a'])} → {man(cs['rebate_b'])}).")
+    lines.append(f"대리점마다 1~6월 장려율 최고−최저 폭의 중앙 {pct(rel['monthly_spread_median'])}p — 같은 곳도 달마다 장려율이 이만큼 오르내림.")
+    out = []
+    for p in panels:
+        if p.get("번호") == 6:
+            p = dict(p, 핵심=list(p["핵심"]) + lines)
+        out.append(p)
+    return out
 
 
 @bp.get("/policy/criteria")
@@ -337,9 +413,9 @@ def criteria_view():
     from markupsafe import Markup
     from w07 import criteria_candidates
     if "c" not in _DIAG or "cr" not in _DIAG:
-        _DIAG["c"] = criteria_candidates.screen_html(criteria_result())   # 12/10: 추천 카드 → 비교 5열 → (목표) → 조각 칩·접은 판
-    top, bottom = _DIAG["c"]
-    return _T(render_template("policy_criteria.html", missing=False, cr_top=Markup(top), cr_bottom=Markup(bottom),
+        _DIAG["c"] = criteria_candidates.screen_html(criteria_result())   # 12/10: 목표 → 추천 카드 → 비교 → 근거 → 다음 단계 (순서는 템플릿)
+    cr = {k: Markup(v) for k, v in _DIAG["c"].items()}
+    return _T(render_template("policy_criteria.html", missing=False, cr=cr,
                            goal=goals_form(current_goals()), goal_default=goals_form(criteria_candidates.DEFAULT_GOALS), **ctx))
 
 
@@ -377,10 +453,8 @@ def view():
     ao = ai_options()
     k = knobs(request.args, ao)
     pol = to_policy(k, ao)
-    diag = policy.diagnosis()
     cmp = compare_now(ao)
     wi = policy.what_if(pol)
-    sens = policy.sensitivity(pol)
     goal = None
     gm = request.args.get("goal_metric")
     gv = request.args.get("goal_value", "").replace(",", "").strip()
@@ -400,16 +474,16 @@ def view():
     opts = [(c["key"], c["label"]) for c in cmp["cards"]] + [("W", f"What-If 값: {pol.label}")]
     base_pol = ao["by_key"][k["base"]]
     side = _side_effects(cmp)
+    crx = criteria_cols(ao)
     return _T(render_template(
         "policy.html", top=TOP, subs=SUBS, sub="정책 선택", stage=STAGE, stages=shell.STAGES, view="policy:" + _qs(k), missing=False,
-        diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
+        cmp=cmp, wi=wi, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
         goal_choices=GOAL_CHOICES, goal_ranges=goal_ranges, goal_hints=GOAL_HINTS, k=k, qs=_qs(k),
-        default_k=is_default(k, ao), gpm_choices=GPM_CHOICES, base_label=base_pol.label, base_choices=[(p.label.split()[0], p.label) for p in ao["policies"] if not p.current],
-        base_pieces=ao["pieces"].get(k["base"], []), fixed_rate=base_pol.base_rate is not None, ai_src=ao["source"], ai_note=ao["note"], hold_choices=HOLD_CHOICES, knob_def=KNOBS,
+        default_k=is_default(k, ao), hold_range=HOLD_RANGE, gpm_range=GPM_RANGE, no_hold=NO_HOLD, base_label=base_pol.label, base_choices=[(p.label.split()[0], p.label) for p in ao["policies"] if not p.current],
+        base_pieces=ao["pieces"].get(k["base"], []), fixed_rate=base_pol.base_rate is not None, ai_src=ao["source"], ai_note=ao["note"], knob_def=KNOBS,
         eff=month_effect(pol), memo=memo, asks=_ASK.get(fsession.get("sid"), []), followups=policy_ask.followups, draft=draft, msg=msg, can_confirm=r == EXEC_ROLE, exec_role=EXEC_ROLE,
-        options=opts, pct=pct, man=man, side=side,
-        charts=dict(growth=diag["charts"]["growth"], tiers=diag["charts"]["rate_tiers"], range=diag["charts"]["rate_range"],
-                    tornado=[dict(label=x["label"], lo=x["delta_lo"], hi=x["delta_hi"]) for x in sens["rows"]]),
+        options=opts, pct=pct, man=man, side=side, crx=crx,
+        charts=dict(curves=wi_curves(k, ao)),
     ))
 
 
