@@ -234,26 +234,6 @@ def memo_html(interp: dict) -> str:
             f'정황은 부정 판단 아님(M6)</div></div>')
 
 
-def summary_html(ps: list[dict], reads: Optional[dict] = None) -> str:
-    """진단 요약 (사용자 12/08): 판마다 '분석 결과' 한 줄 → 'AI 해석'(무슨 뜻인지 → 어떻게 고칠지). reads = diag_interpret.read_panels."""
-    rd = (reads or {}).get("reads", {})
-    items = []
-    for p in ps:
-        if not p.get("요약"):
-            continue
-        s = p["요약"]
-        li = (f'<li><b>{html.escape(p["제목"])}</b> <span class="pill {GRADE_CLS.get(s["등급"], "ho")}">{html.escape(s["코드"])} {html.escape(s["등급"])}</span>'
-              f'<div class="rs">분석 결과: {_e(s["글"])}</div>')
-        if p["번호"] in rd:
-            a, b = rd[p["번호"]]
-            li += f'<div class="ai">⇒ AI 해석: {_e(a)} <b>대응:</b> {_e(b)}</div>'
-        items.append(li + "</li>")
-    src = f' · AI 해석 작성: {html.escape(reads["source"])}{" (" + html.escape(reads["note"]) + ")" if reads.get("note") else ""}' if reads else ""
-    return (f'<div class="pn"><div class="hd"><span class="tt">진단 요약</span></div>'
-            f'<div class="q">판마다 분석 결과와 AI 해석(무슨 뜻인지 → 지급 기준을 어떻게 고칠지). 확정은 근거가 확실한 것, 가설·판단 보류는 더 확인이 필요한 것</div>'
-            f'<ul class="k sm">{"".join(items)}</ul><div class="wn">AI는 추천, 결정은 권한 있는 사람(M1~M4) · 정황은 부정 판단 아님(M6){src}</div></div>')
-
-
 CHART_JS = "https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"
 
 
@@ -312,27 +292,6 @@ bs.forEach(function(b){b.addEventListener('click',function(){var d=document.getE
  draw(d);b.closest('.rw').scrollIntoView({behavior:'smooth',block:'nearest'});});});
 function go(){draw(document);var h=location.hash.slice(1),b=h&&document.querySelector('.w .dt[aria-controls="'+h+'"]');if(b&&b.getAttribute('aria-expanded')!=='true')b.click();}if(window.Chart)go();else window.addEventListener('load',go);
 })();</script>"""
-
-
-def cards_html(ps: list[dict], reads: Optional[dict] = None) -> str:
-    """진단 요약 = 판마다 카드 (사용자 12/08: 정책 선택 진단 카드처럼 제목 + 굵은 한 줄, '세부 확인'을 누르면 그 판이 열림)."""
-    rd = (reads or {}).get("short") or (reads or {}).get("reads", {})   # 사용자 12/09: 카드에는 요약 (원문은 마우스를 올리면)
-    full = (reads or {}).get("reads", {})
-    cs = []
-    for p in ps:
-        s = p.get("요약")
-        if not s:
-            continue
-        n = p["번호"]
-        ai = (f'<div class="ln" title="{_e(full.get(n, rd[n])[0])}"><b>AI 해석</b> {_e(rd[n][0])}</div>'
-              f'<div class="ln" title="{_e(full.get(n, rd[n])[1])}"><b>대응</b> {_e(rd[n][1])}</div>'
-              if n in rd else f'<div class="ln" title="{_e(s["글"])}">분석 결과: {_e(s["글"])}</div>')   # 사용자 12/09: 해석·대응 줄 나눔, 각 최대 2줄
-        cs.append(f'<div class="cd{" red" if n in KEY_PANELS or "G-01" in s.get("굵게", "") else ""}"><h4><span>{n} {html.escape(p["제목"])}</span>'
-                  f'<span class="pill {GRADE_CLS.get(s["등급"], "ho")}">{html.escape(s["등급"])}</span></h4>'
-                  f'<div class="big">{_e(s.get("굵게") or s["글"])}</div><div class="nt">{ai}</div>'
-                  f'<button type="button" class="dt" aria-expanded="false" aria-controls="dp-{n}">세부 확인 ▾</button></div>')
-    return (f'<div class="sec">진단 요약</div><div class="q">판마다 분석 결과(굵은 줄)와 AI 해석·대응. 확정은 근거가 확실한 것, 가설·판단 보류는 더 확인이 필요한 것 · '
-            f'\'세부 확인\'을 누르면 그 판의 표·그래프가 열림</div><div class="cards">{"".join(cs)}</div>')   # 사용자 12/09: 원칙·작성 AI 줄 뺌
 
 
 GROUPS = (("확정", "확정 — 지급 기준에 바로 쓰는 근거", "ok"), ("가설", "가설 — 정책에 반영하되 다시 확인", "hy"),

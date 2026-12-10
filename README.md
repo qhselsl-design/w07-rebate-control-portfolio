@@ -3,7 +3,7 @@
 > **⚠ 핵심 확장 — 모든 작업 전에 먼저 읽기: [`docs/핵심확장.md`](docs/핵심확장.md)**
 > AI가 부서별로 나뉜 업무의 틈을 전체로 보고 찾아 준다. 작업마다 "이 작업이 핵심 확장(①신호 결합 ②인계 누락 ③규칙 키우기 ④금액·감사 증적 ⑤초안)을 키우는가?"를 확인한다.
 
-- 버전: 앱 1세대 — **4단계: 최소 화면(Streamlit) + 상태 저장·사건 처리기·터미널 명령** / 2026-11-18
+- 버전: 앱 1세대 — **화면(Flask, `web/`) + 상태 저장·사건 처리기·터미널 명령** / 2026-11-18 (화면은 12/02 Streamlit → Flask 전환)
 - 구조: A안(규칙 엔진 + AI 보조 워크플로). 판정은 코드, AI는 브리핑·회신 해석, 최종 승인은 사람.
 - 관리: 이 폴더는 코드 프로젝트라 파일을 직접 수정합니다(파일 보호 규칙 예외). 코드와 설계 초안(`docs/설계초안.md`)의 변경 이력은 git으로 관리합니다. 참고 문서(과제 정리)는 상위 폴더에서 파일명 버전 규칙을 따릅니다.
 
@@ -24,7 +24,7 @@ python -m pip install -r requirements.txt
 
 ```powershell
 $env:PYTHONUTF8='1'; python -m unittest discover -s tests -t .
-$env:PYTHONUTF8='1'; python -m streamlit run app.py --server.address 127.0.0.1
+$env:PYTHONUTF8='1'; python -m web.server
 ```
 
 - 원본 데이터는 저장소의 `data/original/`(W07이 쓰는 CSV 4개)을 씁니다. 주최 측 데이터룸 `04_원본데이터` 폴더가 저장소 위쪽 폴더에 있으면 그것을 먼저 씁니다.
@@ -49,7 +49,7 @@ $env:PYTHONUTF8='1'; python -m streamlit run app.py --server.address 127.0.0.1
 | 터미널 시연 명령 | `w07cli.py` (예외 큐, 상세, 결정, 정정, 회신, 은행회신, 날짜진행, 이력) | 실제 작동 |
 | AI 1차 검토 | 규칙 결과를 문장으로 정리하는 **가짜 AI** (형식은 실제 API와 같은 JSON) | 모의 처리 (실제 API는 12/1~12/3) |
 | 은행 회신·대리점 회신 | 사건으로 입력 | 모의 처리 |
-| 화면 (Streamlit) | `app.py`: 역할 전환, 업무일·다음 영업일·초기화, 상태판·예외 큐(D-day), 결재 문서(결재선·근거·AI 1차 검토·결정 폼), 사건 입력, 장려금 조회, 이력, 원천 데이터, 시연 장면 표시 | 실제 작동 (최소판) |
+| 화면 (Flask) | `web/`: 역할 전환, 업무일·다음 영업일·초기화, 상태판·예외 큐(D-day), 결재 문서(결재선·근거·AI 1차 검토·결정 폼), 사건 입력, 장려금 조회, 이력, 원천 데이터, 시연 장면 표시 | 실제 작동 (최소판) |
 | 상계 결과의 지급액 반영, 1~5월 권한 밖 15건 사후 승인 | 다음 단계 (결정목록 C4·C7) | 설계 단계 |
 
 ## 화면 시연 (11/19 초안 영상)
@@ -63,10 +63,10 @@ python -m pip install -r requirements.txt
 실행 (이 컴퓨터에서만 열림):
 
 ```powershell
-$env:PYTHONUTF8='1'; python -m streamlit run app.py --server.address 127.0.0.1
+$env:PYTHONUTF8='1'; python -m web.server
 ```
 
-브라우저에서 `http://127.0.0.1:8501`이 열립니다. 화면은 판단하지 않고 사건만 넘깁니다. 입력은 터미널 명령과 같은 `w07/session.py`를 거쳐 검사·기록되며, 거부되면 빨간 상자로 이유가 나오고 아무것도 기록되지 않습니다.
+브라우저에서 `http://127.0.0.1:8507`을 엽니다(시연 기기용 외부 주소는 `시연시작.bat`). 화면은 판단하지 않고 사건만 넘깁니다. 입력은 터미널 명령과 같은 `w07/session.py`를 거쳐 검사·기록되며, 거부되면 빨간 상자로 이유가 나오고 아무것도 기록되지 않습니다.
 
 | 화면 요소 | 하는 일 |
 |---|---|
@@ -102,7 +102,7 @@ $env:PYTHONUTF8='1'; python -m streamlit run app.py --server.address 127.0.0.1
 
 ## 터미널 명령 (같은 기능, 화면 없이)
 
-필요한 것: Python 3.10 이상 (터미널 명령·엔진은 외부 패키지 없음, 화면만 streamlit). 이 폴더에서 실행하고, 한글 출력을 위해 `PYTHONUTF8=1`을 켭니다.
+필요한 것: Python 3.10 이상 (터미널 명령·엔진은 외부 패키지 없음, 화면만 flask 등). 이 폴더에서 실행하고, 한글 출력을 위해 `PYTHONUTF8=1`을 켭니다.
 
 ```powershell
 $env:PYTHONUTF8='1'
@@ -199,7 +199,7 @@ w07/enums.py      상태·작업·사건·결정 값 (한국어 + Enum), 허용 
 w07/store.py      SQLite 저장 (상태 변경 함수, 작업 저장 함수 + 종류별 필수 칸, 이력 추가만)
 w07/workflow.py   사건 처리기 (판정 → 작업 → 상태 계산 → 이력), 다시 만들기
 w07/ai.py         AI 1차 검토 자리 (11/19는 가짜 AI)
-app.py            화면 (Streamlit)
+web/              화면 (Flask + HTML, python -m web.server)
 w07/session.py    사건 입력·검사·세션 기록 (화면·터미널 공용)
 w07cli.py         터미널 명령
 run_report.py     판정 리포트 출력

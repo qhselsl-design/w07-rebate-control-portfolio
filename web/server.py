@@ -14,12 +14,11 @@ from datetime import date
 from functools import wraps
 from urllib.parse import unquote
 
-import pandas  # noqa: F401  (app.py와 같은 의존성 — 표 만들기에 쓸 수 있게)
-from flask import Flask, Response, abort, redirect, render_template, request, session as fsession, url_for
+from flask import Flask, Response, abort, redirect, render_template, request, session as fsession
 from markupsafe import Markup
 
 from w07 import config, session, ui
-from w07.enums import ClaimStatus, EventType, WorkKind, WorkStatus
+from w07.enums import ClaimStatus, EventType, WorkStatus
 from w07.workflow import add_bdays
 
 from . import inq as inqv, pages as pagesv, shell, state, stx

@@ -53,7 +53,7 @@
 
 ## 기술 스택
 
-Python · Flask · Streamlit · SQLite · Google Gemini (google-genai) · PyMuPDF · Playwright(시연 녹화)
+Python · Flask · SQLite · Google Gemini (google-genai) · PyMuPDF · Playwright(시연 녹화)
 
 ## 실행
 
@@ -71,7 +71,6 @@ $env:PYTHONUTF8='1'; python -m web.server        # http://127.0.0.1:8507
 |---|---|
 | `w07/` | 규칙 엔진, 사건 처리, 상태 저장, AI, 정책 계산 |
 | `web/` | Flask 화면 |
-| `app.py` | 이전 Streamlit 화면 |
 | `tools/` | 백테스트, 화면 점검, 시연 녹화 |
 | `data/` | 원본 CSV(가상 데이터), 모의 입력, 7~12월 가정 데이터 |
 | `docs/` | 설계·결정·발표 문서 |

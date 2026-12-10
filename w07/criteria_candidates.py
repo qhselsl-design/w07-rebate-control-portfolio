@@ -914,11 +914,6 @@ def screen_html(r: dict) -> dict:
     return dict(style=style, rec=top, compare=cmp_, evidence=evidence, principle=E(r["원칙"]))
 
 
-def app_panels(cards: dict, diag_ps: list[dict], call=None, goals: Optional[dict] = None) -> list[dict]:
-    """앱 '지급 기준안' 탭: 후보 에이전트 판 5개 (기존 안 이야기 없음 — 사용자 12/08)."""
-    return panels(run(cards, call, diag_ps, goals))
-
-
 def write(out_dir: Optional[Path] = None, day: Optional[str] = None, call=None) -> dict:
     from . import diag_panels_html as H
     out_dir = Path(out_dir or Path(__file__).resolve().parents[1] / "docs")

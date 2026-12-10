@@ -13,11 +13,9 @@
 """
 from __future__ import annotations
 
-import json
 import random
 import statistics as st
 from collections import defaultdict
-from functools import lru_cache
 from typing import Callable, Optional
 
 from . import engine
@@ -248,16 +246,6 @@ def find(spec: dict, data: Optional[dict] = None, trials: int = TRIALS, seed: in
                 closed=[r["key"] for r in rows if not r["hole"] and not r["excluded"]],
                 excluded=[r["key"] for r in rows if r["excluded"]],
                 note="1~6월 실제 데이터에 조작을 넣어 본 결과(G-01 제외). 조작 비용은 빼지 않음. 정황이지 부정 판단이 아님(M6).")
-
-
-@lru_cache(maxsize=16)
-def _find_cached(spec_json: str) -> dict:
-    return find(json.loads(spec_json))
-
-
-def find_cached(spec: dict) -> dict:
-    """화면용: 같은 조합식이면 다시 계산하지 않는다."""
-    return _find_cached(json.dumps(spec, ensure_ascii=False, sort_keys=True))
 
 
 def compare(before: dict, after: dict) -> dict:

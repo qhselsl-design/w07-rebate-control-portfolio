@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 from flask import Blueprint, jsonify, redirect, render_template, request, session as fsession
 
-from w07 import policy, policy_ask, policy_memo, ui
+from w07 import policy, policy_ask, policy_memo
 from w07.terms import apply as _T   # 12/10 사용자: 정책 화면(지급 기준안·정책 선택) 글을 실무 용어로 — 채널 진단은 안 씀
 
 from . import shell
@@ -184,26 +184,6 @@ def man(won, sign: bool = False) -> str:
         return "—"
     s = policy_memo.man(abs(won)) if won < 0 else policy_memo.man(won)
     return ("−" if won < 0 else ("+" if sign and won > 0 else "")) + s
-
-
-# ------------------------------------------------------------------ 이번 달 적용 효과
-def month_effect(pol: policy.Policy) -> dict:
-    """6월분: 현행 청구액 vs 선택안 기본분(연체 보류 적용). 숫자는 hold_rule()과 원본 청구액(load_data)에서만."""
-    hr = policy.hold_rule(policy=pol)
-    data = policy.load_data()
-    g01 = set(policy.diagnosis()["g01"]["members"])
-    rows = []
-    for a, x in hr["agencies"].items():
-        cur = int(data["rebate"][a][policy.LAST])
-        rows.append(dict(agency=a, name=ui.NAMES.get(a, a), current=cur, amount=x["amount"], diff=x["amount"] - cur,
-                         rate=(x["amount"] - cur) / cur if cur else None, hold=x["hold"], pay=x["amount"] - x["hold"],
-                         g01=a in g01))
-    up = sorted((r for r in rows if r["diff"] > 0), key=lambda r: -r["diff"])[:5]   # 늘어나는 곳만 (12/09 — 없으면 빈 칸)
-    down = sorted((r for r in rows if r["diff"] < 0), key=lambda r: r["diff"])[:5]
-    cur_tot = sum(r["current"] for r in rows)
-    return dict(up=up, down=down, g01=[r for r in rows if r["g01"]], n_up=sum(1 for r in rows if r["diff"] > 0),
-                n_down=sum(1 for r in rows if r["diff"] < 0), current_total=cur_tot, rule=hr,
-                held_units=[u for u in hr["units"] if u["held"]][:8])
 
 
 def _side_effects(cmp: dict) -> dict:

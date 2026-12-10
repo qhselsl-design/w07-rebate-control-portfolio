@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import statistics as st
-from collections import defaultdict
 from typing import Callable, Optional
 
 from . import diag_agent as da

@@ -2,36 +2,6 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "w07-app",
-      "runtimeExecutable": "python",
-      "runtimeArgs": [
-        "-X",
-        "utf8",
-        "-m",
-        "streamlit",
-        "run",
-        "app.py",
-        "--server.address",
-        "127.0.0.1",
-        "--server.port",
-        "8501",
-        "--server.headless",
-        "true",
-        "--server.runOnSave",
-        "true"
-      ],
-      "port": 8501
-    },
-    {
-      "name": "w07-st-base",
-      "runtimeExecutable": "cmd",
-      "runtimeArgs": [
-        "/c",
-        "cd /d C:\\Users\\qhsel\\Documents\\w07-rebate-control-1202_streamlit && python -X utf8 -m streamlit run app.py --server.address 127.0.0.1 --server.port 8531 --server.headless true"
-      ],
-      "port": 8531
-    },
-    {
       "name": "w07-web",
       "runtimeExecutable": "python",
       "runtimeArgs": [
