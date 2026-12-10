@@ -74,7 +74,7 @@
 {%- endmacro %}
 {% if ab %}{% set a1 = hv.adopted.values()|list|first %}
 <div class="hz-now"><div class="t">지금 감시 규칙 {{ hv.version }} · {{ ab.kind }}{{ ' (AI 추천)' if ab.recommend }}</div>
-  <div class="m">{{ a1.by }} {{ a1.on }} 채택 · 다음 정산부터 1 부정 진단에서 이 규칙으로 봄 · 이번 회차 지급 판정은 그대로</div>
+  <div class="m">{{ a1.by }} {{ a1.on }} 채택 · 다음 정산부터 결재 화면의 부정 진단 신호로 봄 · 이번 회차 지급 판정은 그대로</div>
   <div class="nums"><div>감시하는 수법<b>{{ ab.rules|length }} / {{ cur.holes|length }}</b></div>
   <div>정상 대리점 잘못 걸림<b>{{ ab.wrong|length }}곳</b>{{ ab.wrong|join(', ') }}</div>
   <div>놓치는 이득<b>{{ (ab.left_share * 100)|round|int }}%</b></div></div></div>
@@ -87,7 +87,7 @@
 {% for c in s.cards %}{% set x = rule_of.get(c.key) %}<tr><td class="{{ 'new' if c.key in hv.cmp.opened }}"><b>{{ c.key }} {{ c.plain }}</b>{% if c.key in hv.cmp.opened %} <span class="hz-pill" style="background:#FEE2E2;color:#B91C1C">새로 생김</span>{% endif %}<br><small>{{ c.how }}</small></td>
 <td><small>{{ c.effect }}</small></td>
 <td><span class="hz-pill {{ 'ok' if c.grade == '뚜렷' else 'hy' if c.grade == '약함' else '' }}">{{ c.grade }}</span></td>
-<td>{% if x %}{{ x.rule|rule_text }}{% else %}<small>{{ '규칙 없음 — 1 부정 진단의 식별정보 일치·대납 신호가 봄' if c.key == 'M5' else '규칙 없음' }}</small>{% endif %}</td>
+<td>{% if x %}{{ x.rule|rule_text }}{% else %}<small>{{ '규칙 없음 — 결재 화면의 부정 진단 신호(식별정보 일치·대납)가 봄' if c.key == 'M5' else '규칙 없음' }}</small>{% endif %}</td>
 <td style="white-space:nowrap">{% if x %}<b>{{ x.caught }}/{{ x.n }}</b> ({{ (x.caught / x.n * 100)|round|int if x.n else 0 }}%){% else %}—{% endif %}</td></tr>{% endfor %}
 {% for d in s.drop %}<tr class="off"><td><b>{{ d.key }} {{ d.plain }}</b> <span class="hz-pill">더는 안 통함</span></td><td>—</td><td>—</td><td><small>{{ d.short if d.short != "—" else "지금 감시" }} — 이 기준에서는 필요 없음</small></td><td>—</td></tr>{% endfor %}
 </table>
@@ -100,7 +100,7 @@
 {% else %}
 <div class="hz-sec">감시 규칙 묶음 고르기 — 많이 잡을수록 정상 대리점도 더 걸림</div>
 {{ bundle_grid() }}
-{{ st.caption("채택하면 감사 이력에 남고 다음 정산부터 1 부정 진단에서 이 규칙으로 봄 · 이번 회차 지급 판정은 그대로 · 묶음마다 수법별 규칙은 세부 '규칙 채점표'") }}
+{{ st.caption("채택하면 감사 이력에 남고 다음 정산부터 결재 화면의 부정 진단 신호로 봄 · 이번 회차 지급 판정은 그대로 · 묶음마다 수법별 규칙은 세부 '규칙 채점표'") }}
 {% endif %}
 {% else %}{{ st.caption("이 기준에는 통하는 수법이 없어 감시 규칙을 만들지 않습니다.") }}{% endif %}
 
