@@ -282,7 +282,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             (t_items, t_ai, t_fact, t_rf, t_doc), R_box = _two_col(
                 st, wid, [f"건별 처리 {n}", "정산 지표 · AI 브리핑", "규칙 근거", "장려금 증감", "문서"])
         else:  # 12/10 그룹 결재도 정상 결재와 같은 양식: 첫 탭 '결재 확인' = 자동 보류 → AI 추천 → 지표 → 건별 줄 → 더 보기 (문서 탭 뺌)
-            (t_ai, t_fact, t_rf), R_box = _two_col(st, wid, ["결재 확인", "관계 근거", "장려금 증감"])
+            (t_ai, t_items, t_fact, t_rf), R_box = _two_col(st, wid, ["결재 확인", f"건별 확인 {n}", "관계 근거", "장려금 증감"])
         _pts = [x_ for x_ in (json.loads(pt_row["findings_json"] or "[]") if pt_row and pt_row["status"] in ("AI", "저장한 답") else [])]
         _rid_of = {l_["agency_id"]: l_["rebate_id"] for l_ in lines}
         _need = {}
@@ -298,7 +298,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
         _ai_main, _need_slot = t_ai.container(), t_ai.container()
         grp_two = not (nb_ and not one_grp)  # 그룹 결재 (상신·영업임원 결정)
         if grp_two:
-            _tiles_c, t_items, _more_c = t_ai.container(), t_ai.container(), t_ai.container()
+            _tiles_c, _more_c = t_ai.container(), t_ai.container()  # 12/10 건별 줄은 '건별 확인' 탭으로
             _hp_ = _hold_planned(s, [l_["rebate_id"] for l_ in lines if l_["result"] != "제외"])
             if _hp_:
                 _ha, _hn = sum(_hp_.values()), len(_hp_)
@@ -933,7 +933,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             if not ack:
                 _ln = S.get(f"itst-{wid}", {}).get("left_n")
                 why_blocked.append((f"확인 필요 {_ln}건 남음" if _ln else "확인 필요한 건이 남음")
-                                   + (" ('결재 확인' 탭의 빨간 [확인])" if two and one_grp else " ('건별 처리' 탭의 빨간 [확인])" if two else " (위 건별 처리의 빨간 [확인])"))
+                                   + (" ('건별 확인' 탭의 빨간 [확인])" if two and one_grp else " ('건별 처리' 탭의 빨간 [확인])" if two else " (위 건별 처리의 빨간 [확인])"))
             if stage in ("승인", "결정") and d.get("사실 확인") and len(checked) < len(d["사실 확인"]):
                 why_blocked.append(f"핵심 사실 {len(d['사실 확인']) - len(checked)}개를 더 확인하세요")
             if decision and ui.key(decision) == "조건부승인" and not condition:
