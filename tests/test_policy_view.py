@@ -127,7 +127,7 @@ class TestPage(unittest.TestCase):
 
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
-        keys = ("options", "whatif", "sens", "month", "memo", "ask")   # 12/10 진단 탭 뺌 (채널 진단과 겹침), 민감도 탭은 빈 자리로 남김
+        keys = ("options", "whatif", "sens", "month", "memo", "ask")   # 12/10 진단 탭 뺌 (채널 진단과 겹침), 민감도 탭은 팀원 ①~④
         for key in keys:
             self.assertIn(f'data-tab="{key}"', html)
             self.assertIn(f'id="pane-{key}"', html)

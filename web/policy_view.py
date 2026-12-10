@@ -468,6 +468,11 @@ def view():
             goal["input"] = gv
             if not goal["found"]:
                 goal["message"] = f"이 목표는 맞출 수 없습니다 · {goal_ranges[gm]}"
+    # 12/10 '목표 맞추기·만약에' ①~④ (w07.policy — 엔진 계산만, AI 안 씀). ① 목표를 안 넣으면 예시로 연 절감 1억
+    lv_metric, lv_target = (gm, _goal_target(gm, gv)) if (gm in dict(GOAL_CHOICES) and gv) else ("annual_saving", 100_000_000)
+    whatif4 = dict(lever=policy.lever_compare(lv_target, lv_metric, pol) if lv_target is not None else None,
+                   lever_example=not (gm in dict(GOAL_CHOICES) and gv),
+                   cost=policy.cost_outlook(pol), even=policy.breakeven_sales(pol), trans=policy.transition_cap(pol))
     memo = _MEMO.get(fsession.get("sid"))
     draft = fsession.get("policy_draft")
     msg = fsession.pop("policy_msg", None)
@@ -477,7 +482,7 @@ def view():
     crx = criteria_cols(ao)
     return _T(render_template(
         "policy.html", top=TOP, subs=SUBS, sub="정책 선택", stage=STAGE, stages=shell.STAGES, view="policy:" + _qs(k), missing=False,
-        cmp=cmp, wi=wi, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
+        cmp=cmp, wi=wi, goal=goal, w4=whatif4, goal_metric=gm or "annual_saving", goal_value=gv,
         goal_choices=GOAL_CHOICES, goal_ranges=goal_ranges, goal_hints=GOAL_HINTS, k=k, qs=_qs(k),
         default_k=is_default(k, ao), hold_range=HOLD_RANGE, gpm_range=GPM_RANGE, no_hold=NO_HOLD, base_label=base_pol.label, base_choices=[(p.label.split()[0], p.label) for p in ao["policies"] if not p.current],
         base_pieces=ao["pieces"].get(k["base"], []), fixed_rate=base_pol.base_rate is not None, ai_src=ao["source"], ai_note=ao["note"], knob_def=KNOBS,

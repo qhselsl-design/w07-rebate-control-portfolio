@@ -103,7 +103,7 @@
 <div id="draft-top-box">{% include "_policy_draft_top.html" %}</div>
 <div class="pv-role">지금 역할: <b>{{ role }}</b> · {{ "확정할 수 있습니다" if can_confirm else "모든 화면을 볼 수 있고, 확정은 '" ~ exec_role ~ "' 역할만 합니다" }}</div>
 
-{% set tabs = [("options", "선택지 비교"), ("whatif", "What-If"), ("sens", "민감도"), ("month", "이번 달 효과"), ("memo", "AI 메모·확정"), ("ask", "AI에게 묻기")] %}
+{% set tabs = [("options", "선택지 비교"), ("whatif", "What-If"), ("sens", "민감도·목표 맞추기·만약에"), ("month", "이번 달 효과"), ("memo", "AI 메모·확정"), ("ask", "AI에게 묻기")] %}
 <div class="pv-tabs" role="tablist" id="pv-tabs">{% for key, name in tabs %}<button type="button" role="tab" data-tab="{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-controls="pane-{{ key }}">{{ name }}</button>{% endfor %}</div>
 
 {# ---------------- 선택지 #}
@@ -198,29 +198,105 @@
         <td>{{ man(wi.june_before) }} → {{ man(wi.june_after) }}</td><td>{{ wi.hold_count }}곳 {{ man(wi.hold) }}</td><td>{{ man(wi.bonus) }}</td></tr>
     </table>
   </div>
-  <div style="margin-top:12px"><div class="pv-card"><div class="pv-msg">목표 역산 — 목표에 맞는 장려금 몫</div>
-    <form method="get" action="/policy#whatif" class="pv-form" style="grid-template-columns:1fr">
-      {% for x in ["base", "share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
-      <div><label for="g-m">목표</label><select class="st-select" id="g-m" name="goal_metric">{% for v, t in goal_choices %}<option value="{{ v }}" {{ 'selected' if v == goal_metric }}>{{ t }}</option>{% endfor %}</select></div>
-      <div><label for="g-v">값</label><input class="st-input" id="g-v" name="goal_value" value="{{ goal_value }}" placeholder="{{ goal_hints[goal_metric] }}" inputmode="decimal">
-        <div class="pv-note" id="g-range">{{ goal_ranges[goal_metric] }}</div></div>
-      <div><button class="st-btn pri">필요한 몫 계산</button></div>
-    </form>
-    {% if goal %}
-      {% if goal.found %}{% set gr = goal.result %}
-      <div class="pv-wi"><b>필요한 장려금 몫 {{ pct(goal.value, 2) }}</b>
-        <div class="pv-note" style="color:#0f172a">기본율 {{ pct(gr.base_rate, 2) }} · 평균 장려율 {{ pct(gr.avg_rate, 2) }} · 연 절감 {{ man(gr.annual_saving) }} · 연 회사 이익 {{ man(gr.annual_profit) }} · 장려금÷이익 {{ pct(gr.rebate_to_gp) }}</div>
-        <div class="pv-note">목표: {{ goal.metric_label }}. 나머지 값은 지금 What-If 값 그대로.{% if goal.metric == "company_share" %} 회사 몫이 이 값 이상이려면 몫이 이 값 이하여야 합니다.{% endif %}</div></div>
-      {% else %}{{ st.alert(goal.message or "범위 안에서 목표를 맞출 수 없습니다", "warn") }}{% endif %}
-    {% endif %}
-  </div>
-  </div>
 </div></details></div>
 </section>
 
-{# ---------------- 민감도 (12/10: 토네이도·목표 역산은 What-If로 옮김 — 팀원이 새 내용을 채울 자리) #}
+{# ---------------- 민감도·목표 맞추기·만약에 (12/10: ①~④ 추가, 숫자는 w07.policy) #}
 <section class="pv-pane" id="pane-sens" role="tabpanel" data-tab="sens" hidden>
-<div class="pv-sec">민감도</div>
+<div class="pv-sec">민감도·목표 맞추기·만약에 — 지금 What-If 값({{ wi.label }}) 기준</div>
+<div class="pv-note" style="margin:-4px 0 10px">지급 기준안은 AI가 목표에 맞는 <b>후보를 찾는</b> 곳, 여기는 고른 후보로 경영진이 <b>"어느 항목을 조정할까 · 원가가 더 오르면 · 대리점이 덜 팔면 · 첫 반기 충격은"</b>을 따져 보는 곳입니다. 숫자는 계산 엔진, AI는 쓰지 않습니다.</div>
+{# 12/10 토네이도 카드는 뺌 — 사용자: 와닿지 않음, What-If 슬라이더별 곡선으로 대신 #}
+
+<div class="pv-card" id="w4">
+  <div class="w4-tabs" role="tablist">{% for key, name in [("lever", "① 어느 항목을 조정해 맞출까"), ("cost", "② 원가가 더 오르면"), ("even", "③ 대리점이 덜 팔면"), ("trans", "④ 첫 반기 충격 덜어 주기")] %}<button type="button" class="w4-t" data-w4="{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ name }}</button>{% endfor %}</div>
+
+  {# ① #}{% set lv = w4.lever %}
+  <div class="w4-p" data-w4p="lever">
+    <div class="pv-msg">① 같은 목표, 조정 항목별 대리점 영향</div>
+    <form method="get" action="/policy#sens" class="w4-form">
+      {% for x in ["base", "share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}
+      <label for="g-m">목표</label><select class="st-select" id="g-m" name="goal_metric">{% for v, t in goal_choices %}<option value="{{ v }}" {{ 'selected' if v == goal_metric }}>{{ t }}</option>{% endfor %}</select>
+      <input class="st-input" id="g-v" name="goal_value" value="{{ goal_value or ('10000' if w4.lever_example else '') }}" placeholder="{{ goal_hints[goal_metric] }}" inputmode="decimal" aria-label="목표 값" style="max-width:9rem">
+      <button class="st-btn pri">항목별로 맞춰 보기</button>
+    </form>
+    <div class="pv-note" id="g-range">{{ goal_ranges[goal_metric] }}{% if w4.lever_example %} · 아래는 예시(연 절감 1억){% endif %}</div>
+    {% if goal %}{% if goal.found %}<div class="pv-note" style="color:#0f172a;margin-top:4px"><b>필요한 매출총이익 배분율 {{ pct(goal.value, 2) }}</b> (나머지 값은 지금 What-If 값 그대로){% if goal.metric == "company_share" %} · 회사 몫이 이 값 이상이려면 배분율이 이 값 이하여야 합니다{% endif %}</div>
+    {% else %}{{ st.alert(goal.message or "범위 안에서 목표를 맞출 수 없습니다", "warn") }}{% endif %}{% endif %}
+    {% if lv %}
+    <table class="pv-tbl" style="margin-top:8px">
+      <tr><th>조정 항목 (나머지 값은 그대로)</th><th>바꿀 값</th><th>연 절감</th><th>20% 넘게 줄어드는 곳</th><th>대리점 중앙 변화</th></tr>
+      <tr><td>지금 값 (비교 기준)</td><td>—</td><td>{{ man(lv.base.annual_saving) }}</td><td>{{ lv.base.down20 }}곳</td><td>{{ pct(lv.base.median, 1, True) }}</td></tr>
+      {% for r in lv.rows %}
+      <tr{% if r.var == lv.best %} class="w4-best"{% endif %}><td>{{ r.label }}</td>
+        {% if r.found %}<td>{{ pct(r.now, 1) }} → <b>{{ pct(r.value, 1) }}</b></td><td>{{ man(r.annual_saving) }}</td><td><b>{{ r.down20 }}곳</b></td><td>{{ pct(r.median, 1, True) }}</td>
+        {% elif r.note %}<td class="l" colspan="4" style="color:#94a3b8">{{ r.note }}</td>
+        {% else %}<td class="l" colspan="4" style="color:#94a3b8">이 항목만으로는 맞출 수 없음 ({{ lv.metric_label }} {% if lv.metric == "company_share" %}{{ pct(r.range[0], 1) }} ~ {{ pct(r.range[1], 1) }}{% else %}{{ man(r.range[0]) }} ~ {{ man(r.range[1]) }}{% endif %}까지)</td>{% endif %}</tr>
+      {% endfor %}
+    </table>
+    <div class="pv-note" style="margin-top:6px">{% if lv.best %}색칠한 줄 = 20% 넘게 줄어드는 대리점이 가장 적은 항목. {% endif %}같은 목표라도 어느 항목을 조정하느냐에 따라 <b>누구에게서</b> 아끼는지가 달라집니다. 고르는 건 경영진(M1).</div>
+    {% endif %}
+  </div>
+
+  {# ② #}{% set co = w4.cost %}
+  <div class="w4-p" data-w4p="cost" hidden>
+    <div class="pv-msg">② 원가 전망을 넣으면 — 매출총이익률 {{ pct(co.gpm_now, 1) }} → {{ co.half }} 전망 {{ pct(co.gpm_target, 1) }}</div>
+    <div class="pv-note">전망 = 원가 추세(반기마다 {{ pct(co.slope_per_half, 1, True) }}p, R² {{ '%.2f'|format(co.r2) }})를 {{ co.half }}까지 이은 값 — <span class="pv-assume">추정</span> {{ co.note }}</div>
+    <table class="pv-tbl" style="margin-top:8px">
+      <tr><th>{{ co.half }}에 배분율을…</th><th>배분율</th><th>연 절감</th><th>연 회사 이익</th><th>20% 넘게 줄어드는 곳</th><th>대리점 중앙 변화</th></tr>
+      <tr><td>지금 (참고)</td><td>{{ '—' if co.fixed_rate else pct(co.rows[0].share, 1) }}</td><td>{{ man(co.now.annual_saving) }}</td><td>{{ man(co.now.annual_profit) }}</td><td>{{ co.now.down20 }}곳</td><td>{{ pct(co.now.median, 1, True) }}</td></tr>
+      {% for r in co.rows %}
+      <tr><td>{{ r.label }}</td>
+        {% if r.found is defined and not r.found %}<td class="l" colspan="5" style="color:#94a3b8">배분율로는 맞출 수 없음</td>
+        {% else %}<td><b>{{ pct(r.share, 1) if r.share is not none else '—' }}</b></td><td>{{ man(r.annual_saving) }}</td><td>{{ man(r.annual_profit) }}</td>
+        <td{% if r.down20 == r.n %} style="color:#b91c1c;font-weight:700"{% endif %}>{{ r.down20 }}곳{% if r.down20 == r.n %} (전부){% endif %}</td><td>{{ pct(r.median, 1, True) }}</td>{% endif %}</tr>
+      {% endfor %}
+    </table>
+    <div class="pv-note" style="margin-top:6px">{% if co.fixed_rate %}이 기준안은 기본율이 매출 정률이라 원가가 올라도 장려금은 그대로이고 회사 이익만 줄어듭니다.{% else %}매출총이익 연동이라 원가가 오르면 장려금이 <b>저절로</b> 줄어듭니다. 경영진이 고를 것은 "대리점 영향을 지금처럼 지킬지 / 회사 이익을 지킬지" — 반기마다 배분율을 다시 정하는 이유입니다.{% endif %}</div>
+  </div>
+
+  {# ③ #}{% set ev = w4.even %}
+  <div class="w4-p" data-w4p="even" hidden>
+    <div class="pv-msg">③ 대리점이 덜 팔면 — 손익분기 <span class="pv-assume">가정</span></div>
+    <table class="pv-tbl" style="margin-top:8px">
+      <tr><th></th><th>반기 매출</th><th>연 회사 이익</th><th>현행과 차이</th></tr>
+      <tr><td>현행 (지금 재량 지급)</td><td>{{ man(ev.sales) }}</td><td>{{ man(ev.current_profit) }}</td><td>—</td></tr>
+      <tr><td>지금 값 — 대리점 실적 그대로</td><td>{{ man(ev.sales) }}</td><td>{{ man(ev.base_profit) }}</td><td><b>{{ man(ev.gain, True) }}</b></td></tr>
+      {% if ev.found %}<tr class="w4-best"><td>지금 값 — 손익분기 (여기서 현행과 같아짐)</td><td style="color:#b91c1c;font-weight:700">{{ man(ev.sales_even) }} ({{ pct(-ev.drop, 1, True) }})</td><td>{{ man(ev.current_profit) }}</td><td>0</td></tr>{% endif %}
+    </table>
+    <div class="pv-note" style="margin-top:6px">{% if ev.found %}장려금이 줄어 대리점 매출이 <b>{{ pct(ev.drop, 1) }} 넘게</b> 빠지면 아낀 장려금보다 잃는 이익이 커져 현행보다 손해입니다. 그 전까지는 이 값이 낫습니다 → 반기마다 실적을 보고 배분율을 다시 정합니다.{% else %}{{ ev.note }}.{% endif %}<br>
+    대리점이 얼마나 덜 팔지는 데이터로 알 수 없는 <b>가정</b>입니다. 이 숫자는 예측이 아니라 '여기까지는 버틴다'는 한계선입니다.</div>
+  </div>
+
+  {# ④ #}{% set tr = w4.trans %}
+  <div class="w4-p" data-w4p="trans" hidden>
+    <div class="pv-msg">④ 첫 반기 감소 상한 (경과 조치) — 첫 반기에는 어느 대리점도 장려금이 상한보다 많이 줄지 않게</div>
+    <table class="pv-tbl" style="margin-top:8px">
+      <tr><th>첫 반기 감소 상한</th><th>보전받는 대리점</th><th>첫 반기에 더 주는 돈</th><th>첫 반기 장려금 절감</th></tr>
+      <tr><td>없음 (지금 값)</td><td>—</td><td>—</td><td>{{ man(tr.cut) }}</td></tr>
+      {% for r in tr.rows %}<tr{% if loop.first %} class="w4-best"{% endif %}><td>{{ pct(r.cap, 0) }}까지만</td><td>{{ r.n }}곳</td><td>{{ man(r.add) }}</td><td>{{ man(r.cut) }}</td></tr>{% endfor %}
+    </table>
+    <div class="pv-note" style="margin-top:6px">{% set r0 = tr.rows[0] %}"{{ pct(r0.cap, 0) }}까지만"이면 {{ pct(r0.cap, 0) }} 넘게 줄던 <b>{{ r0.n }}곳을 {{ pct(r0.cap, 0) }}에서 멈춰 주고</b>, 절감은 첫 반기 {{ man(r0.add) }}만 늦어집니다. 둘째 반기부터는 새 기준 그대로. 대리점 반발을 줄이는 대가를 보고 경영진이 고릅니다(M1).<br>
+    반기 장려금(보류 전) 기준 — 연체 보류·실적 반응은 넣지 않았습니다.</div>
+  </div>
+</div>
+<style>
+.w4-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.w4-t{border:1px solid #cbd5e1;background:#fff;border-radius:14px;padding:4px 12px;font-size:.82rem;cursor:pointer;color:#334155}
+.w4-t[aria-selected="true"]{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+.w4-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 2px}
+.w4-form .st-select,.w4-form .st-input{width:auto;max-width:14rem;margin:0}
+.pv-tbl tr.w4-best td{background:#ecfdf5}
+</style>
+<script>
+(function(){
+  var box = document.getElementById('w4'); if (!box) return;
+  var ts = [].slice.call(box.querySelectorAll('[data-w4]')), ps = [].slice.call(box.querySelectorAll('[data-w4p]'));
+  ts.forEach(function(t){ t.addEventListener('click', function(){
+    ts.forEach(function(x){ x.setAttribute('aria-selected', x === t ? 'true' : 'false'); });
+    ps.forEach(function(p){ p.hidden = p.dataset.w4p !== t.dataset.w4; });
+  }); });
+})();
+</script>
 </section>
 
 {# ---------------- 이번 달 적용 효과 #}
@@ -321,7 +397,7 @@
     if (!m || !v || !r) return;
     m.addEventListener('change', function () { v.placeholder = HINT[m.value] || ''; r.textContent = RANGE[m.value] || ''; v.value = ''; });
   })();
-  var ALIAS = {confirm: 'memo', goal: 'whatif', diag: 'options'};  // 12/10 목표 역산은 What-If로 옮김  // 12/10 진단 탭 뺌 (채널 진단과 겹침) — 옛 #diag 링크는 선택지로
+  var ALIAS = {confirm: 'memo', goal: 'sens', diag: 'options'};  // 12/10 목표 역산은 민감도 ①에 (팀원)  // 12/10 진단 탭 뺌 (채널 진단과 겹침) — 옛 #diag 링크는 선택지로
   var bar_ = document.getElementById('pv-tabs');
   var btns = bar_ ? [].slice.call(bar_.querySelectorAll('[data-tab]')) : [];
   var panes = [].slice.call(document.querySelectorAll('.pv-pane'));

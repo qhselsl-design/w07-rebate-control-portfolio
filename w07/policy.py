@@ -624,6 +624,111 @@ def goal_seek(target: float, var: str = "share", metric: str = "annual_saving", 
     return res
 
 
+# ---------------------------------------------------------------- 목표 맞추기·만약에 (12/10 사용자)
+# 정책 선택 '민감도·목표 맞추기·만약에' 탭: ① 조정 항목별 대리점 영향 ② 원가 전망 ③ 대리점이 덜 팔면(손익분기) ④ 첫 반기 감소 상한.
+# ①②③은 goal_seek·what_if 그대로, ④만 새 식. 대리점 영향은 지급 기준안(w07.criteria_candidates.impact)과 같은 기준:
+# 후보 규칙의 반기 지급액(_card, 보류 전) vs 지금 받은 장려금.
+
+LEVERS = (("share", "매출총이익 배분율"), ("cap_share", "지급한도 (매출총이익 대비)"), ("bonus_rate", "추가 지급률"))
+
+
+def agency_impact(pol: Policy, data: Optional[dict] = None) -> dict:
+    """대리점별 장려금 변화: 20% 넘게 줄어드는 곳 · 중앙 변화 · 합계 변화."""
+    d = _d(data)
+    pay = _card(d, pol)["pay"]
+    cur = {a: float(d["R"][a]) for a in d["agencies"]}
+    v = sorted(pay[a] / cur[a] - 1 for a in cur if cur[a] > 0)
+    med = (v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2 if v else 0.0
+    return dict(n=len(v), down20=sum(x < -0.2 for x in v), median=med,
+                total=sum(pay.values()) / sum(cur.values()) - 1 if cur else 0.0)
+
+
+def _row(d: dict, pol: Policy) -> dict:
+    x = _what_if_raw(d, pol)
+    return dict(annual_saving=_won(x["annual_saving"]), annual_profit=_won(x["annual_profit"]), sales=_won(x["sales"]),
+                company_share=x["company_share"], **agency_impact(pol, d))
+
+
+def lever_compare(target: float, metric: str = "annual_saving", base: Optional[Policy] = None,
+                  data: Optional[dict] = None) -> dict:
+    """① 같은 목표를 조정 항목 하나씩만 바꿔 맞췄을 때 대리점 영향 (나머지 값은 그대로)."""
+    d = _d(data)
+    pol = base or Policy()
+    rows = []
+    for var, label in LEVERS:
+        if var == "share" and pol.base_rate is not None:
+            rows.append(dict(var=var, label=label, found=False, now=None, note="기본율이 매출 정률이라 배분율로 조정 안 됨"))
+            continue
+        g = goal_seek(target, var=var, metric=metric, base=pol, data=d)
+        row = dict(var=var, label=label, found=g["found"], now=getattr(pol, var), value=g["value"])
+        if g["found"]:
+            row.update(_row(d, replace(pol, **{var: g["value"]})))
+        else:
+            row["range"] = goal_range(var, metric, pol, d)
+        rows.append(row)
+    ok = [r for r in rows if r["found"]]
+    best = min(ok, key=lambda r: (r["down20"], -r["median"]))["var"] if ok else None
+    return dict(target=target, metric=metric, metric_label=GOAL_METRICS[metric], base=_row(d, pol), rows=rows, best=best)
+
+
+def cost_outlook(base: Optional[Policy] = None, data: Optional[dict] = None, ahead: str = "2027H2") -> dict:
+    """② 원가 전망(매출총이익률 추세)을 넣으면: 배분율 그대로 / 대리점 영향을 지금처럼(연 절감 유지) / 회사 이익을 지금처럼."""
+    d = _d(data)
+    pol = base or Policy()
+    out = gpm_outlook(d, ahead)
+    now = _what_if_raw(d, pol)
+    fut = replace(pol, ch_gpm=out["gpm_target"])
+    rows = [dict(key="keep", label="그대로 두면", share=None if pol.base_rate is not None else pol.share, **_row(d, fut))]
+    if pol.base_rate is None:
+        for key, label, metric in (("dealer", "대리점 영향을 지금처럼 (연 절감 유지)", "annual_saving"),
+                                   ("profit", "회사 이익을 지금처럼 (연 회사 이익 유지)", "annual_profit")):
+            g = goal_seek(now[metric], var="share", metric=metric, base=fut, data=d)
+            rows.append(dict(key=key, label=label, found=g["found"], share=g["value"],
+                             **(_row(d, replace(fut, share=g["value"])) if g["found"] else {})))
+    return dict(half=ahead, gpm_now=now["gpm"], gpm_target=out["gpm_target"] + (now["gpm"] - pol.ch_gpm),
+                slope_per_half=out["slope_per_half"], r2=out["r2"], fixed_rate=pol.base_rate is not None,
+                now=_row(d, pol), rows=rows, note=out["note"])
+
+
+def breakeven_sales(base: Optional[Policy] = None, data: Optional[dict] = None) -> dict:
+    """③ 장려금이 줄어 대리점 매출이 빠지면 언제 현행보다 손해인가 (실적 반응 = 가정값). drop = 손익분기 매출 감소율."""
+    d = _d(data)
+    pol = replace(base or Policy(), response=0.0)
+    cur = _what_if_raw(d, Policy(current=True))
+    b = _what_if_raw(d, pol)
+    res = dict(current_profit=_won(cur["annual_profit"]), base_profit=_won(b["annual_profit"]),
+               gain=_won(b["annual_profit"] - cur["annual_profit"]), sales=_won(b["sales"]), found=False)
+    if b["annual_profit"] <= cur["annual_profit"]:
+        res["note"] = "실적이 그대로여도 현행보다 회사 이익이 적음"
+        return res
+    if b["avg_rate"] >= cur["avg_rate"]:
+        res["note"] = "평균 장려율이 현행보다 낮지 않아 실적이 줄어들 이유가 없음"
+        return res
+    g = goal_seek(cur["annual_profit"], var="response", metric="annual_profit", base=pol, data=d)
+    if g["found"]:
+        x = _what_if_raw(d, replace(pol, response=g["value"]))
+        res.update(found=True, response=g["value"], sales_even=_won(x["sales"]), drop=1 - x["sales"] / b["sales"])
+    else:
+        res["note"] = "가정 범위(장려율 1%p당 실적 0~50%) 안에서는 현행보다 손해가 되지 않음"
+    return res
+
+
+def transition_cap(base: Optional[Policy] = None, caps: Iterable[float] = (0.20, 0.15, 0.10),
+                   data: Optional[dict] = None) -> dict:
+    """④ 첫 반기 감소 상한(경과 조치): 대리점별 반기 지급액이 '지금 × (1 − 상한)'보다 적으면 그만큼 채워 준다.
+    반기 장려금(보류 전) 기준 — 연체 보류·실적 반응은 넣지 않음. 둘째 반기부터는 새 기준 그대로."""
+    d = _d(data)
+    pay = _card(d, base or Policy())["pay"]
+    cur = {a: float(d["R"][a]) for a in d["agencies"] if float(d["R"][a]) > 0}
+    cut = sum(cur.values()) - sum(pay[a] for a in cur)
+    rows = []
+    for c in caps:
+        top = {a: max(0.0, cur[a] * (1 - c) - pay[a]) for a in cur}
+        add = sum(top.values())
+        rows.append(dict(cap=c, n=sum(1 for v in top.values() if v > 0.5), add=_won(add), cut=_won(cut - add)))
+    return dict(cut=_won(cut), rows=rows)
+
+
 # ---------------------------------------------------------------- 진단
 
 def _trend(d: dict, ms: Iterable[str]) -> float:
