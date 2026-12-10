@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
 from datetime import date
 from functools import wraps
@@ -29,6 +30,27 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("W07_WEB_SECRET") or "w07-demo"  # 역할·장면 기억용 (서버를 다시 켜도 유지)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.globals.update(colw=shell.colw)
+
+# 12/10 연결 받기는 여러 스레드(threaded=True)로, 요청 처리는 한 번에 하나씩.
+# 한 줄 서버는 크롬이 미리 열어 두는 빈 연결(요청 없음)을 붙잡고 기다리느라 첫 화면이 멈췄다. 처리 순서는 예전과 같아 SQLite·Store를 동시에 쓰지 않는다.
+_one = threading.Lock()
+_wsgi = app.wsgi_app
+
+
+def _one_at_a_time(environ, start_response):
+    with _one:
+        return list(_wsgi(environ, start_response))
+
+
+app.wsgi_app = _one_at_a_time
+
+
+def _rule_text(rule):
+    from . import cycle
+    return cycle.rule_text(rule)
+
+
+app.jinja_env.filters.update(rule_text=_rule_text)
 app.jinja_env.filters.update(nm=lambda t: Markup(shell.nm(t)), md=shell.md, mdi=shell.mdi, esc=shell.esc, man=ui.man)
 app.register_blueprint(policy_bp)  # 경영진 화면 /policy (web/policy_view.py)
 
@@ -611,10 +633,10 @@ def main():
         if os.environ.get("WERKZEUG_RUN_MAIN") == "true":  # 다시 켜지는 쪽(실제 서버)에서만 화면 파일을 지켜봄
             devmode.start_watch()
         skip = [str(f) for f in devmode.screen_files()]
-        app.run(host="127.0.0.1", port=port, debug=False, threaded=False, use_reloader=True,
+        app.run(host="127.0.0.1", port=port, debug=False, threaded=True, use_reloader=True,
                 extra_files=devmode.restart_files(), exclude_patterns=skip)
     else:
-        app.run(host="127.0.0.1", port=port, debug=False, threaded=False)
+        app.run(host="127.0.0.1", port=port, debug=False, threaded=True)
 
 
 if __name__ == "__main__":

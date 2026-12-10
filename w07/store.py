@@ -133,7 +133,8 @@ def _d(v: Optional[date]) -> Optional[str]:
 class Store:
     def __init__(self, path: Path | str = ":memory:") -> None:
         self.path = path
-        self.db = sqlite3.connect(str(path))
+        # 12/10 화면 서버가 연결 받기를 여러 스레드로 나눔 (요청 처리는 web/server.py 잠금으로 한 번에 하나)
+        self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         self.biz_date: Optional[date] = None
