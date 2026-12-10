@@ -1,6 +1,6 @@
 """경영진 화면 /policy와 AI 정책 메모 테스트 (12/06).
 
-- 화면: 진단·선택지·What-If·민감도·목표 역산·이번 달 효과가 그려지고, 숫자는 w07.policy 결과와 같다.
+- 화면: 선택지·What-If·시나리오 분석이 그려지고, 숫자는 w07.policy 결과와 같다.
 - 역할: 다른 역할도 볼 수 있지만 확정(초안)은 경영진만. 초안은 세션에만 남고 사건 기록은 늘지 않는다.
 - AI 메모: 가짜 모드 예시 메모의 숫자는 모두 계산 결과와 맞고, 결과에 없는 숫자는 대조에서 걸린다.
 원본 데이터룸이 없으면 건너뛴다 (tests/test_policy.py와 같음).
@@ -127,7 +127,8 @@ class TestPage(unittest.TestCase):
 
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
-        keys = ("options", "whatif", "sens", "month", "memo", "ask")   # 12/10 진단 탭 뺌 (채널 진단과 겹침), 민감도 탭은 팀원 ①~④
+        keys = ("options", "whatif", "sens", "memo", "ask")   # 12/10 이번 달 효과 탭 뺌 (사용자)
+          # 12/10 진단 탭 뺌 (채널 진단과 겹침), 민감도 탭은 팀원 ①~④
         for key in keys:
             self.assertIn(f'data-tab="{key}"', html)
             self.assertIn(f'id="pane-{key}"', html)

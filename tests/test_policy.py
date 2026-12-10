@@ -239,7 +239,7 @@ class TestSameAsScript(unittest.TestCase):
 
 @unittest.skipUnless(HAVE, "원본 데이터룸(04_원본데이터)이 없음")
 class TestGoalWhatIf(unittest.TestCase):
-    """12/10 '목표 맞추기·만약에' ①~④ — 숫자는 엔진 결과끼리 맞는지(후보 값에 매이지 않게 기본 Policy 기준)."""
+    """12/10 '시나리오 분석' ①~④ — 숫자는 엔진 결과끼리 맞는지(후보 값에 매이지 않게 기본 Policy 기준)."""
     @classmethod
     def setUpClass(cls):
         cls.pol = P.Policy()
