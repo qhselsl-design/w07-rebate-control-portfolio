@@ -911,7 +911,7 @@ def screen_html(r: dict) -> tuple[str, str]:
               f'<a href="/policy/diag">채널 진단 보기</a></div>'
               f'<details class="cr-fx"><summary>조각 표 (진단 결과 · 규칙 · 근거가 된 진단) · 조각으로 못 만든 진단 ▸</summary><div class="w">{H.panel_html(ps[0])}</div></details>'
               f'<div class="cr-note" style="margin-top:10px">{E(r["원칙"])}</div>')
-    style = f"<style>{H.ROOT.replace(':root', '.w').replace('body{', '.w-unused{')}.w{{max-width:none}}{H.CSS}</style>"
+    style = f"<style>{H.ROOT.replace(':root', '.w').replace('body{', '.w-unused{')}.w{{max-width:none;width:100%;margin:0}}{H.CSS}</style>"
     return style + top + cmp_, bottom
 
 

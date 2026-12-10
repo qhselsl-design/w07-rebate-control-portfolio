@@ -413,7 +413,7 @@ def body(ps: list[dict], interp: Optional[dict] = None, reads: Optional[dict] = 
 def embed(ps: list[dict], interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:
     """앱 화면 안에 끼우는 조각: 색 변수를 .w 안에만 두어 앱 스타일과 안 섞임."""
     scoped = ROOT.replace(":root", ".w").replace("body{", ".w-unused{")
-    return f"<style>{scoped}.w{{max-width:none}}</style>" + body(ps, interp, reads)
+    return f"<style>{scoped}.w{{max-width:none;width:100%;margin:0}}</style>" + body(ps, interp, reads)   # 12/10: 앱 칸(flex) 안에서 가운데로 쪼그라들지 않게
 
 
 def page(ps: list[dict], title: str = "대리점 채널 진단", interp: Optional[dict] = None, reads: Optional[dict] = None) -> str:
