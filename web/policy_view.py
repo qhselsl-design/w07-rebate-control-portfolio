@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 from flask import Blueprint, jsonify, redirect, render_template, request, session as fsession
 
 from w07 import policy, policy_ask, policy_memo, ui
+from w07.terms import apply as _T   # 12/10 사용자: 정책 화면(지급 기준안·정책 선택) 글을 실무 용어로 — 채널 진단은 안 씀
 
 from . import shell
 
@@ -330,7 +331,7 @@ def criteria_view():
     r = _gate()
     ctx = dict(top=TOP, subs=SUBS, sub="지급 기준안", stage=STAGE, stages=shell.STAGES, view="policy_criteria", role=r)
     if not policy.available():
-        return render_template("policy_criteria.html", missing=True, screen="", **ctx)
+        return _T(render_template("policy_criteria.html", missing=True, screen="", **ctx))
     if "g_set" in request.args:                             # 목표 칸을 보낸 경우만 바꿈 (그냥 열면 지금 목표 그대로)
         set_goals(criteria_goals(request.args)[0])
     from markupsafe import Markup
@@ -338,8 +339,8 @@ def criteria_view():
     if "c" not in _DIAG or "cr" not in _DIAG:
         _DIAG["c"] = criteria_candidates.screen_html(criteria_result())   # 12/10: 추천 카드 → 비교 5열 → (목표) → 조각 칩·접은 판
     top, bottom = _DIAG["c"]
-    return render_template("policy_criteria.html", missing=False, cr_top=Markup(top), cr_bottom=Markup(bottom),
-                           goal=goals_form(current_goals()), goal_default=goals_form(criteria_candidates.DEFAULT_GOALS), **ctx)
+    return _T(render_template("policy_criteria.html", missing=False, cr_top=Markup(top), cr_bottom=Markup(bottom),
+                           goal=goals_form(current_goals()), goal_default=goals_form(criteria_candidates.DEFAULT_GOALS), **ctx))
 
 
 _GOAL_FIELDS = (("g_save", "연절감", lambda v: round(v * 10000), lambda g: f"{g / 10000:g}"),
@@ -372,7 +373,7 @@ def goals_form(goals: dict) -> dict:
 def view():
     r = _gate()
     if not policy.available():
-        return render_template("policy.html", top=TOP, subs=SUBS, sub="정책 선택", stage=STAGE, stages=shell.STAGES, view="policy", missing=True, role=r)
+        return _T(render_template("policy.html", top=TOP, subs=SUBS, sub="정책 선택", stage=STAGE, stages=shell.STAGES, view="policy", missing=True, role=r))
     ao = ai_options()
     k = knobs(request.args, ao)
     pol = to_policy(k, ao)
@@ -399,7 +400,7 @@ def view():
     opts = [(c["key"], c["label"]) for c in cmp["cards"]] + [("W", f"What-If 값: {pol.label}")]
     base_pol = ao["by_key"][k["base"]]
     side = _side_effects(cmp)
-    return render_template(
+    return _T(render_template(
         "policy.html", top=TOP, subs=SUBS, sub="정책 선택", stage=STAGE, stages=shell.STAGES, view="policy:" + _qs(k), missing=False,
         diag=diag, cmp=cmp, wi=wi, sens=sens, goal=goal, goal_metric=gm or "annual_saving", goal_value=gv,
         goal_choices=GOAL_CHOICES, goal_ranges=goal_ranges, goal_hints=GOAL_HINTS, k=k, qs=_qs(k),
@@ -409,7 +410,7 @@ def view():
         options=opts, pct=pct, man=man, side=side,
         charts=dict(growth=diag["charts"]["growth"], tiers=diag["charts"]["rate_tiers"], range=diag["charts"]["rate_range"],
                     tornado=[dict(label=x["label"], lo=x["delta_lo"], hi=x["delta_hi"]) for x in sens["rows"]]),
-    )
+    ))
 
 
 def _wants_json() -> bool:
@@ -429,7 +430,7 @@ def memo():
     res["qs"] = _qs(k)
     _MEMO[_sid()] = res
     if _wants_json():
-        html = render_template("_policy_memo.html", memo=res, qs=_qs(k))
+        html = _T(render_template("_policy_memo.html", memo=res, qs=_qs(k)))
         return jsonify(ok=True, html=html, check=dict(ok=res["check"]["ok"], checked=res["check"]["checked"],
                                                       unknown=res["check"]["unknown"]), source=res["source"])
     return redirect(f"/policy?{_qs(k)}#memo")
@@ -440,8 +441,8 @@ def _confirm_reply(k: dict, kind: str, text: str):
     if _wants_json():
         draft, r = fsession.get("policy_draft"), fsession.get("role")
         ctx = dict(msg=(kind, text), draft=draft, k=k, pct=pct, can_confirm=r == EXEC_ROLE)
-        return jsonify(ok=kind == "ok", html=render_template("_policy_draft.html", **ctx),
-                       top=render_template("_policy_draft_top.html", draft=draft))
+        return jsonify(ok=kind == "ok", html=_T(render_template("_policy_draft.html", **ctx)),
+                       top=_T(render_template("_policy_draft_top.html", draft=draft)))
     fsession["policy_msg"] = (kind, text)
     return redirect(f"/policy?{_qs(k)}#memo")
 
@@ -532,5 +533,5 @@ def ask():
         hist.insert(0, res)
         del hist[ASK_KEEP:]
     if _wants_json():
-        return jsonify(ok=True, html=render_template("_policy_ask.html", asks=hist, man=man, pct=pct, followups=policy_ask.followups))
+        return jsonify(ok=True, html=_T(render_template("_policy_ask.html", asks=hist, man=man, pct=pct, followups=policy_ask.followups)))
     return redirect("/policy#ask")

@@ -98,7 +98,7 @@ class TestPage(unittest.TestCase):
         self.assertEqual(html.count('<div class="pn'), 8)                    # 세부 판 8개 (결론 줄 아래 펼침, 12/10)
         self.assertIn("/policy/diag", c.get("/policy").get_data(as_text=True))
         crit = c.get("/policy/criteria").get_data(as_text=True)
-        for s in ("후보 비교", "진단에서 나온 규칙 조각", "AI가 조합한 후보", "후보별 결과 (계산 엔진)", "AI 추천", "20% 넘게 줄어드는 곳"):   # 12/10: 추천 카드 → 비교 → 근거(접음)
+        for s in ("후보 비교", "진단에서 나온 지급 규칙 항목", "AI가 조합한 후보", "후보별 결과 (계산 엔진)", "AI 추천", "20% 넘게 줄어드는 곳"):   # 12/10: 추천 카드 → 비교 → 근거(접음)
             self.assertIn(s, crit)
         self.assertNotIn("C안", crit)
         self.assertNotIn("에이전트가 일한 기록", crit)                       # 12/08 사용자: 기록 판 없앰
@@ -147,7 +147,7 @@ class TestPage(unittest.TestCase):
         k = V.knobs({"share": 50, "resp": 3, "hold": 90, "gpm": 0.178})
         wi = P.what_if(V.to_policy(k))  # 12/08 What-If는 기준안(추천 후보) 위에 조절 칸
         self.assertIn(M.man(wi["annual_saving"]), html)
-        self.assertIn("필요한 장려금 몫", html)
+        self.assertIn("필요한 매출총이익 배분율", html)   # 12/10 화면 용어
         self.assertIn("확정 (경영진만)", html)  # 다른 역할은 단추가 잠김
 
     def test_goal_company_share_inputs(self):  # 12/07 45 · 45% · 0.45 모두 45%, 안 되는 값은 가능한 범위를 알려 줌
@@ -156,7 +156,7 @@ class TestPage(unittest.TestCase):
         got = set()
         for v in ("45", "45%", "0.45"):
             html = c.get("/policy", query_string={"goal_metric": "company_share", "goal_value": v}).get_data(as_text=True)
-            m = re.search(r"필요한 장려금 몫 (\d+\.\d+)%", html)
+            m = re.search(r"필요한 매출총이익 배분율 (\d+\.\d+)%", html)
             self.assertIsNotNone(m, v)
             got.add(m.group(1))
         self.assertEqual(len(got), 1, got)  # 12/08 값은 기준안(추천 후보)에 따라 바뀌므로 세 입력이 같은 답인지만
