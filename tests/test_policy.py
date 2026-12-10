@@ -236,5 +236,59 @@ class TestSameAsScript(unittest.TestCase):
                              int(round(sum(h.values()))))
 
 
+
+@unittest.skipUnless(HAVE, "원본 데이터룸(04_원본데이터)이 없음")
+class TestGoalWhatIf(unittest.TestCase):
+    """12/10 '목표 맞추기·만약에' ①~④ — 숫자는 엔진 결과끼리 맞는지(후보 값에 매이지 않게 기본 Policy 기준)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.pol = P.Policy()
+        cls.now = P.what_if(cls.pol)
+
+    def test_lever_compare_hits_target(self):
+        t = self.now["annual_saving"] + 10_000_000
+        r = P.lever_compare(t, base=self.pol)
+        self.assertEqual([x["var"] for x in r["rows"]], ["share", "cap_share", "bonus_rate"])
+        for x in r["rows"]:
+            if x["found"]:
+                self.assertAlmostEqual(x["annual_saving"], t, delta=1_000)
+                self.assertEqual(x["n"], r["base"]["n"])
+            else:
+                lo, hi = x["range"]
+                self.assertFalse(lo <= t <= hi)
+        self.assertIn(r["best"], [x["var"] for x in r["rows"] if x["found"]])
+
+    def test_agency_impact_matches_criteria(self):
+        from w07 import criteria_candidates as cc
+        a, b = P.agency_impact(self.pol), cc.impact(self.pol)
+        self.assertEqual(a["down20"], b["_down20"])
+        self.assertAlmostEqual(a["median"], b["_med"], places=9)
+
+    def test_cost_outlook(self):
+        r = P.cost_outlook(self.pol)
+        keep, dealer, profit = r["rows"]
+        self.assertLess(r["gpm_target"], r["gpm_now"])            # 원가 상승 추세
+        self.assertGreater(keep["annual_saving"], r["now"]["annual_saving"])   # 연동이라 장려금이 저절로 줄어듦
+        self.assertAlmostEqual(dealer["annual_saving"], r["now"]["annual_saving"], delta=1_000)
+        self.assertAlmostEqual(profit["annual_profit"], r["now"]["annual_profit"], delta=1_000)
+        self.assertGreater(dealer["share"], self.pol.share)
+        self.assertLess(profit["share"], self.pol.share)
+
+    def test_breakeven_sales(self):
+        r = P.breakeven_sales(self.pol)
+        cur = P.what_if(P.Policy(current=True))
+        self.assertEqual(r["current_profit"], cur["annual_profit"])
+        if r["found"]:
+            x = P.what_if(replace(self.pol, response=r["response"]))
+            self.assertAlmostEqual(x["annual_profit"], cur["annual_profit"], delta=1_000)
+            self.assertAlmostEqual(r["drop"], 1 - x["sales"] / self.now["sales"], places=6)
+
+    def test_transition_cap(self):
+        r = P.transition_cap(self.pol, caps=(0.2, 0.1))
+        a, b = r["rows"]
+        self.assertAlmostEqual(a["add"] + a["cut"], r["cut"], delta=1)   # 원 단위 반올림
+        self.assertLessEqual(a["add"], b["add"])                 # 상한이 빡빡할수록 더 줌
+        self.assertEqual(a["n"], P.agency_impact(self.pol)["down20"])   # 20% 상한 = 20% 넘게 줄던 곳
+
 if __name__ == "__main__":
     unittest.main()
