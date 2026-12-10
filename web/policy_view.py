@@ -334,10 +334,11 @@ def criteria_view():
     if "g_set" in request.args:                             # 목표 칸을 보낸 경우만 바꿈 (그냥 열면 지금 목표 그대로)
         set_goals(criteria_goals(request.args)[0])
     from markupsafe import Markup
-    from w07 import criteria_candidates, diag_panels_html
+    from w07 import criteria_candidates
     if "c" not in _DIAG or "cr" not in _DIAG:
-        _DIAG["c"] = criteria_candidates.panels(criteria_result())
-    return render_template("policy_criteria.html", missing=False, screen=Markup(diag_panels_html.embed(_DIAG["c"])),
+        _DIAG["c"] = criteria_candidates.screen_html(criteria_result())   # 12/10: 추천 카드 → 비교 5열 → (목표) → 조각 칩·접은 판
+    top, bottom = _DIAG["c"]
+    return render_template("policy_criteria.html", missing=False, cr_top=Markup(top), cr_bottom=Markup(bottom),
                            goal=goals_form(current_goals()), goal_default=goals_form(criteria_candidates.DEFAULT_GOALS), **ctx)
 
 

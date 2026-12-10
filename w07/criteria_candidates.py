@@ -845,6 +845,76 @@ def panels(r: dict) -> list[dict]:
     return ps
 
 
+def screen_html(r: dict) -> tuple[str, str]:
+    """지급 기준안 화면 (사용자 12/10): 결정 → 비교 → 근거 순서. 돌려줌: (위 = 추천 카드 + 후보 비교 5열, 아래 = 조각 칩 + 접은 판들).
+    숫자는 모두 계산 결과(r['결과']) 그대로 — '볼 점' 글도 같은 숫자를 옮겨 쓴 것."""
+    import html as _h
+    from . import diag_panels_html as H
+    E = lambda x: _h.escape(str(x))                       # noqa: E731
+    won = lambda v: da.won(v) if v is not None else "—"   # noqa: E731
+    pc = lambda v, d=1: da.pct(v, d, False)               # noqa: E731
+    rows, cards, goals = r["결과"], r["카드"], r.get("목표")
+    cur = rows[0]
+    rz = next(z for z in rows if z.get("recommend"))
+    rec = next(c for c in r["제안"]["후보"] if c.get("추천"))
+    others = [z for z in rows if not z["current"] and z is not rz and z.get("impact")]
+    d20 = lambda z: z["impact"]["_down20"] if z.get("impact") else None   # noqa: E731
+    ok = lambda z: not unmet(_row_metrics(z), goals) if goals and z.get("impact") else None   # noqa: E731
+    vals = _vals(rec)
+    look = []
+    if others and d20(rz) is not None:
+        o20 = sorted({d20(z) for z in others})
+        if d20(rz) > max(o20):
+            look.append(f"장려금이 20% 넘게 줄어드는 대리점이 {d20(rz)}곳 — 다른 안({'·'.join(f'{x}곳' for x in o20)})보다 많음")
+        if all((rz["annual_saving"] or 0) >= (z["annual_saving"] or 0) for z in others):
+            look.insert(0, "연 절감이 후보 중 가장 큼")
+    look += rz.get("주의", []) + [f"{x} (정보)" for x in rz.get("참고", [])]
+    hot = d20(rz) is not None and others and d20(rz) > max(d20(z) for z in others)
+    tile = lambda k, v, d, cls="": f'<div class="cr-t{cls}"><div class="k">{k}</div><div class="v">{v}</div><div class="d">{d}</div></div>'   # noqa: E731
+    g_txt = ", ".join(f"{a} {b}" for a, b in goal_text(goals).items())
+    tiles = "".join([
+        tile("연 절감", won(rz["annual_saving"]), "현행 대비 · 반기 × 2"),
+        tile("총 혜택 ÷ 매출총이익", pc(rz["total_benefit"]), f"지금 {pc(cur['total_benefit'])}"),
+        tile("실질 공헌이익률", pc(rz["real_cm"]), f"지금 {pc(cur['real_cm'])} · 판관비 전"),
+        tile("대리점 장려금 평균", da.pct(rz["avg_change"], 1), ("목표 맞춤 ✓" if ok(rz) else ("목표 못 맞춤" if ok(rz) is False else f"줄어드는 곳 {rz['cut_n']}곳"))),
+        tile("20% 넘게 줄어드는 곳", f"{d20(rz)}곳" if d20(rz) is not None else "—",
+             f"/ {rz['impact']['곳']}곳" + (f" · 다른 안 {'·'.join(str(x) for x in sorted({d20(z) for z in others}))}곳" if others else "") if rz.get("impact") else "", " hot" if hot else "")])
+    top = (f'<div class="cr-rec"><div><span class="cr-chip ai">AI 추천</span> <b class="cr-nm">{E(rec["이름"])}</b> '
+           f'<span class="cr-note">· 기본율 {E(vals[0])} · 성장 가산 {E(vals[1])} · 수익성 상한 {E(vals[2])} · 연체 보류 {E(vals[3])}</span></div>'
+           f'<div class="cr-tiles">{tiles}</div>'
+           + (f'<div class="cr-look">볼 점: {E(" · ".join(look))}</div>' if look else "")
+           + f'<div class="cr-why">{E(rec.get("이유", ""))}</div>'
+           f'<div class="cr-act"><a class="st-btn pri" href="/policy">이 후보로 \'정책 선택\'에서 숫자 넣어 보기 →</a></div></div>')
+    mx = max((z["annual_saving"] or 0) for z in rows) or 1
+    trs = []
+    for z in rows:
+        is_r = z is rz
+        bar = "" if z["current"] else f'<span class="cr-bar" style="width:{(z["annual_saving"] or 0) / mx * 48:.0f}px"></span> '
+        trs.append(f'<tr class="{"rec" if is_r else ""}"><td>{E(z["name"])}{" <span class=" + chr(34) + "cr-chip ai" + chr(34) + ">추천</span>" if is_r else ""}</td>'
+                   f'<td>{"—" if z["current"] else bar + won(z["annual_saving"])}</td><td>{pc(z["total_benefit"])}</td><td>{pc(z["real_cm"])}</td>'
+                   f'<td>{"—" if z["current"] else da.pct(z["avg_change"], 1)}</td>'
+                   f'<td class="{"hot" if is_r and hot else ""}">{"—" if z["current"] or d20(z) is None else str(d20(z)) + "곳"}</td>'
+                   + (f'<td>{"—" if z["current"] or ok(z) is None else ("맞춤" if ok(z) else "못 맞춤")}</td>' if goals else "") + "</tr>")
+    ps = panels(r)
+    cmp_ = (f'<div class="cr-sec">후보 비교 — 고르는 데 쓰는 열만</div><div class="tw"><table class="cr-tb"><tr><th>후보</th><th>연 절감</th>'
+            f'<th>총 혜택 ÷ 매출총이익</th><th>실질 공헌이익률</th><th>대리점 평균 증감</th><th>20% 넘게 줄어드는 곳</th>{"<th>경영진 목표</th>" if goals else ""}</tr>'
+            + "".join(trs) + "</table></div>"
+            f'<div class="cr-note">{E("경영진 목표: " + g_txt + " · ") if g_txt else ""}보류는 지급 시점 이동이라 절감이 아님 · 숫자는 모두 계산 엔진, AI가 쓴 숫자 없음</div>'
+            f'<details class="cr-fx"><summary>전체 열 보기 (기본율 · 평균 장려율 · 장려금÷매출총이익 · 성장 가산 · 6월분 보류 · 변화 합계·중앙 · 점검) ▸</summary>'
+            f'<div class="w">{H.panel_html(ps[2])}</div></details>'
+            f'<details class="cr-fx"><summary>후보마다 AI가 고른 조각과 생각 ▸</summary><div class="w">{H.panel_html(ps[1])}</div></details>')
+    chips = "".join(f'<span class="cr-chip {"ok" if piece_status(p, cards) == "근거 확실" else ("hy" if piece_status(p, cards).startswith("근거 약함") else "no")}" '
+                    f'title="{E(p["진단"])}">{E(p["이름"])}{" · " + E(" / ".join(_range(f, v) for f, v in p["값"].items())) if p["값"] else ""}'
+                    f'{"" if piece_status(p, cards) == "근거 확실" else " (" + E(piece_status(p, cards).split(" (")[-1].rstrip(")")) + ")"}</span>' for p in PIECES)
+    bottom = (f'<div class="cr-sec">근거 — 채널 진단에서 나온 규칙 조각 {len(PIECES)}개</div><div>{chips}</div>'
+              f'<div class="cr-note">초록 = 근거 확실 · 노랑 = 근거 약함(\'~일 수 있음\'으로 씀) · 마우스를 올리면 진단 결과 · '
+              f'<a href="/policy/diag">채널 진단 보기</a></div>'
+              f'<details class="cr-fx"><summary>조각 표 (진단 결과 · 규칙 · 근거가 된 진단) · 조각으로 못 만든 진단 ▸</summary><div class="w">{H.panel_html(ps[0])}</div></details>'
+              f'<div class="cr-note" style="margin-top:10px">{E(r["원칙"])}</div>')
+    style = f"<style>{H.ROOT.replace(':root', '.w').replace('body{', '.w-unused{')}.w{{max-width:none}}{H.CSS}</style>"
+    return style + top + cmp_, bottom
+
+
 def app_panels(cards: dict, diag_ps: list[dict], call=None, goals: Optional[dict] = None) -> list[dict]:
     """앱 '지급 기준안' 탭: 후보 에이전트 판 5개 (기존 안 이야기 없음 — 사용자 12/08)."""
     return panels(run(cards, call, diag_ps, goals))

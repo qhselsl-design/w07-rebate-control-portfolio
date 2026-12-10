@@ -93,12 +93,12 @@ class TestPage(unittest.TestCase):
         """12/08: 진단 에이전트 화면이 '5 정책 선택' 안 '채널 진단' 탭으로 — 판 8개 + AI 해석 요약, 정책 화면과 서로 오감."""
         c = self._client("경영진")
         html = c.get("/policy/diag").get_data(as_text=True)
-        for s in ("대리점 채널 진단", "<b>AI 해석</b>", "세부 확인", "한눈에 보기", "장려금 지급 후 실질 공헌이익", "장려율 구간별 비교", "/policy", "M6"):
+        for s in ("대리점 채널 진단", "<b>AI 해석</b>", "세부 확인", "확정 — 지급 기준", "판단 보류 — ", "장려금 지급 후 실질 공헌이익", "장려율 구간별 비교", "/policy", "M6"):
             self.assertIn(s, html)
-        self.assertEqual(html.count('<div class="pn'), 8)                    # 세부 판 8개 (요약은 카드)
+        self.assertEqual(html.count('<div class="pn'), 8)                    # 세부 판 8개 (결론 줄 아래 펼침, 12/10)
         self.assertIn("/policy/diag", c.get("/policy").get_data(as_text=True))
         crit = c.get("/policy/criteria").get_data(as_text=True)
-        for s in ("진단에서 나온 규칙 조각", "AI가 조합한 후보", "후보별 결과 (계산 엔진)", "경영진이 고를 것", "AI 추천"):
+        for s in ("후보 비교", "진단에서 나온 규칙 조각", "AI가 조합한 후보", "후보별 결과 (계산 엔진)", "AI 추천", "20% 넘게 줄어드는 곳"):   # 12/10: 추천 카드 → 비교 → 근거(접음)
             self.assertIn(s, crit)
         self.assertNotIn("C안", crit)
         self.assertNotIn("에이전트가 일한 기록", crit)                       # 12/08 사용자: 기록 판 없앰
