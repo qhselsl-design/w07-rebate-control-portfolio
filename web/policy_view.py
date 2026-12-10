@@ -523,7 +523,7 @@ def _confirm_reply(k: dict, kind: str, text: str):
         return jsonify(ok=kind == "ok", html=_T(render_template("_policy_draft.html", **ctx)),
                        top=_T(render_template("_policy_draft_top.html", draft=draft)))
     fsession["policy_msg"] = (kind, text)
-    return redirect(f"/policy?{_qs(k)}#memo")
+    return redirect(f"/policy?{_qs(k)}#confirm")
 
 
 @bp.post("/policy/confirm")
