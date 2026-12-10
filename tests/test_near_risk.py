@@ -8,6 +8,7 @@
 """
 import json
 import unittest
+from unittest import mock
 
 from tests.test_workflow import build, decide, status
 from w07 import config, ui, verify
@@ -124,11 +125,13 @@ class TestTimingNearAndLimit(unittest.TestCase):
         _, dropped = verify.check_points(self.h, [self.t("D-041")])  # 지급일 기준 34일
         self.assertIn("초과·근접이 아님", dropped[0]["why"])
 
+    @mock.patch.object(verify, "_AR_FLOW", True)   # 12/10 B+면 30일 초과 연체는 자동 보류라 채권을 신호로 안 셈 → 상계 흐름에서 확인
     def test_near_alone_lighter_than_rule(self):
         keep, _ = verify.check_points(self.h, [self.t("D-014")])  # 채권 신호만 (근접 + 11.4배)
         self.assertEqual(keep[0]["limit"], 1)
         self.assertIn("90일 초과 규칙 건보다 가볍게", keep[0]["limit_why"])
 
+    @mock.patch.object(verify, "_AR_FLOW", True)
     def test_over_alone_same_as_rule(self):
         keep, _ = verify.check_points(self.h, [self.t("D-013")])  # 72일 → 106일, 다른 신호 없음
         self.assertEqual(keep[0]["limit"], 2)
@@ -140,10 +143,19 @@ class TestTimingNearAndLimit(unittest.TestCase):
         keep, _ = verify.check_points(self.h, [it])
         self.assertEqual(keep[0]["limit"], 1)
 
+    @mock.patch.object(verify, "_AR_FLOW", True)
     def test_overlap_opens_hold(self):
         keep, _ = verify.check_points(self.h, [self.t("D-033")])  # 근접 + 13.6배 + 3월 반려
         self.assertEqual(keep[0]["limit"], 3)
         self.assertIn("지난 회차 반려", keep[0]["limit_why"])
+
+    @mock.patch.object(verify, "_AR_FLOW", False)
+    def test_bplus_held_ar_not_counted(self):
+        """12/10 B+: 이체 때 자동 보류되는 곳(최대 연체 30일 초과)은 채권을 겹침으로 세지 않음 — 보류와 조건을 이중으로 걸지 않게."""
+        for a in ("D-014", "D-013", "D-033"):
+            keep, _ = verify.check_points(self.h, [self.t(a)])
+            self.assertEqual(keep[0]["limit"], 1, a)
+            self.assertNotIn("채권", keep[0]["limit_why"], a)
 
 
 @unittest.skipUnless(config.AR_OFFSET_FLOW, "12/09 B+: 30일 초과 연체는 이체 때 자동 보류 — 회수 계획 확인 조건은 상계 흐름(AR_OFFSET_FLOW)이 켜졌을 때만")

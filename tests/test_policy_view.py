@@ -84,7 +84,7 @@ class TestPage(unittest.TestCase):
         cmp = V.compare_now()
         C = next(x for x in cmp["cards"] if x["key"] == cmp["recommended"])
         self.assertIn(M.man(C["annual_saving"]), html)
-        for s in ("AI 추천", "데이터로 알 수 없는 가정값", "확정 (초안 표시)", "소명 필요",
+        for s in ("AI 추천", "데이터로 알 수 없는 가정값", "정책 확정",   # 12/10 확정 탭 없앰 → 선택지 비교 맨 아래 '정책 확정'
                   "wc-share", "wc-bonus", "wc-hold", "장려금 정책"):   # 12/10 진단 그래프·토네이도 대신 What-If 슬라이더별 곡선
             self.assertIn(s, html)
         self.assertIn(M.man(C["june_hold"]), html)
@@ -98,7 +98,7 @@ class TestPage(unittest.TestCase):
         self.assertEqual(html.count('<div class="pn'), 8)                    # 세부 판 8개 (결론 줄 아래 펼침, 12/10)
         self.assertIn("/policy/diag", c.get("/policy").get_data(as_text=True))
         crit = c.get("/policy/criteria").get_data(as_text=True)
-        for s in ("후보 비교", "진단에서 나온 지급 규칙 항목", "AI가 조합한 후보", "후보별 결과 (계산 엔진)", "AI 추천", "20% 넘게 줄어드는 곳"):   # 12/10: 추천 카드 → 비교 → 근거(접음)
+        for s in ("후보 비교", "진단에서 나온 지급 규칙 항목", "AI가 조합한 후보", "후보마다 AI가 고른 항목과 생각", "AI 추천", "20% 넘게 줄어드는 곳"):   # 12/10: 추천 카드 → 비교 → 근거(접음)
             self.assertIn(s, crit)
         self.assertNotIn("C안", crit)
         self.assertNotIn("에이전트가 일한 기록", crit)                       # 12/08 사용자: 기록 판 없앰
@@ -127,16 +127,18 @@ class TestPage(unittest.TestCase):
 
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
-        keys = ("options", "whatif", "sens", "memo", "ask")   # 12/10 이번 달 효과 탭 뺌 (사용자)
+        keys = ("options", "whatif", "sens", "ask")   # 12/10 이번 달 효과·AI 메모·확정 탭 뺌 (사용자)
           # 12/10 진단 탭 뺌 (채널 진단과 겹침), 민감도 탭은 팀원 ①~④
         for key in keys:
             self.assertIn(f'data-tab="{key}"', html)
             self.assertIn(f'id="pane-{key}"', html)
-        self.assertNotIn('id="pane-diag"', html)
+        for key in ("diag", "memo", "confirm", "month"):
+            self.assertNotIn(f'id="pane-{key}"', html)
         self.assertIn('id="pane-options" role="tabpanel" data-tab="options">', html)  # 첫 탭(선택지 비교)만 보임
         self.assertIn("할인 전 이익 기준", html)  # 12/10 지급 기준안 '전체 열 보기'에서 옮긴 열
-        self.assertEqual(html.count('role="tabpanel"'), 6)
-        self.assertEqual(html.count("hidden>"), 5)
+        import re
+        self.assertEqual(html.count('role="tabpanel"'), 4)
+        self.assertEqual(len(re.findall(r'role="tabpanel" data-tab="\w+" hidden>', html)), 3)
         from web import policy_view as V
         rec = V.compare_now()["recommended"]
         self.assertIn(f"/policy?base={rec}#whatif", html)  # 12/08 추천 후보 → What-If 기준안
@@ -171,22 +173,23 @@ class TestPage(unittest.TestCase):
         n0 = sum(1 for x in open(config.SESSION_FILE, encoding="utf-8") if not x.startswith("event_id|")) if config.SESSION_FILE.exists() else 0
         c = self._client("영업지원팀")
         c.post("/policy/confirm", data={"option": "후보1", "reason": "테스트"})
-        self.assertNotIn("확정 — 다음 정산부터 적용 예정</b> ·", c.get("/policy").get_data(as_text=True))
+        self.assertNotIn("확정 · 다음 정산부터 적용</b> ·", c.get("/policy").get_data(as_text=True))
         c = self._client("경영진")
         c.post("/policy/confirm", data={"option": "후보1", "reason": "원가 상승 부담을 원래 비율로"})
         html = c.get("/policy").get_data(as_text=True)
-        self.assertIn("확정 — 다음 정산부터 적용 예정", html)
+        self.assertIn("확정 · 다음 정산부터 적용", html)
         self.assertIn("원가 상승 부담을 원래 비율로", html)
         n1 = sum(1 for x in open(config.SESSION_FILE, encoding="utf-8") if not x.startswith("event_id|")) if config.SESSION_FILE.exists() else 0
         self.assertEqual(n1, n0 + 1)  # 12/07 경영진 확정만 정책확정 사건 1건 (영업지원팀 시도는 기록 안 됨)
 
     def test_memo_button(self):
+        """12/10 AI 메모 탭 없앰: 화면에 메모 칸은 없고, 폼 제출은 선택지 화면으로 돌아감 (메모 내용은 TestFetch.test_memo_json)."""
         c = self._client("내부통제담당")
         r = c.post("/policy/memo", data={"share": 55.7})
         self.assertEqual(r.status_code, 302)
         html = c.get("/policy").get_data(as_text=True)
-        self.assertIn("가짜 AI(예시 메모)", html)
-        self.assertIn("모두 계산 결과와 맞습니다", html)
+        self.assertNotIn('id="memo-box"', html)
+        self.assertNotIn('id="pane-memo"', html)
 
 
 @unittest.skipUnless(HAVE, "원본 데이터룸(04_원본데이터)이 없음")
@@ -219,7 +222,7 @@ class TestFetch(unittest.TestCase):
         self.assertTrue(d["ok"])
         from web import policy_view as V  # 12/08 선택지 = 현행 + AI 후보
         self.assertIn(next(x["label"] for x in V.compare_now()["cards"] if x["key"] == "후보2"), d["html"])
-        self.assertIn("확정 — 다음 정산부터 적용 예정", d["top"])
+        self.assertIn("확정 · 다음 정산부터 적용", d["top"])
         d = c.post("/policy/confirm", data={"act": "clear"}, headers=self.H).get_json()
         self.assertTrue(d["ok"])
         self.assertNotIn("pv-draft", d["top"])

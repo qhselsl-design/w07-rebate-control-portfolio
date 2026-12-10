@@ -10,6 +10,14 @@ from w07 import diag_engine as de, policy
 STATUS = {"확인됨", "이상 없음", "확인할 거리", "현업 질문", "자료 없음", "자료 이상"}   # "계산 오류"는 원본에서 나오면 안 됨
 
 
+def _has(*keys: str) -> bool:
+    """원본 폴더에 그 파일이 있는지. 저장소 사본(data/original)에는 정책 계산용 파일만 있어 업계 비교·승인 권한 문서가 없다."""
+    try:
+        return all((policy.original_root() / de.FILES[k]).is_file() for k in keys)
+    except FileNotFoundError:
+        return False
+
+
 @unittest.skipUnless(policy.available(), "정책 계산용 원본 없음")
 class DiagEngineTest(unittest.TestCase):
     @classmethod
@@ -145,6 +153,7 @@ class DiagEngineTest(unittest.TestCase):
         for q in a.values():
             self.assertEqual(q["상태"], "확인할 거리", q["id"])
 
+    @unittest.skipUnless(_has("industry", "approval"), "업계 비교·승인 권한 자료가 원본 폴더에 없음 (데이터룸 04_원본데이터 전체가 필요)")
     def test_v2_sector_answers(self):
         """질문표 v2 신규 질문: 원본으로 직접 계산한 값과 같은지 (docs/진단질문표_경영진기준근거·통제_20261207.md)."""
         c = {q["code"]: q for q in self.res["questions"]}
@@ -172,6 +181,7 @@ class DiagEngineTest(unittest.TestCase):
         self.assertEqual(b["대리점"], ["D-011", "D-024", "D-037"])
         self.assertEqual((len(b["값"]["승인없음"]), len(b["값"]["승인전"])), (5, 1))
 
+    @unittest.skipUnless(_has("industry", "approval"), "업계 비교·승인 권한 자료가 원본 폴더에 없음 (데이터룸 04_원본데이터 전체가 필요)")
     def test_v2_screen_cards(self):
         """경영진 카드 = 섹터 A 7개, 전제(A0 확인할 거리)만 붙고 통제 위험 줄은 없다(12/08). 통제 = 섹터 B 4개."""
         s = self.res["화면"]
