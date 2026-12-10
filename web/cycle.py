@@ -50,11 +50,9 @@ def overdue() -> set:
 
 # ------------------------------------------------------------------ 12/07 규칙 묶음 (docs/규칙조합_설계.md)
 def adopted() -> dict:
-    """지금 채택된 규칙 묶음 (채택 사건이 없으면 RS-001 고정 규칙)."""
+    """화면이 쓰는 부정 정황 규칙 묶음: RS-001 고정 규칙 (12/10 기준선 채택 화면 삭제 — 장려율 기준선은 매달 앞 달 전부로 다시 긋는다)."""
     from w07 import rules_spec as R
-
-    from . import state
-    return state.store().processor.rule_set or R.check_set(R.RS001)
+    return R.check_set(R.RS001)
 
 
 def _cell(rule: dict, v) -> str:
