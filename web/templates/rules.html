@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_holes.html" import holes %}
 {% block body %}
 <div class="cy-big">적용 지급 기준: <b>{{ pc.label }}</b>{% if pc.confirmed %} · {{ pc.version }} · {{ pc.by }} {{ pc.on }} 확정{% endif %}</div>
-{{ st.caption(pc.say ~ (" — " ~ pc.note if not pc.confirmed else " (5 정책 선택에서 확정, 사건 " ~ pc.event_id ~ ")")) }}
+{{ st.caption(pc.say ~ (" — " ~ pc.note if not pc.confirmed else " (5 정책 선택에서 확정)")) }}
 {{ holes(hv, can_adopt) }}
 {% endblock %}
