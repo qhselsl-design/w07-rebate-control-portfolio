@@ -7,6 +7,18 @@ import unittest
 from tests.test_workflow import build
 
 
+# 12/07 B+: 상계 흐름은 앱에서 꺼짐(config.AR_OFFSET_FLOW=False). 이 모듈은 옛 상계·채권 검토 로직 시험이라
+# 이 모듈을 돌릴 때만 켠다 — 2단계(A)에서 상계 코드와 함께 정리한다.
+def setUpModule():
+    from w07 import config as _cfg
+    _cfg.AR_OFFSET_FLOW = True
+
+
+def tearDownModule():
+    from w07 import config as _cfg
+    _cfg.AR_OFFSET_FLOW = False
+
+
 class TestMoreSignals(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -27,7 +39,9 @@ class TestMoreSignals(unittest.TestCase):
         self.assertIn("그룹 장려율 1~6월 15.6~17.4% (전체 중앙값 12.4%)", self.text())
 
     def test_no_order_signal(self):  # 11/28 제외: 출하 0건·W05 자료·환경마다 결과가 달라짐
-        self.assertNotIn("주문", self.text())
+        # 12/07 정산 지표: 2년 주문(반기 평균)÷실적 비율 줄은 들어옴 (월 단위 대조는 하지 않음, 지표 문서 §4-1)
+        self.assertNotIn("주문 0", self.text())
+        self.assertTrue(all("2년 주문(반기 평균)" in l["text"] for l in self.sales if "주문" in l["text"]))
 
     def test_card_new_overdue_and_members(self):
         self.assertEqual(set(self.card["신규 연체"]), {"6월 새로 90일 초과", "30일 안에 90일 초과 예정"})

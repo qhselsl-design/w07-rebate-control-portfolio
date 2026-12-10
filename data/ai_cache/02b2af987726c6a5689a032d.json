@@ -1,0 +1,48 @@
+{
+ "kind": "정책 질문",
+ "model": "Gemini gemini-3.5-flash-lite",
+ "prompt": "q8-20261207",
+ "answer": {
+  "question": "연 1억 아끼려면 몫이 몇 %?",
+  "in_scope": true,
+  "answer": [
+   "연간 1억원의 이익을 아끼기 위한 장려금 몫은 50.7%입니다.",
+   "이 안을 적용할 경우 현행 대비 연간 절감액은 1억원이며 연 장려금은 3.66억원, 연 회사 이익은 3.53억원이 됩니다."
+  ],
+  "insight": [],
+  "calls": [
+   {
+    "tool": "goal_seek",
+    "args": {
+     "metric": "annual_saving",
+     "target": 100000000.0
+    },
+    "result": {
+     "목표": "연 절감",
+     "target": 100000000.0,
+     "found": true,
+     "장려금_몫": 0.507045179605484,
+     "결과": {
+      "label": "이익 연동 50.7%",
+      "base_rate": 0.09765690159201622,
+      "avg_rate": 0.09791279665302458,
+      "rebate_to_gp": 0.5086238485114306,
+      "company_share": 0.4913761514885694,
+      "annual_rebate": 365730793,
+      "annual_profit": 353328673,
+      "annual_saving": 99999979
+     }
+    }
+   }
+  ],
+  "check": {
+   "checked": 5,
+   "unknown": [],
+   "ok": true
+  },
+  "source": "Gemini",
+  "note": "",
+  "model": "Gemini gemini-3.5-flash-lite",
+  "prompt": "q8-20261207"
+ }
+}

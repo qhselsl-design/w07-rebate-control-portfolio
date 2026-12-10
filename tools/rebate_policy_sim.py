@@ -52,7 +52,7 @@ sys.path.insert(0, str(APP))
 from w07 import engine  # noqa: E402  관련자 판정 함수 재사용
 from w07.loader import load_original  # noqa: E402
 
-ROOT = next((p / "04_원본데이터" for p in [APP, *APP.parents] if (p / "04_원본데이터").is_dir()), None)
+ROOT = next((p / "04_원본데이터" for p in [APP, APP / "rawdata", *APP.parents] if (p / "04_원본데이터").is_dir()), None)
 if ROOT is None:
     sys.exit("04_원본데이터 폴더를 찾지 못했습니다 (손익계산서·주문 파일이 필요합니다).")
 C = ROOT / "01_corevia"

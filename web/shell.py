@@ -16,15 +16,15 @@ from w07.enums import WorkKind
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당", "경영진"]  # 경영진: 장려금 정책 확정(초안)만
 # 12/06 최상위 메뉴 = 발표 장 순서 (3장 AI는 메뉴 없음, 12/07 삭제). 4번 안에 기존 메뉴(TOP)를 그대로 둔다
-STAGES = [("1 부정 진단", "/diag"), ("2 규칙 검증", "/rules"), ("4 지급 통제", "/"),
+# 12/10 사용자: '1 부정 진단' 화면은 메뉴에서 뺌 (신호는 결재 화면의 '부정 진단 신호'로 그대로 보임, /diag 주소는 남김)
+STAGES = [("2 규칙 검증", "/rules"), ("4 지급 통제", "/"),
           ("5 정책 선택", "/policy")]
 CONTROL = "4 지급 통제"
 TOP = ["업무 요약", "결재", "소명", "정보변경", "채권 검토", "사후검토", "지급", "이력"]
 # 위쪽 메뉴 → (하위 화면 이름, 주소). 하위 화면이 하나면 띠를 그리지 않는다 (app.py SUBS / TOP_PAGE)
 SUBS = {"업무 요약": [("오늘 업무", "/"), ("적재·판정", "/intake")],
         "소명": [("소명 요청", "/inquiries"), ("소명 회신", "/inquiries/reply"), ("소명 완료", "/inquiries/done")],
-        "이력": [("이력", "/history"), ("장려금 조회", "/history/claims"), ("거래처 증감표", "/history/rollforward"),
-                 ("원천 데이터", "/history/raw")]}
+        "이력": [("이력", "/history"), ("장려금 조회", "/history/claims"), ("거래처 증감표", "/history/rollforward")]}
 TOP_URL = {"업무 요약": "/", "결재": "/t/결재", "소명": "/inquiries", "정보변경": "/fix", "채권 검토": "/t/채권 검토",
            "사후검토": "/t/사후검토", "지급": "/pay", "이력": "/history",
            "장려금 정책": "/policy"}
@@ -59,7 +59,7 @@ SCENES = [
 SCENE_TEXT = {n: t for n, t, _ in SCENES}
 SCENE_NAV = {n: v for n, _, v in SCENES}
 # app.py PAGES 번호(1부터) → 주소
-PAGE_URL = {1: "/", 3: "/inquiries/reply", 4: "/history/claims", 5: "/history", 6: "/history/raw", 7: "/pay", 8: "/intake",
+PAGE_URL = {1: "/", 3: "/inquiries/reply", 4: "/history/claims", 5: "/history", 7: "/pay", 8: "/intake",
             9: "/history/rollforward", 10: "/fix", 11: "/inquiries/done"}
 
 

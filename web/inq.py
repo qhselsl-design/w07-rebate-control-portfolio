@@ -43,7 +43,7 @@ def render(kind: str, S: dict, role: str, action: str, click: str = "") -> str:
 # ------------------------------------------------------------------ 소명 요청 목록 (app.py 541)
 def _list(st, S, s, role, today, _k):
     iqs_ = [w_ for w_ in s.open_works() if w_["kind"] == WorkKind.소명요청]
-    st.markdown(ui.page_head("소명 › 소명 요청", "소명 요청", "요청서를 보내면 회신 대기 → 소명 회신에서 증빙·검토 → 소명 완료"))
+    st.markdown(ui.page_head("", "소명 요청"))
 
     def _iq_state(d_):
         return "회신 들어옴" if ui.replied(d_) else "회신 대기" if d_.get("발송일") else "요청 전"
@@ -78,8 +78,8 @@ def _list(st, S, s, role, today, _k):
 def _reply(st, S, s, role, today, kind):
     iqs = [w for w in s.open_works() if w["kind"] == WorkKind.소명요청]
     on_fix = kind == "fix"
-    st.markdown(ui.page_head("정보변경 › 대리점 정보변경", "대리점 정보변경", "정정을 넣으면 자동 재판정 · 변경 이력 보존")
-                if on_fix else ui.page_head("소명 › 소명 회신", "소명 회신 접수", "받은 자료를 올리면 AI가 질문별로 나눔 → 검토"))
+    st.markdown(ui.page_head("", "대리점 정보변경")  # 12/10 경로·오른쪽 설명 뺌 (위 탭·아래 '저장하면'과 같은 말)
+                if on_fix else ui.page_head("", "소명 회신 접수"))
     fix_closed = S.get("fix_done")
     if on_fix and fix_closed and S.get("fix_aid"):
         _aid = S["fix_aid"]
@@ -105,7 +105,7 @@ def _reply(st, S, s, role, today, kind):
     with t2:
         if reply_ok:
             _reply_box(st, S, s, today, iqs)
-        else:
+        elif not on_fix:                                   # 12/10 정보변경 화면에는 소명 회신 안내를 띄우지 않음
             st.caption(f"소명 회신은 {config.TEAM_SALES_SUPPORT}이 접수합니다.")
 
 
@@ -121,7 +121,7 @@ def _fix_box(st, S, s, today):
             if e.payload[col] != getattr(org, k):
                 prepared[(org.agency_id, k)] = (e.payload[col], e)
     with st.container(border=True):
-        st.markdown(ui.sec("대리점 정보 정정", f"입력 {config.TEAM_MASTER} · 원본에 변경 이력이 없어 모의 입력으로 기록"))
+        st.markdown(ui.sec("대리점 정보 정정", f"입력 {config.TEAM_MASTER}"))
         c = st.columns(2)
         aid = c[0].selectbox("대리점", agencies, index=agencies.index("D-037"), key="fix-aid",
                              fmt=lambda x: f"{x} {original[x].name}")
@@ -130,22 +130,20 @@ def _fix_box(st, S, s, today):
         cur = sorted([original[aid], *fixes], key=lambda a: a.valid_from)[-1]
         fix_view.target_card(st, s, aid, cur, ui.NAMES)
         st.markdown(fix_view.fields_table(cur, field, names))
-        st.caption(f"현재 적용 버전: {cur.valid_from}")
         if fixes:
             vers = sorted(list(session.dataset().agencies) + list(s.processor.corrections), key=lambda a_: a_.valid_from)
             after = {a_.agency_id: a_ for a_ in vers if a_.valid_from <= max(today, fixes[-1].valid_from)}
             changed_k = [names[k] for k in names if getattr(original[aid], k) != getattr(cur, k)]
-            fix_view.rejudge_panel(st, s, aid, original, after, ui.NAMES, "·".join(changed_k) or "정보")
+            with st.expander(f"지난 정정의 재판정 결과 — {'·'.join(changed_k) or '정보'} 정정 뒤 다시 판정"):  # 12/10 다시 열면 접어 둠
+                fix_view.rejudge_panel(st, s, aid, original, after, ui.NAMES, "·".join(changed_k) or "정보")
         prev = original[aid]
         done = []
         for a in fixes:
             diff = [f"{names[k]} {getattr(prev, k)} → {getattr(a, k)}" for k in names if getattr(prev, k) != getattr(a, k)]
-            done.append(f"- {a.event_id} (적용 {a.valid_from}): {', '.join(diff)}")
+            done.append(f"{a.event_id} (적용 {a.valid_from}): {', '.join(diff)}")
             prev = a
         if done:
-            st.warning(f"**{aid}는 이미 정정되어 있습니다.** 같은 값을 다시 넣으면 '바뀐 값이 없습니다'로 거부됩니다.\n\n"
-                       + "\n".join(done)
-                       + "\n\n처음부터 다시 하려면 왼쪽 **처음으로 (7/1) → 초기화**를 누르세요.")
+            st.warning("**이미 정정됨** — " + " · ".join(done) + " (같은 값은 다시 넣을 수 없음)")  # 12/10 세 문단 → 한 줄
         fill_value, mock = prepared.get((aid, field), ("", None))
         if mock and any(getattr(a, field) == fill_value for a in fixes):
             fill_value, mock = "", None
@@ -160,7 +158,7 @@ def _fix_box(st, S, s, today):
             c = st.columns(2)
             occurred = c[0].date_input("발생일 (실제로 바뀐 날)", value=occurred_default.isoformat(), key=f"fix-occurred-{k_}")
             effective = c[1].date_input("적용일 (판정에 반영할 날)", value=effective_default.isoformat(), key=f"fix-effective-{k_}")
-            st.caption("접수일은 오늘 업무일로 자동 기록됩니다.")
+            st.caption(f"접수일은 오늘 업무일로 자동 기록 · 현재 적용 버전 {cur.valid_from}")
         st.markdown(fix_view.AFTER)
         err = S.pop("fix_err", None)
         if st.button("정정 저장 → 재판정", pri=True, key="fix-save", busy=True):
@@ -179,7 +177,7 @@ def _fix_box(st, S, s, today):
 
 def _reply_box(st, S, s, today, iqs):
     with st.container(border=True):
-        st.markdown(ui.sec("소명 회신 접수", f"입력 {config.TEAM_SALES_SUPPORT} · 자료를 올리면 AI가 질문별로 나눔 → 검토로 넘어감"))
+        st.markdown(ui.sec("소명 회신 접수", f"입력 {config.TEAM_SALES_SUPPORT} · 자료를 올리면 AI가 질문별로 나눔"))
         if not iqs:
             st.info("열린 소명 요청이 없습니다.")
             return
@@ -297,7 +295,7 @@ def _reply_box(st, S, s, today, iqs):
             if skipped:
                 st.caption("번호가 맞지 않아 뺀 자료: " + " / ".join(skipped))
             st.caption("답이 들어갈 질문: " + (" / ".join(glabel[t] for t in groups if any(q["id"] in answers for q in groups[t])) or "없음")
-                       + " · 나머지 질문은 '미답'으로 남습니다(G39).")
+                       + " · 나머지 질문은 '미답'으로 남습니다.")
             c1, c2 = st.columns(2)
             if c1.button("회신 접수", pri=True, key=f"go-reply-{iq}", disabled=not answers, wide=True, busy=True):
                 S.pop(sk, None)
@@ -311,7 +309,7 @@ def _reply_box(st, S, s, today, iqs):
 # ------------------------------------------------------------------ 소명 완료 (app.py 1813)
 def _done(st, S, s, role, today, _k):
     closed = s.q("SELECT * FROM work_item WHERE kind='소명요청' AND status NOT IN ('열림','검토중','기한경과') ORDER BY work_id DESC")
-    st.markdown(ui.page_head("소명 › 소명 완료", "소명 완료", "끝난 소명의 회신·대조·결정·결과 요약"))
+    st.markdown(ui.page_head("", "소명 완료"))
     if not closed:
         st.info("아직 끝난 소명이 없습니다. 소명 회신 탭에서 회신을 검토하고 결정하면 여기에 요약이 남습니다.")
         return
@@ -330,15 +328,13 @@ def _done(st, S, s, role, today, _k):
                  "WHERE l.work_id=? ORDER BY l.rebate_id", (_pick,))
     cd_ = cond_of_iq(s, _pick)
     cdw = s.work(cd_) if cd_ else None
-    res_ = ({"인정": "보류 해제 · 지급 절차로", "불인정": "원래 결재로 돌아가 결재권자가 다시 정함 (G40)",
+    res_ = ({"인정": "보류 해제 · 지급 절차로", "불인정": "원래 결재로 돌아가 결재권자가 다시 정함",
              "관계 해소 상신": "영업임원 관계 해소 확인으로", "추가자료 요청": "새 소명으로 이어짐"}.get(w_["decision"] or "", w_["status"]))
     st.markdown(ui.card("결정", f'{w_["decided_by"] or "-"} · {w_["decided_at"] or "-"}',
                         ui.tiles([("결정", w_["decision"] or w_["status"], res_,
                                    "ok" if w_["decision"] == "인정" else "bad" if w_["decision"] == "불인정" else ""),
                                   ("조건부 승인 조건", (cdw["decision"] or cdw["status"]) if cdw else "해당 없음",
-                                   f'{cdw["work_id"]} · {ui.readable(cdw["title"])[:30]}' if cdw else "일반 소명"),
-                                  ("회신", (d_.get("replies") or [{}])[-1].get("date", "-"),
-                                   f'발송 {d_.get("발송일", "-")} · 증빙 {sum(len(r.get("attachments", [])) for r in d_.get("replies", []))}건')])
+                                   ui.readable(cdw["title"])[:30] if cdw else "일반 소명")])  # 12/10 '회신' 칸은 위 회신 요약과 같아 뺌
                         + (f'<div class="w-small" style="margin-top:8px"><b>사유</b> {ui.esc(w_["note"] or "-")}</div>')))
     _done_actions(st, S, _pick, next_open(s, role, _pick))
     if lines_:

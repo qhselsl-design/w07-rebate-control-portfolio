@@ -16,9 +16,9 @@ import json
 import re
 from typing import Callable, Optional
 
-from . import config, engine, verify
+from . import config, engine, settle_metrics, verify
 
-PROMPT_VERSION = "s1-20261127"
+PROMPT_VERSION = "s3-20261207"  # s2: 30일 보류 자동, 90일은 장기 연체 참고 신호
 LEVELS = ["낮음", "주의", "높음"]
 DEPT_SALES, DEPT_MASTER, DEPT_AR, DEPT_ACC, DEPT_IC, DEPT_FLOW = "영업지원팀", "마스터관리", "채권관리팀", "회계팀", "내부통제", "업무 흐름"
 TASK_DEPTS = [config.TEAM_SALES_SUPPORT, config.TEAM_AR, config.TEAM_MASTER, "회계팀", "내부통제담당"]
@@ -44,6 +44,10 @@ def _sales(ctx: dict) -> list[tuple[str, bool]]:
         rates = [r for r in row.get("회차", [])]
         now = [r["장려율%"] for r in rates if r["이번 결재 대상"] and r["장려율%"] is not None]
         before = [r["장려율%"] for r in rates if not r["이번 결재 대상"] and r["장려율%"] is not None]
+        # 12/07 정산 지표(지표 문서 §7 보완 1): 정책 금액 차이 · 장려금 후 공헌이익 · 주문÷실적 → 장려율·이익·관계가 겹친 신호를 엮게
+        amt = sum(c["amount"] for c in u["claims"] if c["agency_id"] == aid)
+        if amt:
+            out += settle_metrics.ai_lines(aid, ctx["period"], amt)
         if now and before:
             out.append((f"{aid} 장려율 {now[0]}% (이전 {min(before)}~{max(before)}%, 전체 중앙값 {med}%)", False))
         for r in rates:
@@ -89,10 +93,10 @@ def _ar(ctx: dict) -> list[tuple[str, bool]]:
         a = (ctx["rows"].get(aid) or {}).get("채권")
         if not a:
             continue
-        big = (a.get("이번 장려금 대비 배수") or 0) >= config.NEAR_AR_LARGE
-        late = a["90일 초과 규칙"] == "해당" or a["지급일 기준 판정"] == "90일 초과"
+        # 12/09 B+: 채권관리팀으로 가는 기준(30일 초과 연체 → 이체 때 자동 보류)과 같게. 예전 기준(90일 초과·장려금의 15배)은 뺌
+        late = (a.get("최대 연체일") or 0) > config.HOLD_DAYS
         out.append((f"{aid} 미회수 {a['미회수 합계']:,}원 · 최대 연체 {a['최대 연체일']}일 · 지급일 기준 {a['지급일 기준 최대 연체일']}일"
-                    f" · 장려금의 {a['이번 장려금 대비 배수']}배 · 회수율 {a['회수율%']}%", late or big))
+                    f" · 장려금의 {a['이번 장려금 대비 배수']}배 · 회수율 {a['회수율%']}%", late))
         rc = (ctx.get("recon") or {}).get(aid)
         if rc and (rc["차이 건수"] or rc["날짜 안 맞는 입금"]):  # A6 (11/27): 입금·채권 대사 차이 (X4·X5), 정황만
             out.append((f"{aid} 입금·채권 대사 차이 {rc['차이 건수']}건 (입금 기록 없는 회수 {rc['입금 기록 없음']}건, "
@@ -167,10 +171,14 @@ def _acc(ctx: dict) -> list[tuple[str, bool]]:
 
 
 def _ic(ctx: dict) -> list[tuple[str, bool]]:
+    out = []
     g = ctx.get("group")
     if g and g.get("gap_count"):
-        return [(f"1~5월 영업지원팀 전결 {g['gap_count']}건 {g['gap_amount']:,}원 (현재 마스터 기준 권한 미달, 사후검토)", True)]
-    return []
+        out.append((f"1~5월 영업지원팀 전결 {g['gap_count']}건 {g['gap_amount']:,}원 (현재 마스터 기준 권한 미달, 사후검토)", True))
+    # 12/07 2 규칙 검증에서 채택한 규칙 묶음의 신호 (채택 사건이 있을 때만 — 없으면 예전과 같은 칸이라 저장한 AI 답이 그대로 맞음)
+    for aid in ctx["unit"]["members"]:
+        out.extend((ctx.get("rule_facts") or {}).get(aid, []))
+    return out
 
 
 def _flow(ctx: dict) -> list[tuple[str, bool]]:
@@ -189,7 +197,7 @@ DEPT_CARDS: list[tuple[str, Callable[[dict], list[tuple[str, bool]]]]] = [
 
 def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: dict, open_works: Callable[[list[str]], list],
             deposit_count: dict[str, int], today: str, this_work: str, recon: Optional[dict] = None,
-            card_ref: Optional[dict] = None) -> dict:
+            card_ref: Optional[dict] = None, rule_facts: Optional[dict] = None) -> dict:
     """판단 단위별 부서 칸. 결과: {"단위": [{unit, members, rebate_ids, floor, cards: {부서: [{id, text, notable}]}}]}"""
     rows = {r["대리점"]: r for r in hist.get("대리점 이력", [])}
     period = max((c["period"] for c in claims), default="")
@@ -211,7 +219,7 @@ def collect(claims: list[dict], groups: list[dict], deposits: list[dict], hist: 
         works = [w for w in open_works(rids) if w["work_id"] != this_work]
         ctx = {"unit": u, "group": gmap.get(key), "rows": rows, "hist": hist, "period": period, "flags": flags,
                "deposits": deposits, "deposit_count": deposit_count, "open_works": works, "today": today, "recon": recon,
-               "card_ref": card_ref or {}}
+               "card_ref": card_ref or {}, "rule_facts": rule_facts or {}}
         cards, n = {}, 0
         for dept, fn in DEPT_CARDS:
             lines = []
@@ -240,7 +248,7 @@ def ai_input(facts: dict) -> list[dict]:
 
 FAKE_TASK = {DEPT_SALES: (config.TEAM_SALES_SUPPORT, "지난 회차 반려 사유·결재 근거 확인"),
              DEPT_MASTER: (config.TEAM_SALES_SUPPORT, "관계·정보 변경 사유 소명 확인"),
-             DEPT_AR: (config.TEAM_AR, "회수 계획·상계안 확인"),
+             DEPT_AR: (config.TEAM_AR, "연체 보류 확인"),
              DEPT_ACC: (config.TEAM_SALES_SUPPORT, "다른 대리점 계좌 입금 사유 확인 (소명 질문)"),
              DEPT_IC: (config.TEAM_SALES_SUPPORT, "1~5월 권한 미달 사후검토 진행 확인"),
              DEPT_FLOW: (config.TEAM_SALES_SUPPORT, "기한 지난 업무 확인")}
@@ -269,7 +277,8 @@ def fake_unit(u: dict) -> dict:
 # ---------------------------------------------------------------- 3. AI (Gemini) 지시문·형식
 
 SYSTEM = """당신은 대리점 판매장려금 지급통제에서 여러 부서의 신호를 함께 읽는 검토자입니다. 담당자가 바로 읽을 한국어로 씁니다.
-회사 규칙(금액 기준, 관련자 그룹 합산, 90일 초과 연체 등)은 이미 코드가 판정했습니다.
+회사 규칙(금액 기준, 관련자 그룹 합산, 장기 연체(90일 초과) 신호 등)은 이미 코드가 판정했습니다.
+연체 보류는 코드가 이체 때 자동으로 합니다(약정일 지나 30일 초과 연체 → 연체액 한도). '90일 초과'는 보류와 별개인 장기 연체 참고 신호입니다.
 지금 회사의 문제는 부서마다 자기 신호만 보고 처리해, 한 대리점(또는 관련자 그룹)에 신호가 겹쳐도 아무도 함께 보지 않는 것입니다.
 
 [재료]

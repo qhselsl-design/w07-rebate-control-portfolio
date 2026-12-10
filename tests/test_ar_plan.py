@@ -8,6 +8,19 @@ from tests.test_workflow import build, decide, ev, status, submit
 from w07.enums import ClaimStatus
 from w07.workflow import WorkflowError
 
+
+# 12/07 B+: 상계 흐름은 앱에서 꺼짐(config.AR_OFFSET_FLOW=False). 이 모듈은 옛 상계·채권 검토 로직 시험이라
+# 이 모듈을 돌릴 때만 켠다 — 2단계(A)에서 상계 코드와 함께 정리한다.
+def setUpModule():
+    from w07 import config as _cfg
+    _cfg.AR_OFFSET_FLOW = True
+
+
+def tearDownModule():
+    from w07 import config as _cfg
+    _cfg.AR_OFFSET_FLOW = False
+
+
 BEFORE = [decide(2, "AP-0001", "승인", "영업지원팀"), decide(3, "AP-0002", "승인", "영업지원팀"),
           submit(4, note="G-01 합산 확인, 영업임원 결재 필요"),
           decide(5, "AP-0003", "승인", "영업임원", note="합산 확인")]
@@ -50,9 +63,11 @@ class TestAgencyPlan(unittest.TestCase):
     def test_offset_reduces_sent_amount(self):
         r28, r36 = rid_of(self.s, "D-028"), rid_of(self.s, "D-036")
         s = build(*BEFORE, co(6), ev(7, "은행회신", {"rebate_ids": f"{r28};{r36}", "result": "성공"}))
-        paid = {r["rebate_id"]: r["amount"] for r in s.q("SELECT rebate_id, amount FROM payment")}
-        self.assertEqual(paid[r28], 542_743)  # 1,042,743 − 일부 상계 500,000
-        self.assertEqual(paid[r36], 981_715)  # 그대로 지급
+        paid = {r["rebate_id"]: r for r in s.q("SELECT * FROM payment")}
+        # 12/07 B+: 송금 = 장려금 − 30일 연체 보류 (채권 검토의 상계 결정은 송금에 쓰지 않음)
+        for r_, amt in ((r28, 1_042_743), (r36, 981_715)):
+            self.assertEqual(paid[r_]["amount"], amt - paid[r_]["held"])
+            self.assertEqual(paid[r_]["held"], self.s.processor.hold_of(r_)[0])
         self.assertEqual(status(s, r28), ClaimStatus.지급완료)
 
     def test_legacy_whole_offset_now_reduces_payment(self):
@@ -60,7 +75,7 @@ class TestAgencyPlan(unittest.TestCase):
         r = rid_of(s0, "D-028")
         s = build(*BEFORE, decide(6, "CO-0001", "상계 후 지급", "채권관리팀", note="상계"),
                   ev(7, "은행회신", {"rebate_ids": r, "result": "성공"}))
-        self.assertEqual(s.one("SELECT amount FROM payment WHERE rebate_id=?", (r,))["amount"], 0)  # 연체 > 장려금 → 전액 상계
+        self.assertEqual(s.one("SELECT amount FROM payment WHERE rebate_id=?", (r,))["amount"], 0)  # 12/07 B+: 연체 > 장려금 → 전액 보류
 
 
 class TestAgencyPlanRejects(unittest.TestCase):

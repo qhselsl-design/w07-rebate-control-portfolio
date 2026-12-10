@@ -6,13 +6,15 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
 
 import pymupdf as fitz
 
-FONT_DIR = Path("C:/Windows/Fonts")
+# 배포 서버(리눅스)는 W07_FONT_DIR에 malgun.ttf·malgunbd.ttf 이름으로 한글 글꼴을 둔다 (Dockerfile 참고)
+FONT_DIR = Path(os.environ.get("W07_FONT_DIR") or "C:/Windows/Fonts")
 CSS = """
 @font-face { font-family: kr; src: url(malgun.ttf); }
 @font-face { font-family: kr; src: url(malgunbd.ttf); font-weight: bold; }

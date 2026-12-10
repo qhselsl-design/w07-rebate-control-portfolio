@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from . import engine
-from .loader import find_original_dir, load_original
+from .loader import BUNDLED_DIR, find_original_dir, load_original
 
 # ---------------------------------------------------------------- 기준 숫자 (docs/장려금지급기준_안.md)
 PERIODS = tuple(f"2026-{m:02d}" for m in range(1, 7))
@@ -42,6 +42,8 @@ MARKET_Q = 1.0383       # 분기 시장 성장 0.83% + 여유 3%p
 BONUS_RATE = 0.10       # 성장 가산율
 CAP_SHARE = 0.65        # 판정단위 기본 + 가산 ≤ 매출총이익(채널 이익률 기준)의 65%
 BONUS_POOL_CAP = 0.03   # 가산 총액 ≤ 그 분기 기본 장려금 총액의 3%
+# 12/07: 대리점 실적은 장려금 파일의 총액뿐(제품 구분 없음, 출고 기록 없음) → 제품 구성·원가율·매출총이익은 주문 표본(601건)으로 추정
+EST_NOTE = "주문 표본 기준 추정"
 
 G01 = "G-01"
 
@@ -59,6 +61,7 @@ class Policy:
     cap_share: float = CAP_SHARE
     bonus_pool_cap: float = BONUS_POOL_CAP
     hold_days: int = 30
+    season: float = SEASON_Q1Q2  # 1→2분기 계절 지수. 12/08 진단 T2-4: 직거래 계절 지수로 대리점 보정 금지 → 지급기준 에이전트는 1.0
     response: float = 0.0
     base_rate: Optional[float] = None
     current: bool = False
@@ -96,9 +99,11 @@ def original_root() -> Path:
     """정책 계산에 필요한 원본 폴더 (손익계산서·주문·제품 마스터가 있어야 함)."""
     root = find_original_dir()
     missing = [r for r in _REL.values() if not (root / r).is_file()]
-    raw = Path(__file__).resolve().parents[1] / "rawdata" / "04_원본데이터"  # 저장소 안 원본 전체 사본
-    if missing and all((raw / r).is_file() for r in _REL.values()):
-        return raw
+    app = Path(__file__).resolve().parents[1]
+    # 12/07: 저장소 사본 data/original에 정책 계산용 3개(손익계산서·주문·제품 마스터)도 복사해 둠 → 다른 컴퓨터에서도 '원본 없음'이 안 됨
+    for alt in (BUNDLED_DIR, app / "rawdata" / "04_원본데이터"):
+        if missing and all((alt / r).is_file() for r in _REL.values()):
+            return alt
     if missing:
         raise FileNotFoundError(f"정책 계산에 필요한 원본 파일이 없습니다 ({root}): {', '.join(missing)}")
     return root
@@ -110,6 +115,25 @@ def available() -> bool:
         return True
     except FileNotFoundError:
         return False
+
+
+def _ar_stats(rows: Iterable[tuple[str, int, int, int]]) -> tuple[dict, dict, dict, dict, dict]:
+    """채권 행 (대리점, 청구액, 미회수 잔액, 약정일 경과일)에서 대리점별 청구·미회수·90일 초과·최대 연체일·연체 잔액을 낸다.
+    정책 계산(원본 CSV)과 통제 절차(앱 채권 + 입금 반영)가 같은 정의를 쓴다."""
+    ar_amt, ar_out, ar_long = defaultdict(int), defaultdict(int), defaultdict(int)
+    ar_maxage, ar_due = defaultdict(int), defaultdict(int)
+    for a, amt, out, age in rows:
+        if a == "NONE":
+            continue
+        ar_amt[a] += amt
+        ar_out[a] += out
+        if age > OVERDUE and out > 0:
+            ar_long[a] += out
+        if out > 0:
+            ar_maxage[a] = max(ar_maxage[a], age)
+            if age > 0:
+                ar_due[a] += out
+    return ar_amt, ar_out, ar_long, ar_maxage, ar_due
 
 
 @lru_cache(maxsize=4)
@@ -162,30 +186,18 @@ def load_data(root: Optional[str] = None) -> dict:
             unit_of[(a, ym)] = g_of.get(a, a)
 
     # 채권 스냅샷 (2026-06-30)
-    ar_amt, ar_out, ar_long = defaultdict(int), defaultdict(int), defaultdict(int)
-    ar_maxage, ar_due = defaultdict(int), defaultdict(int)
-    for r in _rows(rt, "ar"):
-        a = r["agency_id"]
-        if a == "NONE":
-            continue
-        out, age = int(r["outstanding_krw"]), int(r["aging_days"])
-        ar_amt[a] += int(r["amount_krw"])
-        ar_out[a] += out
-        if age > OVERDUE and out > 0:
-            ar_long[a] += out
-        if out > 0:
-            ar_maxage[a] = max(ar_maxage[a], age)
-            if age > 0:
-                ar_due[a] += out
+    ar_amt, ar_out, ar_long, ar_maxage, ar_due = _ar_stats(
+        (r["agency_id"], int(r["amount_krw"]), int(r["outstanding_krw"]), int(r["aging_days"])) for r in _rows(rt, "ar"))
 
     market = {r["product_id"]: float(r["market_growth_pct"]) / 100 for r in _rows(rt, "product")}
+    prod_share = {r["product_id"]: float(r["revenue_share_pct"]) / 100 for r in _rows(rt, "product")}  # 회사 전체 매출 비중
 
     S = {a: sum(sales[a].values()) for a in agencies}
     R = {a: sum(rebate[a].values()) for a in agencies}
     GP = {a: S[a] * (1 - agency_cogs[a]) for a in agencies}
     return dict(agencies=agencies, sales=sales, rebate=rebate, agency_cogs=agency_cogs, all_mix=dict(all_mix),
                 rev_h=rev_h, cogs_h=cogs_h, unit_of=unit_of, group_members=group_members,
-                ar_amt=ar_amt, ar_out=ar_out, ar_long=ar_long, ar_maxage=ar_maxage, ar_due=ar_due, market=market,
+                ar_amt=ar_amt, ar_out=ar_out, ar_long=ar_long, ar_maxage=ar_maxage, ar_due=ar_due, market=market, prod_share=prod_share,
                 S=S, R=R, GP=GP, tot_s=sum(S.values()), tot_r=sum(R.values()), tot_gp=sum(GP.values()))
 
 
@@ -253,11 +265,11 @@ def _card(d: dict, policy: Policy, by_group: bool = True) -> dict:
     raw, info = {}, {}
     for u, ms in units.items():
         s1, s2 = sq(ms, Q1), sq(ms, Q2)
-        thr = s1 * SEASON_Q1Q2 * MARKET_Q
+        thr = s1 * policy.season * MARKET_Q
         b = policy.bonus_rate * max(0.0, s2 - thr)
         b = min(b, max(0.0, cap_rate * s2 - rate * s2))
         raw[u] = b
-        info[u] = (s1, s2, thr, s2 / (s1 * SEASON_Q1Q2) - 1 if s1 else 0.0)
+        info[u] = (s1, s2, thr, s2 / (s1 * policy.season) - 1 if s1 else 0.0)
     base_q2 = sum(rate * sq(ms, Q2) for ms in units.values())
     tot_b = sum(raw.values())
     scale = min(1.0, policy.bonus_pool_cap * base_q2 / tot_b) if tot_b else 1.0
@@ -305,24 +317,44 @@ def hold_rule(month: str = LAST, policy: Optional[Policy] = None, data: Optional
     else:
         r = min(pol.rate(), pol.cap_share * pol.ch_gpm)
         amt = {a: r * d["sales"][a][month] for a in d["agencies"]}
-    hold, info = _hold(d, amt, pol.hold_days, month=month)
+    return dict(_hold_table(d, amt, pol.hold_days, month), evidence=evidence(pol, d))
+
+
+def _hold_table(d: dict, amt: dict, hold_days: int, month: str) -> dict:
+    """_hold 결과를 화면·이체가 쓰는 표로 (판정단위별 최대 연체일·연체액·보류액·사유)."""
+    hold, info = _hold(d, amt, hold_days, month=month)
     units = []
     for u, x in sorted(info.items(), key=lambda kv: (-kv[1]["hold"], kv[0])):
-        on = x["maxage"] > pol.hold_days
+        on = x["maxage"] > hold_days
         reason = ("보류 없음 (약정일 전)" if x["maxage"] <= 0 else
-                  f"보류 없음 (최대 연체 {x['maxage']}일 ≤ 기준 {pol.hold_days}일)" if not on else
-                  f"최대 연체 {x['maxage']}일 > 기준 {pol.hold_days}일 → 연체 잔액 한도 보류"
+                  f"보류 없음 (최대 연체 {x['maxage']}일 ≤ 기준 {hold_days}일)" if not on else
+                  f"최대 연체 {x['maxage']}일 > 기준 {hold_days}일 → 연체 잔액 한도 보류"
                   + (" (한도 걸림)" if x["bound"] else ""))
         units.append(dict(unit=u, members=list(x["members"]), max_overdue_days=x["maxage"], overdue=_won(x["due"]),
                           amount=_won(x["june"]), hold=_won(x["hold"]), pay_now=_won(x["june"] - x["hold"]),
                           capped_by_overdue=x["bound"], held=x["hold"] > 0.5, reason=reason))
     before, held = sum(amt.values()), sum(hold.values())
-    return dict(month=month, asof=AR_ASOF, hold_days=pol.hold_days,
+    return dict(month=month, asof=AR_ASOF, hold_days=hold_days,
                 amount_before=_won(before), hold_total=_won(held), amount_after=_won(before - held),
                 held_agencies=sum(1 for v in hold.values() if v > 0.5), held_units=sum(1 for x in units if x["held"]),
                 units=units, agencies={a: dict(amount=_won(amt[a]), hold=_won(hold[a])) for a in d["agencies"]},
-                note="보류는 지급 시점 이동(완납 시 다음 정산 지급), 상계 없음. 절감이 아님.",
-                evidence=evidence(pol, d))
+                note="보류는 지급 시점 이동(완납 시 다음 정산 지급), 상계 없음. 절감이 아님.")
+
+
+def hold_for(amounts: dict[str, int], unit_of: dict[str, str], receivables: Iterable, month: str,
+             hold_days: int = Policy.hold_days) -> dict:
+    """통제 절차(앱)용 30일 보류: 앱이 실제로 지급할 금액(대리점별 청구 장려금)에 hold_rule과 같은 규칙(_hold)을 적용한다.
+
+    amounts: 대리점별 그 달 지급할 장려금, unit_of: 대리점 → 판정단위(관련자 그룹 ID 또는 대리점),
+    receivables: 채권 목록(agency_id·amount·outstanding·aging_days). 7/1 이후 입금을 반영한 추정 잔액을 넘기면
+    완납한 곳은 연체가 0이 되어 보류가 풀린다. 원본 6/30 스냅샷의 약정일 경과일(aging_days)을 그대로 쓴다.
+    """
+    ar_amt, ar_out, ar_long, ar_maxage, ar_due = _ar_stats(
+        (r.agency_id, r.amount, r.outstanding, r.aging_days) for r in receivables)
+    agencies = sorted(set(amounts) | set(unit_of))
+    d = dict(agencies=agencies, unit_of={(a, month): unit_of.get(a, a) for a in agencies},
+             ar_maxage=ar_maxage, ar_due=ar_due)
+    return _hold_table(d, {a: float(amounts.get(a, 0)) for a in agencies}, hold_days, month)
 
 
 # ---------------------------------------------------------------- What-if
@@ -397,8 +429,9 @@ def gpm_outlook(data: Optional[dict] = None, ahead: str = "2027H2") -> dict:
                 note="환율·원료 단가 추세가 이어진다는 가정의 전망")
 
 
-def compare_options(options: Optional[Iterable[Policy]] = None, data: Optional[dict] = None) -> dict:
-    """선택지 카드 (반기 2026-01~06 기준, 연 = ×2). 보류 항목은 각 Policy의 hold_days 기준."""
+def compare_options(options: Optional[Iterable[Policy]] = None, data: Optional[dict] = None, recommended: str = "C") -> dict:
+    """선택지 카드 (반기 2026-01~06 기준, 연 = ×2). 보류 항목은 각 Policy의 hold_days 기준.
+    recommended = AI 추천 선택지의 key (라벨 첫 낱말). 앱은 지급 기준안 탭의 AI 후보를 넘긴다 (12/08)."""
     d = _d(data)
     opts = list(options) if options is not None else default_options(d)
     A, R = d["agencies"], d["R"]
@@ -457,13 +490,13 @@ def compare_options(options: Optional[Iterable[Policy]] = None, data: Optional[d
             policy=pol.as_dict(),
         ))
     return dict(period=f"{PERIODS[0]}~{LAST}", gross_profit=_won(gp), gpm=g, current_rate=r0, cards=cards,
-                recommended="C", note="AI는 비교·추천만, 정책 확정은 경영진(M1). 보류는 지급 시점 이동이라 절감이 아님.",
+                recommended=recommended, note="AI는 비교·추천만, 정책 확정은 경영진(M1). 보류는 지급 시점 이동이라 절감이 아님.",
                 evidence=evidence(Policy(), d))
 
 
 # ---------------------------------------------------------------- 민감도·목표 역산
 
-TORNADO = [
+TORNADO = [   # C안(몫 55.7%) 기준의 고정 범위 — 앱은 tornado_for(기준안)로 기준을 가운데 둔 범위를 씀 (12/09)
     ("장려금 몫 50.7% ↔ 60.7%", "share", 0.507, 0.607),
     ("가산율 5% ↔ 15%", "bonus_rate", 0.05, 0.15),
     ("상한 이익의 60% ↔ 70%", "cap_share", 0.60, 0.70),
@@ -473,6 +506,33 @@ TORNADO = [
 ]
 
 
+def _p(v: float, n: int = 1) -> str:
+    return f"{v * 100:.{n}f}%"
+
+
+def tornado_for(pol: Policy) -> list[tuple]:
+    """기준안을 가운데 둔 민감도 범위 (12/09 — 고정 범위는 몫 37% 후보에서 두 끝이 모두 기준보다 높았음)."""
+    out = []
+    if pol.base_rate is None:
+        lo, hi = max(0.0, pol.share - 0.05), pol.share + 0.05
+        out.append((f"장려금 몫 {_p(lo)} ↔ {_p(hi)}", "share", lo, hi))
+    else:
+        lo, hi = max(0.0, pol.base_rate - 0.01), pol.base_rate + 0.01
+        out.append((f"기본율 {_p(lo, 2)} ↔ {_p(hi, 2)}", "base_rate", lo, hi))
+    lo, hi = max(0.0, pol.bonus_rate - 0.05), pol.bonus_rate + 0.05
+    out.append((f"가산율 {_p(lo, 0)} ↔ {_p(hi, 0)}", "bonus_rate", lo, hi))
+    if pol.cap_share < 1:
+        lo, hi = max(0.0, pol.cap_share - 0.05), min(1.0, pol.cap_share + 0.05)
+        out.append((f"상한 이익의 {_p(lo, 0)} ↔ {_p(hi, 0)}", "cap_share", lo, hi))
+    else:
+        out.append(("상한 이익의 65% ↔ 상한 없음", "cap_share", 0.65, pol.cap_share))
+    out.append(("보류 기준 연체 전체(0일) ↔ 90일 초과", "hold_days", 0, 90))
+    lo, hi = pol.ch_gpm - 0.015, pol.ch_gpm + 0.015
+    out.append((f"채널 이익률 {_p(lo, 2)} ↔ {_p(hi, 2)}", "ch_gpm", lo, hi))
+    out.append(("실적 반응률 0% ↔ 1%p당 3%", "response", 0.0, 0.03))
+    return out
+
+
 def sensitivity(base: Optional[Policy] = None, deltas: Optional[list[tuple]] = None,
                 data: Optional[dict] = None) -> dict:
     """토네이도 데이터. deltas = [(이름, Policy 필드, 낮은 값, 높은 값)]. 연 회사 이익 변화 폭이 큰 순."""
@@ -480,7 +540,7 @@ def sensitivity(base: Optional[Policy] = None, deltas: Optional[list[tuple]] = N
     pol = base or Policy()
     b = _what_if_raw(d, pol)
     rows = []
-    for label, key, lo, hi in (deltas or TORNADO):
+    for label, key, lo, hi in (deltas or tornado_for(pol)):
         rl, rh = _what_if_raw(d, replace(pol, **{key: lo})), _what_if_raw(d, replace(pol, **{key: hi}))
         dl, dh = rl["annual_profit"] - b["annual_profit"], rh["annual_profit"] - b["annual_profit"]
         rows.append(dict(label=label, key=key, lo=lo, hi=hi,
@@ -529,6 +589,17 @@ GOAL_RANGES = {"share": (0.0, 1.0), "bonus_rate": (0.0, 0.5), "cap_share": (0.3,
                "response": (0.0, 0.5)}
 
 
+def goal_range(var: str = "share", metric: str = "annual_saving", base: Optional[Policy] = None,
+               data: Optional[dict] = None) -> tuple[float, float]:
+    """목표 역산에서 맞출 수 있는 목표 값의 범위 (var를 허용 범위 양 끝으로 놓았을 때 metric의 최소·최대).
+    예: 회사 몫은 장려금 상한(매출총이익의 cap_share) 때문에 약 35%~100%. 화면이 입력 칸 아래에 보여 준다."""
+    d = _d(data)
+    pol = base or Policy()
+    r_lo, r_hi = GOAL_RANGES[var]
+    ends = [_what_if_raw(d, replace(pol, **{var: v}))[metric] for v in (r_lo, r_hi)]
+    return min(ends), max(ends)
+
+
 def goal_seek(target: float, var: str = "share", metric: str = "annual_saving", base: Optional[Policy] = None,
               lo: Optional[float] = None, hi: Optional[float] = None, data: Optional[dict] = None) -> dict:
     """목표(metric = target)를 맞추는 Policy 값(var)을 찾는다. 범위 안에 답이 없으면 found=False."""
@@ -551,6 +622,111 @@ def goal_seek(target: float, var: str = "share", metric: str = "annual_saving", 
         res["result"] = what_if(replace(pol, **{var: x}), d)
         res["evidence"] = res["result"]["evidence"]
     return res
+
+
+# ---------------------------------------------------------------- 시나리오 분석 (12/10 사용자)
+# 정책 선택 '시나리오 분석' 탭: ① 조정 항목별 대리점 영향 ② 원가 전망 ③ 대리점이 덜 팔면(손익분기) ④ 첫 반기 감소 상한.
+# ①②③은 goal_seek·what_if 그대로, ④만 새 식. 대리점 영향은 지급 기준안(w07.criteria_candidates.impact)과 같은 기준:
+# 후보 규칙의 반기 지급액(_card, 보류 전) vs 지금 받은 장려금.
+
+LEVERS = (("share", "매출총이익 배분율"), ("cap_share", "지급한도 (매출총이익 대비)"), ("bonus_rate", "추가 지급률"))
+
+
+def agency_impact(pol: Policy, data: Optional[dict] = None) -> dict:
+    """대리점별 장려금 변화: 20% 넘게 줄어드는 곳 · 중앙 변화 · 합계 변화."""
+    d = _d(data)
+    pay = _card(d, pol)["pay"]
+    cur = {a: float(d["R"][a]) for a in d["agencies"]}
+    v = sorted(pay[a] / cur[a] - 1 for a in cur if cur[a] > 0)
+    med = (v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2 if v else 0.0
+    return dict(n=len(v), down20=sum(x < -0.2 for x in v), median=med,
+                total=sum(pay.values()) / sum(cur.values()) - 1 if cur else 0.0)
+
+
+def _row(d: dict, pol: Policy) -> dict:
+    x = _what_if_raw(d, pol)
+    return dict(annual_saving=_won(x["annual_saving"]), annual_profit=_won(x["annual_profit"]), sales=_won(x["sales"]),
+                company_share=x["company_share"], **agency_impact(pol, d))
+
+
+def lever_compare(target: float, metric: str = "annual_saving", base: Optional[Policy] = None,
+                  data: Optional[dict] = None) -> dict:
+    """① 같은 목표를 조정 항목 하나씩만 바꿔 맞췄을 때 대리점 영향 (나머지 값은 그대로)."""
+    d = _d(data)
+    pol = base or Policy()
+    rows = []
+    for var, label in LEVERS:
+        if var == "share" and pol.base_rate is not None:
+            rows.append(dict(var=var, label=label, found=False, now=None, note="기본율이 매출 정률이라 배분율로 조정 안 됨"))
+            continue
+        g = goal_seek(target, var=var, metric=metric, base=pol, data=d)
+        row = dict(var=var, label=label, found=g["found"], now=getattr(pol, var), value=g["value"])
+        if g["found"]:
+            row.update(_row(d, replace(pol, **{var: g["value"]})))
+        else:
+            row["range"] = goal_range(var, metric, pol, d)
+        rows.append(row)
+    ok = [r for r in rows if r["found"]]
+    best = min(ok, key=lambda r: (r["down20"], -r["median"]))["var"] if ok else None
+    return dict(target=target, metric=metric, metric_label=GOAL_METRICS[metric], base=_row(d, pol), rows=rows, best=best)
+
+
+def cost_outlook(base: Optional[Policy] = None, data: Optional[dict] = None, ahead: str = "2027H2") -> dict:
+    """② 원가 전망(매출총이익률 추세)을 넣으면: 배분율 그대로 / 대리점 영향을 지금처럼(연 절감 유지) / 회사 이익을 지금처럼."""
+    d = _d(data)
+    pol = base or Policy()
+    out = gpm_outlook(d, ahead)
+    now = _what_if_raw(d, pol)
+    fut = replace(pol, ch_gpm=out["gpm_target"])
+    rows = [dict(key="keep", label="그대로 두면", share=None if pol.base_rate is not None else pol.share, **_row(d, fut))]
+    if pol.base_rate is None:
+        for key, label, metric in (("dealer", "대리점 영향을 지금처럼 (연 절감 유지)", "annual_saving"),
+                                   ("profit", "회사 이익을 지금처럼 (연 회사 이익 유지)", "annual_profit")):
+            g = goal_seek(now[metric], var="share", metric=metric, base=fut, data=d)
+            rows.append(dict(key=key, label=label, found=g["found"], share=g["value"],
+                             **(_row(d, replace(fut, share=g["value"])) if g["found"] else {})))
+    return dict(half=ahead, gpm_now=now["gpm"], gpm_target=out["gpm_target"] + (now["gpm"] - pol.ch_gpm),
+                slope_per_half=out["slope_per_half"], r2=out["r2"], fixed_rate=pol.base_rate is not None,
+                now=_row(d, pol), rows=rows, note=out["note"])
+
+
+def breakeven_sales(base: Optional[Policy] = None, data: Optional[dict] = None) -> dict:
+    """③ 장려금이 줄어 대리점 매출이 빠지면 언제 현행보다 손해인가 (실적 반응 = 가정값). drop = 손익분기 매출 감소율."""
+    d = _d(data)
+    pol = replace(base or Policy(), response=0.0)
+    cur = _what_if_raw(d, Policy(current=True))
+    b = _what_if_raw(d, pol)
+    res = dict(current_profit=_won(cur["annual_profit"]), base_profit=_won(b["annual_profit"]),
+               gain=_won(b["annual_profit"] - cur["annual_profit"]), sales=_won(b["sales"]), found=False)
+    if b["annual_profit"] <= cur["annual_profit"]:
+        res["note"] = "실적이 그대로여도 현행보다 회사 이익이 적음"
+        return res
+    if b["avg_rate"] >= cur["avg_rate"]:
+        res["note"] = "평균 장려율이 현행보다 낮지 않아 실적이 줄어들 이유가 없음"
+        return res
+    g = goal_seek(cur["annual_profit"], var="response", metric="annual_profit", base=pol, data=d)
+    if g["found"]:
+        x = _what_if_raw(d, replace(pol, response=g["value"]))
+        res.update(found=True, response=g["value"], sales_even=_won(x["sales"]), drop=1 - x["sales"] / b["sales"])
+    else:
+        res["note"] = "가정 범위(장려율 1%p당 실적 0~50%) 안에서는 현행보다 손해가 되지 않음"
+    return res
+
+
+def transition_cap(base: Optional[Policy] = None, caps: Iterable[float] = (0.20, 0.15, 0.10),
+                   data: Optional[dict] = None) -> dict:
+    """④ 첫 반기 감소 상한(경과 조치): 대리점별 반기 지급액이 '지금 × (1 − 상한)'보다 적으면 그만큼 채워 준다.
+    반기 장려금(보류 전) 기준 — 연체 보류·실적 반응은 넣지 않음. 둘째 반기부터는 새 기준 그대로."""
+    d = _d(data)
+    pay = _card(d, base or Policy())["pay"]
+    cur = {a: float(d["R"][a]) for a in d["agencies"] if float(d["R"][a]) > 0}
+    cut = sum(cur.values()) - sum(pay[a] for a in cur)
+    rows = []
+    for c in caps:
+        top = {a: max(0.0, cur[a] * (1 - c) - pay[a]) for a in cur}
+        add = sum(top.values())
+        rows.append(dict(cap=c, n=sum(1 for v in top.values() if v > 0.5), add=_won(add), cut=_won(cut - add)))
+    return dict(cut=_won(cut), rows=rows)
 
 
 # ---------------------------------------------------------------- 진단
@@ -579,17 +755,21 @@ def diagnosis(data: Optional[dict] = None) -> dict:
                   gpm_now=g_now, gpm_outlook=g27, slope_per_half=out["slope_per_half"], r2=out["r2"],
                   current_rate=r0, rebate=_won(d["tot_r"]), gross_profit=_won(d["tot_gp"]),
                   fixed_company_margin_outlook=g27 - r0, linked_company_margin_outlook=g27 * (1 - SHARE),
-                  halves=halves, note=out["note"])
+                  halves=halves, note=out["note"],
+                  estimate_note=f"매출총이익 = 실적 × (1 − 대리점 주문 제품 구성 가중 원가율) · {EST_NOTE}")
 
     # 2) 성장: 시장 vs 회사 같은 제품 vs 채널
     mix, tot_mix = d["all_mix"], sum(d["all_mix"].values())
     market = sum(v / tot_mix * d["market"][p] for p, v in mix.items())
+    market_co = sum(w * d["market"][p] for p, w in d["prod_share"].items())  # 회사 전체 제품 구성이면
     same = sum(d["rev_h"]["2026H1"][p] for p in mix) / sum(d["rev_h"]["2025H1"][p] for p in mix) - 1
     same_w = sum(v / tot_mix * (d["rev_h"]["2026H1"][p] / d["rev_h"]["2025H1"][p] - 1) for p, v in mix.items())
     ch, ch_x, ch_g = _trend(d, A) * 12, _trend(d, oth) * 12, _trend(d, g01) * 12
     growth = dict(market=market, company_same_products=same, company_same_products_weighted=same_w,
                   channel=ch, channel_ex_g01=ch_x, g01=ch_g, gap=ch - market,
-                  note="시장 = 제품군 시장 성장률(m_product_cv) × 대리점 주문 구성, 채널 = 1~6월 추세 연 환산")
+                  market_company_mix=market_co, mix_effect=market - market_co,
+                  note="시장 = 제품군 시장 성장률(m_product_cv) × 대리점 주문 구성, 채널 = 1~6월 추세 연 환산",
+                  estimate_note=f"대리점 제품 구성은 {EST_NOTE} (대리점 실적에는 제품 구분이 없음)")
 
     # 3) 장려율과 실적 (tools/rebate_policy_sim.rate_sales_check와 같은 정의)
     rate = {a: [d["rebate"][a][ym] / d["sales"][a][ym] for ym in P] for a in A}
@@ -642,7 +822,8 @@ def diagnosis(data: Optional[dict] = None) -> dict:
                    top=[dict(unit=u, amount=_won(v), share=v / tot_long) for v, u in top[:10]])
 
     # 그래프 ① 연 성장률 4막대
-    chart_growth = [dict(label="제품군 시장", value=market, color="gray"),
+    chart_growth = [dict(label="시장 (회사 전체 구성)", value=market_co, color="gray"),
+                    dict(label="시장 (대리점 제품 구성)", value=market, color="gray"),
                     dict(label="회사 같은 제품", value=same, color="gray"),
                     dict(label="대리점 (G-01 제외)", value=ch_x, color="blue"),
                     dict(label="대리점 전체", value=ch, color="blue")]

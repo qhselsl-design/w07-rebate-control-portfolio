@@ -36,6 +36,12 @@ APPROVAL_DAYS = 5  # [가정] 승인 작업 기한 (원본 지급일 다음 달 
 SUBMIT_DAYS = 2  # [가정] 영업지원팀 상신 기한 (5영업일을 상신 2 + 승인 3으로 나눔)
 EXEC_APPROVAL_DAYS = 3  # [가정] 상신 뒤 영업임원 승인 기한
 AR_DAYS = 5  # [가정] 채권 협의 기한
+# 12/07 B+ (평가자 지적 A3: 상계 걷어냄): 30일 초과 연체 → 그 달 지급액을 연체액 한도로 자동 보류, 완납되면 다음 정산에 지급.
+# 계산은 w07.policy._hold (정책 화면과 같은 규칙). 채권관리팀은 결정 없이 '보류 확인'만 한다.
+HOLD_DAYS = 30
+# 상계 흐름(90일 초과 → 채권 검토 CO에서 상계 결정)은 B+에서 끔. 상계 코드·테스트는 2단계(A)에서 지운다.
+# 옛 상계 테스트만 True로 켜서 돌린다 (송금 계산은 켜져 있어도 보류 기준).
+AR_OFFSET_FLOW = False
 HOLIDAYS: frozenset[date] = frozenset()  # A05: 영업일 = 월~금, 공휴일 없음. 필요하면 여기에 추가
 
 # 일괄 승인
@@ -52,19 +58,24 @@ ESCALATE_TO = {TEAM_SALES_SUPPORT: TEAM_SALES_EXEC, TEAM_SALES_EXEC: "내부통�
 # AI (J12, C20): '가짜'(규칙 기반 문장) 또는 'gemini'(11/22 연결). 결과는 모두 검증 단계(verify.py)를 거친다.
 # 값은 환경변수 → .env → .streamlit/secrets.toml → 기본값 순서로 읽는다. 키는 코드·저장소에 쓰지 않는다.
 ENV_FILE = APP_DIR / ".env"
+# 작업 공간(.claude/worktrees/이름)에서 돌릴 때는 .env가 원래 폴더에만 있으므로 그쪽도 읽는다 (12/09)
+_MAIN_ENV = APP_DIR.parents[2] / ".env" if APP_DIR.parent.name == "worktrees" else None
 SECRETS_FILE = APP_DIR / ".streamlit" / "secrets.toml"
 
 
 def _setting(name: str, default: str = "") -> str:
     if os.environ.get(name):
         return os.environ[name]
-    try:
-        for line in ENV_FILE.read_text(encoding="utf-8-sig").splitlines():
-            k, sep, v = line.partition("=")
-            if sep and k.strip() == name and not k.strip().startswith("#"):
-                return v.strip().strip('"').strip("'") or default
-    except OSError:
-        pass
+    for env in (ENV_FILE, _MAIN_ENV):
+        if env is None:
+            continue
+        try:
+            for line in env.read_text(encoding="utf-8-sig").splitlines():
+                k, sep, v = line.partition("=")
+                if sep and k.strip() == name and not k.strip().startswith("#"):
+                    return v.strip().strip('"').strip("'") or default
+        except OSError:
+            pass
     try:
         with SECRETS_FILE.open("rb") as f:
             return str(tomllib.load(f).get(name) or default)
@@ -72,10 +83,10 @@ def _setting(name: str, default: str = "") -> str:
         return default
 
 
-AI_MODE = _setting("W07_AI_MODE", "가짜")  # '가짜' 또는 'gemini'
+AI_MODE = _setting("W07_AI_MODE", "gemini")  # 'gemini' 또는 '가짜'. 12/09 사용자: 앱 기본은 진짜(gemini). 테스트는 tests/__init__.py가 '가짜'로 고정
 # C14 입력 권한 (11/23): 사건 종류별로 입력할 수 있는 역할. 표에 없는 사건(작업 결정·날짜 진행 등)은 제한 없음.
 # 개발 중이라 검사는 꺼 둔다 → 켜려면 환경변수·.env에 W07_ENFORCE_INPUT_ROLES=1
-INPUT_ROLES = {"마스터정정": {TEAM_MASTER}, "소명회신": {TEAM_SALES_SUPPORT}, "은행회신": {"회계팀"}}
+INPUT_ROLES = {"마스터정정": {TEAM_MASTER}, "소명회신": {TEAM_SALES_SUPPORT}, "은행회신": {"회계팀"}, "기준채택": {TEAM_MASTER}, "정책확정": {"경영진"}, "흔적규칙채택": {TEAM_MASTER}}
 ENFORCE_INPUT_ROLES = _setting("W07_ENFORCE_INPUT_ROLES", "0") == "1"
 GEMINI_API_KEY = _setting("GEMINI_API_KEY")
 GEMINI_MODEL = _setting("GEMINI_MODEL", "gemini-3.5-flash-lite")  # 1차 (C20). 품질이 부족하면 3.8 Flash
@@ -96,7 +107,7 @@ POST_STMT_KNOWN = ("알았음", "몰랐음", "모름")  # 당시 세 곳이 관�
 PLAN_STD_RUNS = 3  # 3회차(약 3개월) 이내 = 채권관리팀 바로 확정, 넘으면 "장기 계획" (사유 필수)
 PLAN_MAX_RUNS = 6  # 6회차(약 6개월) 마감이 상한 — 넘으면 회수 계획으로 인정하지 않음
 AR_PLAN_CHECK = "채권관리팀 회수 계획 확인"  # 11/23 G46: 90일 이하 채권 위험 건의 건별 조건 (담당 = 채권관리팀)
-CONDITION_OPTIONS = ("소명 회신 제출", "실적 근거 자료 제출(주문·출하 내역)", "대표자 동일인 확인", AR_PLAN_CHECK, DIRECT_CHECK)
+CONDITION_OPTIONS = ("소명 회신 제출", "실적 근거 자료 제출(주문·출하 내역)", "대표자 동일인 확인", DIRECT_CHECK)     + ((AR_PLAN_CHECK,) if AR_OFFSET_FLOW else ())  # 12/09: 30일 초과 연체는 이체 때 자동 보류(B+) → 회수 계획 확인 조건 없앰
 # 시스템이 이미 막는 조건 → 조건으로 받지 않는다(중복 조건은 확인 작업만 늘림, C13)
 CONDITION_BLOCKED = {"협의 완료": "채권 협의 완료는 이미 지급 조건에 포함되어 있습니다(채권 협의 작업이 끝나야 지급예정, P5)"}
 RISK_NOTE_MIN = 30  # G32 [가정] 위험 조건 건의 영업지원팀 직접 판단 최소 글자 수 (11/23: 승인 상신에선 폐지, 사후검토 G36만)

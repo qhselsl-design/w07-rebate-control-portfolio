@@ -55,7 +55,7 @@ def fake_approval(facts: dict) -> dict:
     if not flags:
         conf = "높음"
         summary = (f"판정 표시가 없는 {facts['count']}건입니다. 모두 단독 대리점으로 월 {_won(facts['threshold'])} 이하, "
-                   f"90일 초과 연체·정보 변경·입금계좌 정황이 없습니다. 묶음 승인을 추천합니다.")
+                   f"장기 연체(90일 초과)·정보 변경·입금계좌 정황이 없습니다. 묶음 승인을 추천합니다.")
     else:
         conf = "중간"
         parts = []
@@ -67,7 +67,7 @@ def fake_approval(facts: dict) -> dict:
                              f"(현재 마스터 기준 재판정, 처리는 사후검토 작업에서)")
                 rules.append("R6")
         if engine.FLAG_AR in flags:
-            parts.append(f"90일 초과 연체 채권 {_won(facts['overdue_ar'])} → 채권관리팀 협의(CO 작업)가 끝나야 지급예정")
+            parts.append(f"장기 연체(90일 초과) 채권 {_won(facts['overdue_ar'])} → 참고 신호. 연체는 이체 때 30일 초과분 자동 보류(연체액 한도, 완납 시 다음 정산 지급)")
             rules.append("R7")
         if engine.FLAG_DEPOSIT in flags:
             ids = ", ".join(d["deposit_id"] for d in facts["deposits"])
@@ -119,8 +119,8 @@ def brief_approval(facts: dict, rec: str) -> dict:
         paths.extend(f"{x}: 직접 일치는 없지만 다른 구성원을 거쳐 한 그룹(전이 연결, R2)" for x in g.get("indirect", []))
     if facts.get("ar"):
         a = facts["ar"]
-        rule_facts.append(f"미수 {a['open_count']}건 {_won(a['open_amount'])} 중 90일 초과 {a['over_count']}건 "
-                          f"{_won(a['over_amount'])} → 채권 협의(CO) 동시 진행, 끝나야 지급")
+        rule_facts.append(f"미수 {a['open_count']}건 {_won(a['open_amount'])} 중 장기 연체(90일 초과) {a['over_count']}건 "
+                          f"{_won(a['over_amount'])} → 참고 신호 (연체는 이체 때 30일 초과분 자동 보류)")
     signals = []
     if facts["deposits"]:
         ids = ", ".join(d["deposit_id"] for d in facts["deposits"])
@@ -289,8 +289,8 @@ SYSTEM = """당신은 한 회사의 대리점 판매장려금 지급통제에서
 - 추천만 합니다. 승인·반려 결정은 담당자가 합니다.
 - '규칙 초안'은 회사 규칙(R1~R10, P4 등)으로 이미 나온 결과입니다. 초안보다 느슨한 추천은 하지 않습니다(그런 답은 버려집니다).
   초안보다 엄격하게 볼 근거가 있으면 그렇게 추천하고 이유를 적습니다.
-- 90일 초과 연체 채권은 승인과 따로 채권 협의 작업(CO)으로 진행되고, 협의가 끝나야 지급예정이 되도록 시스템이 이미 막습니다.
-  그래서 채권만을 이유로 보류·조건부승인을 권하지 않습니다(C13).
+- 연체 채권은 지급 단계에서 시스템이 자동 보류합니다(약정일 지나 30일 초과 연체 → 연체액 한도, 완납 시 다음 정산 지급).
+  그래서 채권만을 이유로 보류·조건부승인을 권하지 않습니다(C13). 연체는 다른 신호와 겹칠 때 근거로만 씁니다.
 [숫자와 번호]
 - 금액·건수·그룹·결재자·연체액은 '사실'에 있는 값만 그대로 씁니다(예: 3,888,097원). 새로 계산하거나 지어내지 않습니다.
   만원 단위로 줄일 때는 사실의 값을 반올림한 수만 씁니다.
@@ -450,6 +450,13 @@ def _normalize(kind: str, facts: dict, draft: dict, got: dict) -> dict:
     return ans
 
 
+def clear_pause() -> None:
+    """쉬는 시간을 풀어 다음 호출이 바로 구글까지 가게 한다.
+    같은 화면에서 앞 호출이 일시 오류(503)로 실패해도 다음 호출은 따로 시도할 때 쓴다 (12/08)."""
+    global _down_until
+    _down_until = 0.0
+
+
 def _call(system: str, prompt: str, schema: dict, blobs: Optional[list[tuple[str, bytes]]] = None,
           temperature: float = 0.0) -> dict:
     """Gemini API 한 번 호출. 테스트에서는 이 함수를 바꿔 끼운다."""
@@ -523,7 +530,31 @@ def run(kind: str, facts: dict) -> dict:
         checker=(lambda ans: _gemini_check(kind, facts, ans)) if important(kind, facts) and config.AI_L2 else None,
         produce_repeat=lambda: _gemini_produce(kind, facts, draft, None, temperature=0.7))
     res["source"] = {"AI": "Gemini", "저장한 답": "Gemini(저장한 답)"}.get(res["source"], res["source"])
+    if kind == "소명요청":
+        _mark_account_mismatch(facts, res["answer"])
     return res
+
+
+ACCOUNT_Q_TYPES = ("정보변경", "계좌확인")
+
+
+def _mark_account_mismatch(facts: dict, answer: dict) -> None:
+    """12/10 코드가 첨부 계좌번호를 정정 값과 대조해 다르면(verify.account_check) 최종 추천만 바뀌고
+    질문별 표는 AI가 붙인 '일치'로 남아 한 화면에서 앞뒤가 어긋났다. 계좌를 묻는 결정 항목을 '불충분'으로 맞춘다."""
+    items = answer.get("items")
+    want = {verify._digits(d["후"]) for d in facts.get("correction_detail", []) if d.get("항목") == "정산계좌"}
+    if not items or not want:
+        return
+    bad = [x for x in answer.get("extracted") or []
+           if x.get("항목") == "계좌번호" and verify._digits(x.get("값", "")) and verify._digits(x["값"]) not in want]
+    if not bad:
+        return
+    qtype = {q["id"]: q.get("type") for q in facts.get("questions") or []}
+    ok = [i for i in items if i.get("class") == "변경 사유 확인"]
+    acct = [i for i in ok if qtype.get(i["id"]) in ACCOUNT_Q_TYPES] or [i for i in ok if i.get("trigger")]
+    note = "첨부 계좌 " + ", ".join(str(x["값"]) for x in bad) + " ≠ 정정 값 (코드 대조)"
+    for i in acct:
+        i["class"], i["note"] = "불충분", note
 
 
 # ---------------------------------------------------------------- 승인 건: AI가 찾은 확인할 점 (11/22)
@@ -532,25 +563,27 @@ def run(kind: str, facts: dict) -> dict:
 # 결정을 막지 않는 참고 정보이고, 숫자·번호는 코드가 이력표와 다시 대조한다.
 
 POINTS_MAX = 5
-POINTS_PROMPT_VERSION = "p8d-20261130"  # p8c: 다시 쓰지 않는 범위를 규칙 '해당'으로만  # p8: 부서 신호(다른 부서 칸의 눈에 띄는 사실)도 재료로  # p7: 최종 추천(final) 추가  # p3: 해석 금지 + 1회 다시 씀, p5: 등급·순위 없이 근거 종류만, p6: 규칙 근처 후보(G46) + 동일인 판단
+POINTS_PROMPT_VERSION = "p8e-20261207"  # 12/09 예시 문구만 바꿈(회수 계획 확인 → 연체 보류 확인) — 저장한 답을 살리려고 버전은 그대로, 조건은 verify.check_final이 맞춤  # p8e: 30일 보류는 코드가 자동, 90일은 장기 연체 참고 신호  # p8c: 다시 쓰지 않는 범위를 규칙 '해당'으로만  # p8: 부서 신호(다른 부서 칸의 눈에 띄는 사실)도 재료로  # p7: 최종 추천(final) 추가  # p3: 해석 금지 + 1회 다시 씀, p5: 등급·순위 없이 근거 종류만, p6: 규칙 근처 후보(G46) + 동일인 판단
 POINT_KINDS = ["시점 위험", "규모 위험", "관계 위험", "마스터 변경", "지난 회차 처리 결과", "금액·매출 흐름", "기타"]
 SAME_PERSON = ["동명이인 예상", "동일인 가능성", "판단 보류"]  # 관계 위험에만 (11/23)
 
 POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 검토자입니다. 담당자가 바로 읽을 한국어로 씁니다.
-회사 규칙(금액 기준, 관련자 그룹 합산, 90일 초과 연체 채권, 정보 변경 보류 등)은 이미 코드가 판정했습니다.
+회사 규칙(금액 기준, 관련자 그룹 합산, 장기 연체(90일 초과) 신호, 정보 변경 보류 등)은 이미 코드가 판정했습니다.
+연체 보류는 코드가 이체 때 자동으로 합니다(약정일 지나 30일 초과 연체 → 연체액 한도, 완납 시 다음 정산 지급). 보류 자체는 확인할 점으로 다시 쓰지 않습니다.
+'90일 초과 규칙'은 보류와 별개인 장기 연체 참고 신호입니다.
 당신의 일은 규칙에는 걸리지 않았지만 담당자가 확인해 볼 만한 점을 찾는 것입니다.
 
 [재료]
 - 대리점 이력: 같은 대리점의 지난 회차, 마스터 변경 시점, 채권(미회수·연체일·지급일 기준 연체일·회수율), 관계 후보.
 - 부서 신호: 다른 부서(영업지원팀·마스터관리·채권관리팀·회계팀·내부통제·업무 흐름) 칸에서 코드가 고른 눈에 띄는 사실입니다.
-  예: 회수 계획 미이행, 채권 검토 보류, 한도 바로 아래 금액이 여러 달, 1~5월 권한 미달 지급, 기한 지난 업무.
+  예: 채권 검토 보류, 한도 바로 아래 금액이 여러 달, 1~5월 권한 미달 지급, 기한 지난 업무.
   확인할 점을 고를 때 이력표와 함께 봅니다. 부서 신호로 고른 항목은 evidence 앞에 '부서 신호(부서 이름):'를 붙여 출처를 밝힙니다.
   부서 신호만 있고 이력표에 맞는 종류가 없으면 kind는 '기타'입니다. 채권관리팀 사실이면 '규모 위험'·'시점 위험'을 쓰지 말고 '기타'로 둡니다.
   규칙이 이미 판정한 사실(관련자 그룹·그룹 합산 → 영업임원 결재, 채권의 '90일 초과 규칙'이 '해당'인 대리점, 다른 대리점 계좌 입금,
   정보 변경 보류)은 '규칙 결과'에 이미 있으므로 확인할 점으로 다시 쓰지 않습니다.
   주의: '90일 초과 규칙'이 '해당 없음'인데 '지급일 기준 판정'이 '90일 초과'인 곳은 규칙이 잡지 못한 곳입니다. 다시 쓰지 않는 대상이 아니라
   반드시 고를 대상입니다(시점 위험 '초과'). 부서 신호 중 규칙에 없는 사실도 고릅니다
-  (예: 한도 바로 아래 금액이 여러 달, 1~5월 권한 미달 지급, 회수 계획 미이행, 채권 검토 보류, 기한 지난 업무).
+  (예: 한도 바로 아래 금액이 여러 달, 1~5월 권한 미달 지급, 채권 검토 보류, 기한 지난 업무).
 - 소명으로 확인된 사항: 대리점 소명이 인정되어 확인된 질문(관계·입금 계좌·정보 변경 등)입니다. 이 사항은 확인할 점으로 다시 쓰지 않고,
   남은 위험(확인되지 않은 것)만 고릅니다.
 - 규칙 근처 후보: 코드가 숫자 기준으로 고른 후보입니다(시점 위험 / 규모 위험 / 관계 위험).
@@ -577,14 +610,14 @@ POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 �
 - '부정', '횡령', '사기', '과다 지급', '불법' 같은 단정 표현을 쓰지 않습니다. 정황으로만 씁니다.
 - 최대 5개. 의미 있는 점이 없으면 빈 목록을 냅니다. 억지로 채우지 않습니다.
 - 각 항목: agency(이번 결재 대리점 번호), kind(근거 종류), point(무엇이 눈에 띄는지 사실 한 문장),
-  evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄, 예: 채권관리팀 회수 계획 확인, 대표자 동일인 확인 소명).
+  evidence(근거가 된 이력표 값), check(담당자가 무엇을 확인하면 되는지 한 줄, 예: 채권관리팀 연체 보류 확인, 대표자 동일인 확인 소명).
   관계 위험이면 same_person, same_person_why도 씁니다.
 - 위험 등급이나 순위는 매기지 않습니다.
 - '검사 지적'이 함께 오면 그 지적을 모두 고쳐 다시 씁니다.
 - **요약식(개조식)으로 씁니다.** '~습니다'·'~합니다' 같은 문장체를 쓰지 않고 명사형으로 끝냅니다. 담당자가 한눈에 읽게 짧게 씁니다.
   - point: 40자 안팎. 예: '지급일 기준 연체 119일, 90일 기준 초과' / '대표자만 같음, 합산 200만원 초과 4개월'
   - evidence: '항목 값'을 쉼표로 나열. 예: '최대 연체 85일, 지급일 기준 119일' / '2026-05 원본 상태 반려'
-  - check: '~ 확인 필요'로 끝냄. 예: '채권관리팀 회수 계획 확인 필요'
+  - check: '~ 확인 필요'로 끝냄. 예: '채권관리팀 연체 보류 확인 필요'
   - same_person_why: 근거를 쉼표로 나열. 예: '주소·정산계좌·사업자번호 다름, 등록일 548일 차이'
 
 [최종 추천 (final)]
@@ -596,7 +629,7 @@ POINTS_SYSTEM = """당신은 대리점 판매장려금 지급 결재를 돕는 �
   근거가 엇갈리거나 신호가 하나면 1, 규칙 위반과 같은 무게면 2, 서로 다른 강한 근거가 겹쳐 지급 전에 꼭 확인해야 하면 3.
   처리 상한은 코드가 따로 계산해 넘치면 낮춥니다.
 - why: 최종 추천 이유를 요약식 1~2줄로(명사형 끝맺음). 영업지원팀 상신 의견의 초안으로도 씁니다. 이력표의 사실만 씁니다.
-  예: '위험 존재 건 채권 회수 계획, 반려 사유 및 대표자 동일인 여부 확인 필요'"""
+  예: '위험 존재 건 연체 보류, 반려 사유 및 대표자 동일인 여부 확인 필요'"""
 
 POINTS_SCHEMA = {"type": "object", "properties": {"findings": {"type": "array", "items": {"type": "object", "properties": {
     "agency": {"type": "string"}, "kind": {"type": "string", "enum": POINT_KINDS}, "point": {"type": "string"},
@@ -658,6 +691,9 @@ def find_points(hist: dict) -> dict:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"kind": "확인할 점", "model": model, "prompt": POINTS_PROMPT_VERSION, "answer": got,
                                     "rewritten": rewritten}, ensure_ascii=False, indent=1), encoding="utf-8")
+    if not config.AR_OFFSET_FLOW and isinstance(got, dict):  # 12/09 B+: 지난 답의 '회수 계획 확인'은 '연체 보류 확인'으로 읽음
+        got = json.loads(json.dumps(got, ensure_ascii=False).replace("회수 계획 확인", "연체 보류 확인")
+                         .replace("회수 계획 및", "연체 보류 및").replace("채권 회수 계획", "연체 보류"))
     items = got.get("findings", []) if isinstance(got, dict) else []
     keep, dropped = verify.check_points(hist, items[:POINTS_MAX * 2])
     keep = keep[:POINTS_MAX]

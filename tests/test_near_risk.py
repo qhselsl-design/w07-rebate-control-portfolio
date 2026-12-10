@@ -8,6 +8,7 @@
 """
 import json
 import unittest
+from unittest import mock
 
 from tests.test_workflow import build, decide, status
 from w07 import config, ui, verify
@@ -50,7 +51,7 @@ class TestCandidates(unittest.TestCase):
         self.assertFalse([c for c in h3["규칙 근처 후보"] if c["유형"] == "관계 위험"])
 
     def test_over_90_is_left_to_rule(self):
-        h2 = hist_of(self.s, "AP-0002")  # D-034는 90일 초과(R7)라 시점·규모 후보에서 빠짐
+        h2 = hist_of(self.s, "AP-0001")  # D-034는 90일 초과(R7)라 시점·규모 후보에서 빠짐 (12/07부터 정상 묶음)
         self.assertFalse([c for c in h2["규칙 근처 후보"] if c["대리점"] == "D-034" and c["유형"] != "관계 위험"])
 
 
@@ -124,11 +125,13 @@ class TestTimingNearAndLimit(unittest.TestCase):
         _, dropped = verify.check_points(self.h, [self.t("D-041")])  # 지급일 기준 34일
         self.assertIn("초과·근접이 아님", dropped[0]["why"])
 
+    @mock.patch.object(verify, "_AR_FLOW", True)   # 12/10 B+면 30일 초과 연체는 자동 보류라 채권을 신호로 안 셈 → 상계 흐름에서 확인
     def test_near_alone_lighter_than_rule(self):
         keep, _ = verify.check_points(self.h, [self.t("D-014")])  # 채권 신호만 (근접 + 11.4배)
         self.assertEqual(keep[0]["limit"], 1)
         self.assertIn("90일 초과 규칙 건보다 가볍게", keep[0]["limit_why"])
 
+    @mock.patch.object(verify, "_AR_FLOW", True)
     def test_over_alone_same_as_rule(self):
         keep, _ = verify.check_points(self.h, [self.t("D-013")])  # 72일 → 106일, 다른 신호 없음
         self.assertEqual(keep[0]["limit"], 2)
@@ -140,12 +143,22 @@ class TestTimingNearAndLimit(unittest.TestCase):
         keep, _ = verify.check_points(self.h, [it])
         self.assertEqual(keep[0]["limit"], 1)
 
+    @mock.patch.object(verify, "_AR_FLOW", True)
     def test_overlap_opens_hold(self):
         keep, _ = verify.check_points(self.h, [self.t("D-033")])  # 근접 + 13.6배 + 3월 반려
         self.assertEqual(keep[0]["limit"], 3)
         self.assertIn("지난 회차 반려", keep[0]["limit_why"])
 
+    @mock.patch.object(verify, "_AR_FLOW", False)
+    def test_bplus_held_ar_not_counted(self):
+        """12/10 B+: 이체 때 자동 보류되는 곳(최대 연체 30일 초과)은 채권을 겹침으로 세지 않음 — 보류와 조건을 이중으로 걸지 않게."""
+        for a in ("D-014", "D-013", "D-033"):
+            keep, _ = verify.check_points(self.h, [self.t(a)])
+            self.assertEqual(keep[0]["limit"], 1, a)
+            self.assertNotIn("채권", keep[0]["limit_why"], a)
 
+
+@unittest.skipUnless(config.AR_OFFSET_FLOW, "12/09 B+: 30일 초과 연체는 이체 때 자동 보류 — 회수 계획 확인 조건은 상계 흐름(AR_OFFSET_FLOW)이 켜졌을 때만")
 class TestItemConditions(unittest.TestCase):
     """G46 건별 조건 (11/23): 승인하되 AI가 짚은 건만 조건을 붙여, 조건 이행 확인 뒤 지급한다.
     채권관리팀 회수 계획 확인은 채권관리팀이, 대표자 동일인 확인은 영업지원팀이 이행을 확인한다."""
@@ -220,7 +233,11 @@ class TestFinal(unittest.TestCase):
             {"agency": "D-999", "stage": 3}]}, [self.f041, self.f033])
         st = {i["agency"]: i for i in f["items"]}
         self.assertEqual(st["D-041"]["stage"], 1)  # 처리 상한 1
-        self.assertEqual((st["D-033"]["stage"], st["D-033"]["condition"]), (2, config.AR_PLAN_CHECK))
+        if config.AR_OFFSET_FLOW:
+            self.assertEqual((st["D-033"]["stage"], st["D-033"]["condition"]), (2, config.AR_PLAN_CHECK))
+        else:  # 12/09 B+: 채권 위험에 맞는 조건이 없으면 확인 표시로 (연체는 이체 때 자동 보류)
+            self.assertEqual((st["D-033"]["stage"], st["D-033"]["condition"]), (1, ""))
+            self.assertTrue(any("확인 표시" in a for a in f["adjust"]))
         self.assertNotIn("D-999", st)
         self.assertEqual(st["D-041"]["rebate_id"], "RB-00198")
 
@@ -290,6 +307,7 @@ class TestScreen(unittest.TestCase):
 
 
 
+@unittest.skipUnless(config.AR_OFFSET_FLOW, "12/09 B+: 30일 초과 연체는 이체 때 자동 보류 — 회수 계획 확인 조건은 상계 흐름(AR_OFFSET_FLOW)이 켜졌을 때만")
 class TestOverPayDateFloor(unittest.TestCase):
     """11/29 건별 바닥선: 지급일에 90일을 넘는 채권(시점 위험 '초과')은 AI가 고르지 않아도 회수 계획 확인 조건."""
 

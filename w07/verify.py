@@ -570,7 +570,8 @@ def signals_of(row: dict) -> list[str]:
     out = []
     strong = ((ar.get("이번 장려금 대비 배수") or 0) >= AR_LARGE
               or (ar.get("회수율%") is not None and ar["회수율%"] < AR_COLLECT))
-    if ar and ar.get("90일 초과 규칙") != "해당" and (ar.get("지급일 기준 판정") != "해당 없음" or strong):
+    held = not _AR_FLOW and (ar.get("최대 연체일") or 0) > _cfg.HOLD_DAYS  # 12/10 B+: 이체 때 자동 보류되는 곳은 채권을 겹침으로 세지 않음 (보류와 조건 이중으로 걸지 않게)
+    if ar and not held and ar.get("90일 초과 규칙") != "해당" and (ar.get("지급일 기준 판정") != "해당 없음" or strong):
         out.append("채권")  # 겹침으로 세는 채권 신호는 시점(초과·근접)이거나 아주 큰 규모만 (10~15배 단독 수치는 세지 않음)
     pairs = row.get("관계 후보") or []
     if pairs:
@@ -608,6 +609,8 @@ def handling_limit(hist: dict, item: dict) -> tuple[int, str]:
 ORDER = ["승인", "조건부승인", "보류", "반려"]
 DEFAULT_COND = {"관계 위험": "대표자 동일인 확인"}  # 그 밖(채권 등)은 채권관리팀 회수 계획 확인
 AR_PLAN = "채권관리팀 회수 계획 확인"
+from . import config as _cfg  # noqa: E402
+_AR_FLOW = _cfg.AR_OFFSET_FLOW  # 12/09: False(B+)면 30일 초과 연체는 이체 때 자동 보류 → 회수 계획 확인 조건·바닥선 없음
 
 
 def check_final(hist: dict, final: dict, findings: list[dict]) -> dict:
@@ -641,7 +644,10 @@ def check_final(hist: dict, final: dict, findings: list[dict]) -> dict:
             st = lim
         cond = it.get("condition") or ""
         if st == 2 and cond not in CONDITION_LIST:
-            cond = DEFAULT_COND.get(f.get("kind"), AR_PLAN)
+            cond = DEFAULT_COND.get(f.get("kind"), AR_PLAN if _AR_FLOW else "")
+            if not cond:  # 12/09 B+: 채권 위험은 조건 대신 확인 표시 (연체는 이체 때 자동 보류)
+                adjust.append(f"{ag}: 채권 위험은 회수 계획 확인 조건 대신 확인 표시 (30일 초과 연체는 이체 때 자동 보류)")
+                st = 1
         rid = next((r["장려금 번호"] for row in hist.get("대리점 이력", []) if row["대리점"] == ag
                     for r in row.get("회차", []) if r.get("이번 결재 대상")), None)
         items.append({"agency": ag, "rebate_id": rid, "stage": st, "condition": cond if st == 2 else "",
@@ -654,7 +660,7 @@ def check_final(hist: dict, final: dict, findings: list[dict]) -> dict:
                           "stage": 1, "condition": "", "kind": f.get("kind"), "limit_why": f.get("limit_why", "")})
     # 11/29 건별 바닥선: 지급일에 90일을 넘는 채권(시점 위험 '초과' 후보)은 AI가 5곳 안에 넣지 않아도 회수 계획 확인 조건.
     # 같은 위험은 항상 같은 처리를 받게 한다(규칙은 오늘 기준이라 못 잡고, 지급일엔 R7과 같은 무게).
-    for c in hist.get("규칙 근처 후보", []):
+    for c in (hist.get("규칙 근처 후보", []) if _AR_FLOW else []):  # 12/09 B+: 지급일 90일 초과는 이미 30일 보류 대상 → 바닥선 없음
         if c.get("유형") != "시점 위험" or c.get("수준") != "초과":
             continue
         ag = c["대리점"]
@@ -694,5 +700,5 @@ def check_final(hist: dict, final: dict, findings: list[dict]) -> dict:
     return {"decision": dec, "rule": rule, "why": why, "items": items, "adjust": adjust}
 
 
-CONDITION_LIST = ("소명 회신 제출", "실적 근거 자료 제출(주문·출하 내역)", "대표자 동일인 확인", AR_PLAN,
-                  "회사 직접 확인(은행 예금주 조회 또는 대표자 확인)")  # config.CONDITION_OPTIONS와 같게
+CONDITION_LIST = ("소명 회신 제출", "실적 근거 자료 제출(주문·출하 내역)", "대표자 동일인 확인",
+                  "회사 직접 확인(은행 예금주 조회 또는 대표자 확인)") + ((AR_PLAN,) if _AR_FLOW else ())  # 12/09 B+: 회수 계획 확인 없앰  # config.CONDITION_OPTIONS와 같게

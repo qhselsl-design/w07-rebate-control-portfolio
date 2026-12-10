@@ -15,7 +15,7 @@ ST_COLOR = {"승인대기": "#2563EB", "채권협의대기": "#1E3A8A", "소명�
 def _tag(w, d: dict) -> tuple[str, str]:
     t = w["title"]
     if w["kind"] == "채권협의":
-        return "90일 초과 연체", "blu"
+        return ("30일 초과 연체 보류", "blu") if d.get("유형") == "보류확인" else ("장기 연체(90일 초과)", "blu")
     if w["kind"] == "사후검토":
         return "관련자 · 지난 지급", "red"
     if "정상" in t:
@@ -29,7 +29,7 @@ def _what(w, d: dict) -> tuple[str, str]:
     """왼쪽 카드 제목 · 오른쪽 할 일 말."""
     t = w["title"]
     if w["kind"] == "채권협의":
-        return "채권 일괄 검토", "채권 검토"
+        return ("연체 보류 확인", "보류 확인") if d.get("유형") == "보류확인" else ("채권 일괄 검토", "채권 검토")
     if w["kind"] == "사후검토":
         return "사후검토 · 1~5월 지급", "사후검토"
     if "정상" in t:

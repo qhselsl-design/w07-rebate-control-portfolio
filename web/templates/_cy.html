@@ -1,9 +1,19 @@
 {# 12/06 순환 메뉴 1·2번 공용: 대리점 × 신호 4개 표. 신호 2개 이상 줄은 강조. 연체 칸·업무 링크는 1번만 (12/07) #}
 {% macro signal_table(rows, overdue=None, work=None) -%}
 {%- macro dot(on, txt="") -%}{% if on %}<span class="on">●{% if txt %} {{ txt }}{% endif %}</span>{% else %}<span class="off">·</span>{% endif %}{%- endmacro -%}
-<div class="cy-wrap"><table class="cy-t"><tr><th>대리점</th><th>식별정보 일치</th><th>장려율 이탈</th><th>한도 근접</th><th>대납</th><th>신호</th>{% if overdue is not none %}<th>90일 초과 연체</th>{% endif %}{% if work is not none %}<th>관련 업무</th>{% endif %}</tr>
+<div class="cy-wrap"><table class="cy-t"><tr><th>대리점</th><th>식별정보 일치</th><th>장려율 이탈</th><th>한도 근접</th><th>대납</th><th>신호</th>{% if overdue is not none %}<th>장기 연체(90일+)</th>{% endif %}{% if work is not none %}<th>관련 업무</th>{% endif %}</tr>
 {% for r in rows %}<tr class="{{ 'hit' if r.n >= 2 }}"><td>{{ r.id }} {{ r.name }}</td><td>{{ dot(r.idm) }}</td>
 <td>{{ dot(r.r1, '%.1f%%'|format(r.rate or 0)) }}</td><td>{{ dot(r.r2, r.band ~ '회') }}</td><td>{{ dot(r.dep) }}</td><td>{{ r.n }}</td>{% if overdue is not none %}<td>{{ dot(r.id in overdue) }}</td>{% endif %}
 {% if work is not none %}<td>{% if r.n >= 2 and work[r.id] %}<a href="/open/{{ work[r.id][0] }}?as={{ work[r.id][1] }}">{{ work[r.id][0] }} 열기</a>{% endif %}</td>{% endif %}</tr>{% endfor %}
+</table></div>
+{%- endmacro %}
+
+{# 12/07 규칙 묶음 표: 칸 = 묶음의 규칙마다 (docs/규칙조합_설계.md). ◐ = 묶기로 켜진 신호, '유지' = 앞 달에 올라가 소명 전까지 유지 #}
+{% macro rule_table(m, overdue=None, work=None, only_hit=False) -%}
+<div class="cy-wrap"><table class="cy-t"><tr><th>대리점</th>{% for r in m.rules %}<th title="{{ r.say }}">{{ r.name }}{% if r.skip %}<br><small>자료 없음</small>{% endif %}</th>{% endfor %}<th>신호</th>{% if overdue is not none %}<th>장기 연체(90일+)</th>{% endif %}{% if work is not none %}<th>관련 업무</th>{% endif %}</tr>
+{% for r in m.rows if (r.hit or not only_hit) %}<tr class="{{ 'hit' if r.hit }}"><td>{{ r.id }} {{ r.name }}{% if r.held %} <small>(유지)</small>{% endif %}</td>
+{% for x in m.rules %}{% set c = r.cells.get(x.id) %}<td>{% if c and c.on %}<span class="on">{{ '◐' if c.linked else '●' }}{% if c.txt %} {{ c.txt }}{% endif %}</span>{% else %}<span class="off">·</span>{% endif %}</td>{% endfor %}
+<td>{{ r.n }}</td>{% if overdue is not none %}<td>{% if r.id in overdue %}<span class="on">●</span>{% else %}<span class="off">·</span>{% endif %}</td>{% endif %}
+{% if work is not none %}<td>{% if r.hit and work[r.id] %}<a href="/open/{{ work[r.id][0] }}?as={{ work[r.id][1] }}">{{ work[r.id][0] }} 열기</a>{% endif %}</td>{% endif %}</tr>{% endfor %}
 </table></div>
 {%- endmacro %}

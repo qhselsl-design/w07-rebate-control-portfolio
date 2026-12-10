@@ -1,0 +1,29 @@
+{
+  "_설명": "통합표 ⑫ 정성 자료 목록의 설정 (12/08). 요지는 원본 문서를 읽고 사람이 한 줄로 쓴 것(원문 아님). 관련도: 직접 = 대리점 채널·지급기준 진단의 근거로 씀 / 간접 = 비교·맥락 설명에 씀 / 참고 = 다른 회사·다른 영역, 주의 문구와 함께만 씀. 확정: 확정 / 의견 / 미확정 보도. 문서에 날짜가 없으면 데이터룸 기준일(2026-07-01) 이전 자료로 본다.",
+  "sources": [
+    {"path": "01_corevia/sales/sales_meeting_notes_cv.md", "kind": "영업 회의록", "company": "Corevia",
+     "topics": ["직거래", "수주", "경쟁"], "products": [], "relevance": "간접", "certainty": "의견",
+     "summary": "일부 대형 고객의 신규 발주가 몇 달째 줄고 있다는 현장 의견, 경쟁 제조사 검토 정황. 원인 미상(단정 금지). 수주를 출고와 분리해 볼 것."},
+    {"path": "01_corevia/financials/sales_memo_cv.md", "kind": "재무 메모", "company": "Corevia",
+     "topics": ["직거래", "출고", "매출 인식"], "products": [], "relevance": "간접", "certainty": "확정",
+     "summary": "재무 보고는 출고 기준이며 대형 고객 출고 매출은 안정적. 수주 흐름은 영업 지표로 판단 범위 밖."},
+    {"path": "01_corevia/docs/rfp_c201.md", "kind": "입찰 요청서 요약", "company": "Corevia",
+     "topics": ["가격", "환율", "생산 여력", "신규 수요"], "products": ["PL-01", "PL-02"], "relevance": "간접", "certainty": "확정",
+     "summary": "C-201 신규 입찰(연 약 1,400억 원): 기초·더마, 달러 결제, 경쟁 입찰로 단가 −5~10% 압력 가능, F1 가동률 포화로 더마는 증설·전환 필요."},
+    {"path": "05_external/news/ext_news_competitor_bid.md", "kind": "외부 보도", "company": "외부",
+     "topics": ["경쟁", "가격"], "products": ["PL-01", "PL-02"], "relevance": "간접", "certainty": "미확정 보도",
+     "summary": "경쟁 제조사가 C-201 입찰에 참여할 것이라는 관측 보도 — 단가 인하 압력 가능성."},
+    {"path": "05_external/news/ext_news_quality_incident.md", "kind": "외부 보도", "company": "외부",
+     "topics": ["품질"], "products": [], "relevance": "참고", "certainty": "미확정 보도",
+     "summary": "단일 매체의 미확정 소비자 트러블 보도, 제품·배치 지목 없음. 규격 검사 결과가 우선."},
+    {"path": "01_corevia/quality/quality_policy_cv.md", "kind": "품질 정책", "company": "Corevia",
+     "topics": ["품질"], "products": [], "relevance": "참고", "certainty": "확정",
+     "summary": "회수는 규격이탈이 확정된 배치 기준(불량률 10% 이상), 품질위원회 의결. 보도는 회수 근거가 아님."},
+    {"path": "03_aurora_group/approvals/board_minutes.md", "kind": "이사회 회의록", "company": "Aurora 그룹",
+     "topics": ["그룹 방침", "성장과 위험"], "products": [], "relevance": "참고", "certainty": "확정",
+     "summary": "성장 기회를 뺀 안과 위험을 무시한 성장 편중 안 모두 불승인. 결정 근거를 기록할 것."},
+    {"path": "00_common/mkt_meeting_notes_ms.md", "kind": "마케팅 회의록", "company": "Masil",
+     "topics": ["성과 지표", "공헌이익"], "products": [], "relevance": "참고", "certainty": "의견",
+     "summary": "Masil: 보고되는 매출(GMV) 성장과 실제로 남은 돈(공헌이익)이 같은 방향인지 확인되지 않음 — 매출이 아니라 남은 돈 기준으로 다시 볼 것. (다른 회사 자료, 원칙만 참고)"}
+  ]
+}

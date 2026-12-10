@@ -17,8 +17,9 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import ai, arcard, attachments, config, engine, signals
+from . import ai, arcard, attachments, config, engine, policy, signals
 from .enums import (
+    RULE_DECISIONS,
     DECISIONS_BY_KIND,
     OPEN_WORK,
     POST_DECISIONS,
@@ -46,6 +47,13 @@ STATUS_BY_KIND = [  # 표시 우선순위: 소명 > 채권 > 조건 > 승인 (�
     (WorkKind.조건이행, ClaimStatus.조건이행대기),
     (WorkKind.승인, ClaimStatus.승인대기),
 ]
+HOLD_CHECK = "보류확인"  # 12/07 B+: 채권 검토(CO) 업무 중 '연체 보류 확인' 유형 (결정 없음, 지급을 막지 않음)
+
+
+def is_hold_check(work) -> bool:
+    return json.loads(work["detail"] or "{}").get("유형") == HOLD_CHECK
+
+
 AGENCY_FIELDS = {  # 사건 내용 열 → Agency 속성
     "agency_name": "name", "representative_name": "representative", "business_reg_no": "business_reg_no",
     "address": "address", "bank_account_no": "bank_account", "rebate_eligible": "rebate_eligible",
@@ -71,6 +79,8 @@ def allowed_decisions(work) -> tuple:
         return SUBMIT_DECISIONS  # C12: 영업지원팀은 검토 후 상신(또는 반려)만, 승인은 영업임원
     if kind == WorkKind.승인 and detail.get("단계") == "보류":
         return ()
+    if kind == WorkKind.채권협의 and detail.get("유형") == HOLD_CHECK:
+        return (Decision.확인, Decision.추가확인요청)  # 12/07 B+: '보류 확인' / '기록 정정 요청' (예외 지급 없음)
     if kind == WorkKind.채권협의 and detail.get("단계") == "확인 대기":
         return (Decision.확인완료,)  # G49 ⑤: 확인 대기 중에는 해제 조건 충족 기록만 (기한이 되면 자동으로 재검토)  # C18: 보류 중에는 소명 회신을 기다린다 (끝나면 같은 결재자에게 돌아옴)
     if kind == WorkKind.사후검토 and detail.get("type") == "권한미달":
@@ -78,6 +88,8 @@ def allowed_decisions(work) -> tuple:
         return {"상신": (Decision.상신,), "결정": POST_DECISIONS}.get(detail.get("단계"), ())
     if kind == WorkKind.사후검토 and detail.get("type") == "회수협의":
         return (Decision.회수결과,)
+    if kind == WorkKind.사후검토 and detail.get("type") == "규칙신호":
+        return RULE_DECISIONS
     if kind == WorkKind.승인 and final_approver(work) != config.TEAM_SALES_EXEC:
         # C18·G41: 보류는 영업임원 결재(관련자 그룹)에만. 영업지원팀 전결 묶음(정상 일괄 등)을 통째로 보류하면
         # 대리점마다 소명이 생겨 사실상 일괄 지급 중단이 된다(M7). 일부만 미루려면 건별 보류를 쓴다 (PR #3 리뷰 11/22)
@@ -220,6 +232,9 @@ class Processor:
         self.deposits: list[Deposit] = list(ds.deposits)
         self.cleared: set[str] = set()  # 관계 해소가 확인된 정정 사건 (그룹에서 빠짐)
         self.acknowledged: set[str] = set()  # 변경 사유만 확인된 정정 사건 (보류 해제, 합산 유지)
+        self.rule_set: Optional[dict] = None  # 12/07 채택된 부정 정황 규칙 묶음 (없으면 RS-001 고정 규칙)
+        self.policy: Optional[dict] = None  # 12/07 경영진이 확정한 지급 기준 조합식 (없으면 현행 재량 = 첫 바퀴)
+        self.hole_rules: Optional[dict] = None  # 12/07 확정 정책의 구멍마다 채택한 흔적 규칙 {version, policy, rules: {구멍: 항목}}
         self.result: Optional[engine.EvaluationResult] = None
         self.pending_opinion: Optional[str] = None  # C19 검사 결과를 기록 단계로 넘김
         self.pending_c19: Optional[dict] = None
@@ -265,6 +280,9 @@ class Processor:
                 EventType.작업결정: self._decide,
                 EventType.은행회신: self._bank,
                 EventType.날짜진행: self._advance,
+                EventType.기준채택: self._adopt_rules,
+                EventType.정책확정: self._confirm_policy,
+                EventType.흔적규칙채택: self._adopt_hole_rule,
             }[et]
             handler(ev)
             self._resume_held()
@@ -294,9 +312,9 @@ class Processor:
             judged = row["judged_run_id"] if same else run_id
             changed += 0 if same else 1
             self.s.x("UPDATE claim SET judged_run_id=?, last_run_id=? WHERE rebate_id=?", (judged, run_id, c.rebate_id))
-        self.s.x("INSERT INTO eval_run VALUES (?,?,?,?,?,?,?)",
+        self.s.x("INSERT INTO eval_run VALUES (?,?,?,?,?,?,?,?)",
                  (run_id, ev.event_id, self.today.isoformat(), config.BASIS, self.version,
-                  ", ".join(sorted(self.cleared)), changed))
+                  ", ".join(sorted(self.cleared)), changed, (self.rule_set or {}).get("version", "RS-001")))
         changes = engine.diff(self.result, res) if self.result else []
         self.s.audit(Actor.시스템, "시스템", "판정 실행", "판정", run_id, None, None, "R1~R9",
                      f"전체 {len(res.claims)}건 판정, 직전과 달라진 건 {len(changes) if self.result else changed}건")
@@ -330,6 +348,8 @@ class Processor:
             self.s.set_claim_status(rid, ClaimStatus.관련자검토중, Actor.시스템, "시스템", "R1~R4",
                                     "관련자 그룹·합산·승인권자 판정")
         self._route_flags(intake, initial=True)
+        if not config.AR_OFFSET_FLOW:
+            self._open_hold_check(intake)
         self._open_post_reviews()
 
     def _master_change(self, ev: Event) -> None:
@@ -497,12 +517,20 @@ class Processor:
                 raise WorkflowError(f"{rid}: 지급 직전 재검사 실패 — 현재 판정에 대한 승인이 없습니다")
             acct = engine.master_as_of(list(self.ds.agencies) + self.corrections, self.today)[c["agency_id"]].bank_account
             pid = self.s.next_id("PM", "payment", "payment_id")
-            off = self._offset_of(rid)  # 11/27: 채권 협의에서 정한 상계액을 빼고 보낸다 (빈틈 ①)
-            self.s.x("INSERT INTO payment VALUES (?,?,?,?,?,?,?)",
-                     (pid, rid, c["amount"] - off, acct, result, ev.event_id, self.today.isoformat()))
+            # 12/07 B+: 상계 대신 30일 초과 연체 보류 (연체액 한도) + 완납 시 지난 보류분 해제 (w07.policy 계산)
+            held, released, why = self.hold_of(rid)
+            sent = c["amount"] - held + released
+            self.s.x("INSERT INTO payment (payment_id, rebate_id, amount, account, result, event_id, biz_date, held, released,"
+                     " hold_reason) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (pid, rid, sent, acct, result, ev.event_id, self.today.isoformat(), held, released, why))
             new = ClaimStatus.지급완료 if result == "성공" else ClaimStatus.지급실패
             self.s.set_claim_status(rid, new, Actor.사람, "회계팀", "P5 ③", f"{pid} 은행회신 {result} · 계좌 {acct}"
-                                    + (f" · 장려금 {c['amount']:,}원 중 상계 {off:,}원, 송금 {c['amount'] - off:,}원" if off else ""))
+                                    + (f" · 장려금 {c['amount']:,}원" + (f" − 보류 {held:,}원" if held else "")
+                                       + (f" + 보류 해제 {released:,}원" if released else "") + f" = 송금 {sent:,}원 ({why})"
+                                       if held or released else ""))
+            if (held or released) and result == "성공":
+                self.s.audit(Actor.시스템, "시스템", "연체 보류" if held else "보류 해제", "장려금", rid, None,
+                             f"보류 {held:,} · 해제 {released:,}", "B+·30일 보류", why)
             if result == "실패":
                 self._open_inquiry(c["agency_id"], "계좌확인", [rid], f"지급 실패({pid}) — 정산계좌 확인 요청")
 
@@ -526,9 +554,140 @@ class Processor:
                                            "options": ["기한 연장", "독촉", "기한 후 회신 수용", "반려 상신"]},
                                    rule="J6")
 
+    def _adopt_rules(self, ev: Event) -> None:
+        """12/07 2 규칙 검증: 장려율 기준선을 고정한 규칙 묶음을 사람이 채택한다 (백테스트는 추천, 결정은 마스터관리담당 M1~M4).
+        지급 판정(engine.evaluate)은 바꾸지 않는다. 1 부정 진단이 채택한 묶음으로 신호를 센다 (docs/규칙조합_설계.md §6)."""
+        from . import rules_spec
+        p = ev.payload
+        try:
+            rs = rules_spec.check_set(json.loads(p["rules"]))
+        except (KeyError, ValueError, TypeError) as e:  # SpecError는 ValueError
+            raise WorkflowError(f"{ev.event_id}: 규칙 묶음이 올바르지 않습니다 — {e}") from None
+        before = (self.rule_set or {}).get("version", rules_spec.RS001["version"])
+        n = int(before.split("-")[1]) + 1
+        rs["version"] = f"RS-{n:03d}"
+        rs["adopted"] = {"by": p.get("by", ""), "on": self.today.isoformat(), "event_id": ev.event_id,
+                         "summary": p.get("summary", ""), "basis": p.get("basis", "")}
+        prev = self.rule_set or rules_spec.check_set(rules_spec.RS001)
+        self.rule_set = rs
+        self.s.audit(Actor.사람, p.get("by", ""), "기준 채택", "규칙 묶음", rs["version"], before, rs["version"], "M1",
+                     " · ".join(x for x in (ev.reason, p.get("summary", ""), p.get("basis", "")) if x))
+        self._apply_rules(prev, rs)
+
+    def _confirm_policy(self, ev: Event) -> None:
+        """12/07 5 정책 선택: 경영진이 지급 기준을 확정한다 (AI는 비교·추천, 결정은 경영진 M1).
+        기준은 조합식(w07/policy_spec.py)으로 남겨 2 규칙 검증이 읽는다 (docs/동적구조_설계.md §3 ④).
+        지금 회차의 지급 판정(engine.evaluate)과 송금 계산은 바꾸지 않는다 — '다음 정산부터 적용 예정'."""
+        from . import policy_spec
+        p = ev.payload
+        try:
+            spec = policy_spec.check(json.loads(p["spec"]))
+        except (KeyError, ValueError, TypeError) as e:  # SpecError는 ValueError
+            raise WorkflowError(f"{ev.event_id}: 정책 조합식이 올바르지 않습니다 — {e}") from None
+        before = (self.policy or {}).get("version")
+        n = int(before.split("-")[1]) + 1 if before else 1
+        self.policy = {"version": f"PC-{n:03d}", "spec": spec, "key": p.get("key", ""), "by": p.get("by", ""),
+                       "on": self.today.isoformat(), "event_id": ev.event_id, "follows_ai": p.get("follows_ai", "")}
+        self.s.audit(Actor.사람, p.get("by", ""), "정책 확정", "지급 기준", self.policy["version"], before or "현행(재량)",
+                     f"{self.policy['version']} {spec['label']}", "M1",
+                     " · ".join(x for x in (ev.reason, policy_spec.describe(spec)) if x))
+
+    def _adopt_hole_rule(self, ev: Event) -> None:
+        """12/07 2 규칙 검증 (동적 구조 5단계): 확정 정책의 구멍 하나에 흔적 규칙 후보 하나를 채택한다.
+        후보·채점은 코드(w07/hole_rules.py), 결정은 마스터관리담당(M1~M4). 같은 구멍에 다시 채택하면 바꾼다.
+        정책이 바뀌면(정책 버전이 다르면) 앞 정책에서 채택한 흔적 규칙은 버리고 새로 시작한다.
+        지급 판정은 바꾸지 않는다 — 1 부정 진단에 '다음 정산부터 볼 신호'로 보인다."""
+        from . import hole_rules
+        p = ev.payload
+        if "items" in p:      # 12/09 규칙 묶음 채택 (AI 묶음 추천, w07/rule_agent.py)
+            return self._adopt_hole_bundle(ev)
+        try:
+            item = json.loads(p["item"])
+            hole_rules.check(item["rule"])
+            key, pol = item["hole"], p["policy"]
+        except (KeyError, ValueError, TypeError) as e:  # RuleError는 ValueError
+            raise WorkflowError(f"{ev.event_id}: 흔적 규칙이 올바르지 않습니다 — {e}") from None
+        now = (self.policy or {}).get("version", "현행")
+        if pol != now:
+            raise WorkflowError(f"{ev.event_id}: 지금 적용 지급 기준({now})이 아닌 기준({pol})의 규칙입니다")
+        cur = self.hole_rules if self.hole_rules and self.hole_rules["policy"] == pol else {"policy": pol, "rules": {}}
+        before = (self.hole_rules or {}).get("version")
+        n = int(before.split("-")[1]) + 1 if before else 1
+        prev = cur["rules"].get(key)
+        cur = {"policy": pol, "rules": dict(cur["rules"], **{key: dict(item, by=p.get("by", ""), on=self.today.isoformat(),
+                                                                        event_id=ev.event_id)}),
+               "version": f"HR-{n:03d}"}
+        self.hole_rules = cur
+        self.s.audit(Actor.사람, p.get("by", ""), "흔적 규칙 채택", "구멍", f"{pol} {key}",
+                     (prev or {}).get("say"), item.get("say", ""), "M1",
+                     " · ".join(x for x in (ev.reason, cur["version"], p.get("summary", "")) if x))
+
+    def _adopt_hole_bundle(self, ev: Event) -> None:
+        """12/09 2 규칙 검증: AI(또는 코드)가 낸 규칙 묶음 하나를 통째로 채택한다 — 구멍마다 규칙 하나, 앞 채택 규칙은 묶음으로 바뀐다.
+        묶음에 없는 구멍은 규칙을 두지 않는다. 결정은 마스터관리담당(M1~M4), 지급 판정은 바꾸지 않는다."""
+        from . import hole_rules
+        p = ev.payload
+        try:
+            items = json.loads(p["items"])
+            for it in items:
+                hole_rules.check(it["rule"])
+                it["hole"]
+            pol = p["policy"]
+        except (KeyError, ValueError, TypeError) as e:
+            raise WorkflowError(f"{ev.event_id}: 규칙 묶음이 올바르지 않습니다 — {e}") from None
+        if not items:
+            raise WorkflowError(f"{ev.event_id}: 규칙이 없는 묶음입니다")
+        now = (self.policy or {}).get("version", "현행")
+        if pol != now:
+            raise WorkflowError(f"{ev.event_id}: 지금 적용 지급 기준({now})이 아닌 기준({pol})의 묶음입니다")
+        before = (self.hole_rules or {}).get("version")
+        prev = self.hole_rules["rules"] if self.hole_rules and self.hole_rules["policy"] == pol else {}
+        n = int(before.split("-")[1]) + 1 if before else 1
+        extra = dict(by=p.get("by", ""), on=self.today.isoformat(), event_id=ev.event_id, bundle=p.get("bundle", ""))
+        self.hole_rules = {"policy": pol, "rules": {it["hole"]: dict(it, **extra) for it in items}, "version": f"HR-{n:03d}"}
+        self.s.audit(Actor.사람, p.get("by", ""), "흔적 규칙 묶음 채택", "구멍", f"{pol} {', '.join(it['hole'] for it in items)}",
+                     " / ".join(f"{k}: {v.get('say', '')}" for k, v in prev.items()) or None,
+                     " / ".join(f"{it['hole']}: {it.get('say', '')}" for it in items), "M1",
+                     " · ".join(x for x in (ev.reason, self.hole_rules["version"], p.get("summary", "")) if x))
+
+    def _apply_rules(self, prev: dict, rs: dict) -> None:
+        """채택 직후 이번 회차(장려금이 있는 마지막 달)에 새 묶음을 다시 돌려, 새로 의심 후보가 된 대리점마다
+        내부통제담당 확인 업무(사후검토·규칙신호)를 만든다. 지급은 막지 않는다(M7) — 확인할 일만 더한다.
+        빠진 대리점은 이미 열린 업무를 닫지 않고 이력에만 남긴다(닫을지는 사람이 정함)."""
+        from . import rules_spec
+        period = self.s.one("SELECT MAX(period_ym) AS p FROM claim")["p"]
+        if period not in rules_spec.TEST_MONTHS:
+            return
+        old, new = rules_spec.run(prev, period), rules_spec.run(rs, period)
+        added, gone = sorted(new["flagged"] - old["flagged"]), sorted(old["flagged"] - new["flagged"])
+        names = {r["id"]: r for r in rs["rules"]}
+        for a in added:
+            rows = self.s.q("SELECT rebate_id, judged_run_id FROM claim WHERE agency_id=? AND period_ym=?", (a, period))
+            on = [{"규칙": names[k]["name"], "뜻": rules_spec.say(names[k]), "묶기로 켜짐": v[2]}
+                  for k, v in new["on"][a].items() if v[1]]
+            if not rows:
+                self.s.audit(Actor.시스템, "시스템", "규칙 신호(장려금 없음)", "대리점", a, None, rs["version"], "M1",
+                             f"{period} 장려금이 없어 업무를 만들지 않음 · " + ", ".join(x["규칙"] for x in on))
+                continue
+            self.s.create_work(
+                WorkKind.사후검토, f"{a} 규칙 신호 확인 ({rs['version']}, {int(period[5:])}월분)", "내부통제담당",
+                [(r["rebate_id"], r["judged_run_id"]) for r in rows], due_date=add_bdays(self.today, config.SUBMIT_DAYS),
+                detail={"type": "규칙신호", "agency": a, "rule_set": rs["version"], "period": period, "signals": on,
+                        "reason": f"{rs['version']} 채택으로 {a}가 의심 후보가 됨 (신호 {new['n'][a]}개: "
+                                  f"{', '.join(x['규칙'] for x in on)}). 정황이지 부정 판단이 아닙니다(M6)"},
+                rule="M1")
+        if gone:
+            self.s.audit(Actor.시스템, "시스템", "규칙 신호 빠짐", "규칙 묶음", rs["version"], ", ".join(gone), None, "M1",
+                         f"{period} 새 묶음에서 의심 후보가 아님 — 열린 업무는 그대로 (닫을지는 사람이 정함)")
+
     # ------------------------------------------------------------ 작업결정 (P6)
     def _decide(self, ev: Event) -> None:
         p = ev.payload
+        if p.get("work_id", "") in self.s.skipped_ids:
+            # 12/07 비워 둔 결재 번호(예: 6월 예외 묶음 AP-0002)에 대한 예전 입력: 결재할 건이 없어 기록만 (시연 입력 호환)
+            self.s.audit(Actor.사람, p.get("decided_by", ""), "기록만(빈 결재 번호)", "작업", p["work_id"], None,
+                         p.get("decision"), "B+", "90일 예외 묶음 삭제로 비워 둔 번호 — 결재할 건 없음")
+            return
         w = self.s.work(p.get("work_id", ""))
         wid, kind = w["work_id"], WorkKind(w["kind"])
         if WorkStatus(w["status"]) not in OPEN_WORK:
@@ -570,6 +729,9 @@ class Processor:
                 raise WorkflowError(f"{wid}: 확인 완료에는 무엇을 확인했는지(note)가 필요합니다 (G49 ⑤)")
             self._ar_ready(wid, by, f"확인 완료: {note}")
             return
+        if kind == WorkKind.채권협의 and is_hold_check(w):
+            self._hold_check(wid, decision, by, note)
+            return
         lines = self.s.active_lines(wid)
         results: dict[str, ItemResult] = {}
         ar_plan = None
@@ -596,12 +758,21 @@ class Processor:
                     raise WorkflowError(f"{wid}: {', '.join(again)}은(는) 정보변경 소명이 이미 불인정되어 다시 보류(재소명)할 수 "
                                         f"없습니다. 반려하거나 '{config.DIRECT_CHECK}' 조건부 승인을 고르세요 (G40)")
         if decision in (Decision.반려, Decision.보류, Decision.인정, Decision.불인정, Decision.미이행, Decision.관계해소상신,
-                        Decision.회수협의, Decision.추가확인요청, Decision.회수결과, *RELEASE_DECISIONS) and not note:
+                        Decision.회수협의, Decision.추가확인요청, Decision.회수결과, *RELEASE_DECISIONS,
+                        *RULE_DECISIONS) and not note:
             raise WorkflowError(f"{wid}: '{decision}' 결정에는 사유(note)가 필요합니다 (P6 검사 ③)")
         if decision == Decision.조건부승인 and not condition:
             raise WorkflowError(f"{wid}: 조건부 승인에는 조건(condition)이 필요합니다 (P6 검사 ④)")
         if kind == WorkKind.사후검토 and self.s.detail(wid).get("type") == "권한미달":
             self._post_decide(w, p, decision, by, note)
+            return
+        if kind == WorkKind.사후검토 and self.s.detail(wid).get("type") == "규칙신호":
+            d = self.s.detail(wid)
+            res = "맞게 잡음" if decision == Decision.정황있음 else "잘못 잡음"
+            self.s.update_work_detail(wid, 결과=res)
+            self.s.record_decision(wid, decision.value, by, None, note, {})
+            self.s.audit(Actor.사람, by, "규칙 신호 결과", "대리점", d.get("agency", ""), d.get("rule_set"), res, "M1",
+                         f"{wid} {decision.value} · {note} — 다음 2 규칙 검증의 정답으로 쓰임")
             return
         item_cond = self._parse_item_conditions(wid, p.get("item_conditions", ""), results, decision)             if kind == WorkKind.승인 else {}
         if kind == WorkKind.승인:
@@ -658,9 +829,9 @@ class Processor:
             for rid, v in results.items():
                 if v == ItemResult.보류:
                     held[self.s.claim(rid)["agency_id"]].append(rid)
-            rel = self._ai_relation_agencies(wid)
+            qtype = self._hold_question_types(wid)
             for aid, rids in sorted(held.items()):
-                self._open_inquiry(aid, "관계확인" if aid in rel else "건별보류", rids, f"{wid} 건별 보류: {note}", parent=wid)
+                self._open_inquiry(aid, qtype.get(aid, "건별보류"), rids, f"{wid} 건별 보류: {note}", parent=wid)
             by_cond = defaultdict(list)  # G46 건별 조건 (11/23): 승인하되 그 건만 조건 이행 확인 뒤 지급
             for l in lines:
                 for c_ in item_cond.get(l["rebate_id"], []):
@@ -784,9 +955,9 @@ class Processor:
             if v == ItemResult.보류:
                 self.s.exclude_line(wid, rid, f"상신 단계 보류: {note}")
                 held[self.s.claim(rid)["agency_id"]].append(rid)
-        rel = self._ai_relation_agencies(wid)
+        qtype = self._hold_question_types(wid)
         for aid, rids in sorted(held.items()):
-            self._open_inquiry(aid, "관계확인" if aid in rel else "건별보류", rids,
+            self._open_inquiry(aid, qtype.get(aid, "건별보류"), rids,
                                f"{wid} 상신 단계 건별 보류: {note}", parent=wid)
         passed = sum(1 for v in results.values() if v == ItemResult.통과)
         self.s.audit(Actor.사람, by, "결정: 상신", "작업", wid, None, Decision.상신.value, "C12",
@@ -875,11 +1046,18 @@ class Processor:
         self.s.audit(Actor.사람, by, "AI 최종 추천 비교", "작업", wid, None, "같음" if not diff else "다름", "G46",
                      f"{r['finding_id']} · " + ("; ".join(diff) if diff else f"AI 추천 {fn['decision']} 그대로"))
 
-    def _ai_relation_agencies(self, wid: str) -> set[str]:
-        """이 결재의 최신 AI 확인할 점에서 관계 위험으로 짚은 대리점 (보류 시 '관계확인' 질문으로, G46)."""
+    HOLD_QTYPE = {"관계 위험": "관계확인", "마스터 변경": "정보변경"}  # 12/10 정산계좌 변경으로 보류한 건에 실적 근거를 묻던 어긋남
+
+    def _hold_question_types(self, wid: str) -> dict[str, str]:
+        """이 결재의 최신 AI 확인할 점 종류로 건별 보류 질문을 고른다: 관계 위험 → 관계확인(G46), 마스터 변경 → 정보변경.
+        나머지는 건별보류(실적 근거)."""
         r = self.s.one("SELECT findings_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))
-        return {
-            f["agency"] for f in (json.loads(r["findings_json"]) if r else []) if f.get("kind") == "관계 위험"}
+        out: dict[str, str] = {}
+        for f in (json.loads(r["findings_json"]) if r else []):
+            t = self.HOLD_QTYPE.get(f.get("kind"))
+            if t and out.get(f["agency"]) != "관계확인":
+                out[f["agency"]] = t
+        return out
 
     def _parse_item_conditions(self, wid: str, text: str, results: dict, decision: Decision) -> dict[str, list[str]]:
         """G46 건별 조건 (11/23): 'RB-00198=대표자 동일인 확인;RB-00184=채권관리팀 회수 계획 확인'.
@@ -1203,6 +1381,85 @@ class Processor:
                                 f"사유(note)가 필요합니다")
         return plan, results
 
+    # ------------------------------------------------------------ 12/07 B+ 연체 보류 (상계 대신, 평가자 지적 A3)
+    def hold_plan(self, period: str) -> dict:
+        """귀속월 장려금(앱이 실제로 지급할 청구 금액)에 30일 초과 연체 보류를 적용한 표. 계산은 w07.policy (정책 화면과 같은 규칙).
+
+        판정단위 = 지금 판정의 관련자 그룹(없으면 대리점). 채권 = 6/30 스냅샷 + 7/1 이후 입금을 만기 오래된 채권부터 갚은 것으로
+        추정(arcard.estimate, 원본 불변) → 완납한 곳은 연체가 0이 되어 보류가 풀린다."""
+        amounts, unit_of = defaultdict(int), {}
+        for c in self.s.q("SELECT rebate_id, agency_id, amount FROM claim WHERE period_ym=? AND status!=?",
+                          (period, str(ClaimStatus.반려))):
+            amounts[c["agency_id"]] += c["amount"]
+            e = self.s.claim_eval(c["rebate_id"])
+            if e is not None and e["group_id"]:
+                for m in e["group_members"].split(", "):
+                    unit_of[m] = e["group_id"]
+        est, _ = arcard.estimate(self.ds.receivables, self.deposits)
+        return policy.hold_for(dict(amounts), unit_of, est, period, config.HOLD_DAYS)
+
+    def hold_balance(self, aid: str) -> int:
+        """대리점의 아직 풀리지 않은 보류 잔액 = 송금된 이체의 보류 합 − 해제 합 (보류 원장)."""
+        r = self.s.one("SELECT COALESCE(SUM(p.held - p.released), 0) n FROM payment p JOIN claim c ON c.rebate_id=p.rebate_id "
+                       "WHERE c.agency_id=? AND p.result='성공'", (aid,))
+        return int(r["n"])
+
+    def hold_of(self, rid: str, plan: Optional[dict] = None) -> tuple[int, int, str]:
+        """이 장려금을 보낼 때 (보류액, 해제액, 사유). 송금 = 장려금 − 보류 + 해제.
+        보류: 판정단위가 30일 초과 연체면 대리점 몫(청구 금액 비례)을 연체액 한도로. 해제: 판정단위에 30일 초과 연체가 없으면(완납)
+        지난 보류 잔액 전부를 이번 정산에 더한다. 판단은 입금 기록(사건)으로만 하고 새 사건 종류는 없다."""
+        c = self.s.claim(rid)
+        aid = c["agency_id"]
+        plan = plan or self.hold_plan(c["period_ym"])
+        unit = next(u for u in plan["units"] if aid in u["members"])
+        ag = plan["agencies"][aid]
+        held = int(round(ag["hold"] * c["amount"] / ag["amount"])) if ag["amount"] else 0
+        if held:
+            return held, 0, f"{unit['unit']} {unit['reason']} · 완납 시 다음 정산 지급"
+        released = 0 if unit["held"] else self.hold_balance(aid)
+        return 0, released, (f"{unit['unit']} {config.HOLD_DAYS}일 초과 연체 없음(완납 확인, 입금 기록) → 지난 보류 해제"
+                             if released else "")
+
+    def _open_hold_check(self, rebate_ids: list[str]) -> None:
+        """채권관리팀 '보류 확인' 업무 (귀속월마다 1건, 보류 대상이 있을 때만). 결정은 없고 확인·기록 정정 요청만 하며
+        지급을 막지 않는다 (보류는 이체 때 자동 계산). 기록이 틀리면 '기록 정정 요청' → 채권·입금 기록 맞추기(회계팀 확인)."""
+        by_period = defaultdict(list)
+        for rid in rebate_ids:
+            by_period[self.s.claim(rid)["period_ym"]].append(rid)
+        for period, rids in sorted(by_period.items()):
+            plan = self.hold_plan(period)
+            units = [u for u in plan["units"] if u["held"]]
+            aids = {m for u in units for m in u["members"]}
+            lines = [(r, self.s.claim(r)["judged_run_id"]) for r in sorted(rids) if self.s.claim(r)["agency_id"] in aids]
+            if not lines:
+                continue
+            self.s.create_work(WorkKind.채권협의, f"{period} 연체 보류 확인 ({len(units)}단위)", config.TEAM_AR, lines,
+                               due_date=add_bdays(self.today, config.AR_DAYS),
+                               detail={"유형": HOLD_CHECK, "귀속월": period, "보류 기준일": config.HOLD_DAYS,
+                                       "reason": f"약정일 지나 {config.HOLD_DAYS}일 초과 연체 {len(units)}단위 · 보류 "
+                                                 f"{plan['hold_total']:,}원 (이체 때 자동 차감, 완납 시 다음 정산 지급)"},
+                               rule="B+·30일 보류")
+
+    def _hold_check(self, wid: str, decision: Decision, by: str, note: Optional[str]) -> None:
+        """보류 확인 업무의 두 단추. 확인 = 지금 보류 표를 확인했다는 기록(업무 끝). 기록 정정 요청 = 채권·입금 기록이 틀려
+        보류가 맞지 않는 곳을 채권·입금 기록 맞추기(회계팀 확인)로 넘김 — 업무는 열어 두고, 바로잡힌 입금이 들어오면 보류가 다시
+        계산된다. 어느 쪽도 지급액을 직접 바꾸지 않는다(예외 지급 없음)."""
+        d = self.s.detail(wid)
+        plan = self.hold_plan(d["귀속월"])
+        held = [{"단위": u["unit"], "보류": u["hold"], "최대 연체일": u["max_overdue_days"]} for u in plan["units"] if u["held"]]
+        if decision == Decision.추가확인요청:
+            if not note:
+                raise WorkflowError(f"{wid}: 기록 정정 요청에는 어느 기록이 틀렸는지(note)가 필요합니다")
+            asks = d.get("정정 요청", []) + [{"날짜": self.today.isoformat(), "요청자": by, "내용": note}]
+            self.s.update_work_detail(wid, **{"정정 요청": asks, "단계": "기록 정정 요청"})
+            self.s.audit(Actor.사람, by, "기록 정정 요청 (채권·입금 기록 맞추기 → 회계팀 확인)", "작업", wid, None,
+                         "회계팀 확인", "B+·X5", note[:200])
+            return
+        self.s.update_work_detail(wid, **{"확인한 보류": held, "확인한 보류 합계": plan["hold_total"]})
+        self.s.record_decision(wid, decision.value, by, None, note or "보류 대상 확인", {})
+        self.s.audit(Actor.사람, by, "연체 보류 확인", "작업", wid, None, f"{len(held)}단위 {plan['hold_total']:,}원",
+                     "B+·30일 보류", note or "보류 대상 확인")
+
     def _offset_of(self, rid: str) -> int:
         """이 장려금에서 뺄 상계액: 결정된 채권 협의 중 가장 마지막 것의 '건별 상계' (통과 건만)."""
         row = self.s.one("SELECT w.detail FROM work_claim l JOIN work_item w ON w.work_id=l.work_id "
@@ -1271,7 +1528,7 @@ class Processor:
                                correction_events=self._agency_events(aid))
         for aid, rids in sorted(deposit.items()):
             self._open_inquiry(aid, "입금계좌", rids, "다른 대리점 계좌로 입금한 정황 — 사유 소명 요청 (R3)")
-        if ar:
+        if ar and config.AR_OFFSET_FLOW:  # 12/07 B+: 90일 초과 → 상계 검토(CO)는 끔. 연체는 이체 때 30일 보류로
             self._open_ar(ar)
 
     def _apply_changes(self, changes: list[dict]) -> None:
@@ -1471,6 +1728,7 @@ class Processor:
         소명 중인 건은 소명이 끝난 뒤 올린다(P5 ②).
         """
         buckets = defaultdict(list)
+        legacy = set()  # 12/07 예전 규칙(90일 초과도 예외 묶음)이라면 만들었을 묶음 — 결재 번호를 예전과 같게 두려고만 씀
         for c in self.s.q("SELECT * FROM claim ORDER BY rebate_id"):
             st = ClaimStatus(c["status"])
             if st in CLOSED_CLAIM or st == ClaimStatus.접수:
@@ -1482,14 +1740,38 @@ class Processor:
                 continue
             e = self.s.claim_eval(c["rebate_id"])
             need = e["required_approver"]
-            normal = not e["flags"]
-            key = (c["period_ym"], 0 if need == config.TEAM_SALES_SUPPORT and normal else
-                   1 if need == config.TEAM_SALES_SUPPORT else 2, e["group_id"] or "", need)
+            # 12/07 B+: '90일 초과 연체'(R7 표시)만 있는 건은 예외 결재로 보내지 않는다. 연체는 지급 단계의 30일 보류로 처리하고
+            # 결재 목록에는 '보류 예정' 표시만 붙는다. 연체 표시는 AI 브리핑의 신호(다른 신호와 겹칠 때 근거)로 남긴다.
+            flags = set(e["flags"].split(", ")) - {""}
+            sup = need == config.TEAM_SALES_SUPPORT
+            normal = not (flags - {engine.FLAG_AR})
+            key = (c["period_ym"], 0 if sup and normal else 1 if sup else 2, e["group_id"] or "", need)
             buckets[key].append(c)
-        for (period, order, gid, need), claims in sorted(buckets.items()):
+            legacy.add((c["period_ym"], 0 if sup and not flags else 1 if sup else 2, e["group_id"] or "", need))
+
+        def open_of(key):
+            b_ = "|".join(map(str, key))
+            return next((w for w in self.s.open_works() if w["kind"] == WorkKind.승인 and w["decision"] is None
+                         and json.loads(w["detail"]).get("묶음") == b_), None)
+
+        # 번호 유지(12/07 사용자 결정): 예전 규칙이면 새로 만들었을 묶음이 이제 비었고, 같은 귀속월에 그 자리를 대신하는 새 묶음도
+        # 없으면 그 번호를 건너뛴다(예: 6월 예외 묶음 AP-0002 빈 번호, G-01은 AP-0003 그대로). 번호는 화면에서 쓰지 않는다.
+        made_new = {k for k in buckets if open_of(k) is None}
+        made_old = {k for k in legacy if open_of(k) is None}
+        extra = defaultdict(int)
+        for k in made_new - made_old:
+            extra[k[0]] += 1
+        for key in sorted(set(buckets) | made_old):
+            if key not in buckets:
+                if extra[key[0]]:
+                    extra[key[0]] -= 1
+                else:
+                    self.s.skip_id("AP")
+                continue
+            period, order, gid, need = key
+            claims = buckets[key]
             bucket = f"{period}|{order}|{gid}|{need}"
-            open_same = next((w for w in self.s.open_works() if w["kind"] == WorkKind.승인 and w["decision"] is None
-                              and json.loads(w["detail"]).get("묶음") == bucket), None)
+            open_same = open_of(key)
             if open_same:
                 # 보완(G8 C안): 아직 결정 전인 같은 묶음 결재가 있으면 새 작업 대신 그 결재에 다시 넣는다.
                 # 영업임원 결재가 한 번 더 생기지 않고, 지급 회차를 놓칠 위험을 줄인다.
@@ -1955,7 +2237,7 @@ class Processor:
             if w["decision"] is not None:
                 continue
             plan_mode = w["kind"] == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK  # 회수 계획 카드 (11/27)
-            if w["kind"] != WorkKind.채권협의 and not plan_mode:
+            if (w["kind"] != WorkKind.채권협의 and not plan_mode) or is_hold_check(w):
                 continue
             raw = self._plan_cards(w["work_id"]) if plan_mode else self._ar_cards(w["work_id"])
             dl = self._plan_deadlines()  # 11/30 회수 계획 초안 기한 (회차 마감 6개, [가정] G54)
@@ -2179,7 +2461,27 @@ class Processor:
         return signals.collect(claims, facts.get("groups", []), facts.get("deposits", []), hist, open_works,
                                dict(counts), self.today.isoformat(), work_id,
                                recon=arcard.recon_by_agency(self.ds.receivables, self.deposits),
-                               card_ref=self._card_ref(claims))
+                               card_ref=self._card_ref(claims), rule_facts=self._rule_facts(claims))
+
+    def _rule_facts(self, claims: list[dict]) -> dict:
+        """12/07 채택한 규칙 묶음의 신호 → 결재 화면 부서 신호(내부통제 칸)의 사실 줄. 채택 사건이 없으면 빈 값(예전과 같음).
+        {대리점: [(문장, 눈에 띔)]} — 눈에 띔 = 묶음 기준 의심 후보."""
+        if not self.rule_set or not claims:
+            return {}
+        from . import rules_spec
+        period = max(c["period"] for c in claims)
+        if period not in rules_spec.TEST_MONTHS:
+            return {}
+        res = rules_spec.run(self.rule_set, period)
+        names = {r["id"]: r["name"] for r in self.rule_set["rules"]}
+        out = {}
+        for aid in sorted(res["on"]):  # 판단 단위(그룹이면 구성원 전체)에 맞는 줄은 signals._ic가 고른다
+            on = [names[k] + ("(묶기)" if v[2] else "") for k, v in (res["on"].get(aid) or {}).items() if v[1]]
+            if on:
+                hit = aid in res["flagged"]
+                out[aid] = [(f"{aid} 규칙 묶음 {self.rule_set['version']} 신호 {len(on)}개: {', '.join(on)}"
+                             + (" → 의심 후보 (정황, 부정 판단 아님)" if hit else ""), hit)]
+        return out
 
     def _refresh_signals(self) -> None:
         """11/27 AI 부서 신호 종합: 결정 전 결재마다 부서 칸을 다시 모으고, 칸이 바뀌었을 때만 다시 판단해 저장한다.
@@ -2289,7 +2591,8 @@ class Processor:
         if dis and exec_groups:
             checks.append(f"소명 불인정 {', '.join(sorted(dis))} — 정보변경 건은 반려 또는 '{config.DIRECT_CHECK}' 조건부 승인만 가능 (G40)")
         if ar_detail:
-            checks.append(f"90일 초과 연체 {ar_detail['over_amount']:,}원 → 채권 협의가 끝나야 지급")
+            checks.append(f"장기 연체(90일 초과) {ar_detail['over_amount']:,}원 → 참고 신호 (연체는 이체 때 30일 초과분 자동 보류)"
+                          if not config.AR_OFFSET_FLOW else f"90일 초과 연체 {ar_detail['over_amount']:,}원 → 채권 협의가 끝나야 지급")
         risk = []
         if past:
             risk.append("과거 권한 미달 이력")
@@ -2555,10 +2858,10 @@ class Processor:
             for me, other in ((nm.a, nm.b), (nm.b, nm.a)):
                 if me in rows:
                     rows[me].setdefault("관계 후보", []).append(dict(pair, **{"상대 대리점": other}))
-            me = nm.a if nm.a in rows else nm.b
-            cands.append({"유형": "관계 위험", "대리점": me,
-                          "근거": f"{nm.b if me == nm.a else nm.a}와 {'·'.join(nm.matched)}만 같음(그룹 아님), "
-                                  f"합산 200만원 초과 {len(over)}개월"})
+            for me in (x for x in (nm.a, nm.b) if x in rows):  # 12/07: 두 곳이 한 결재에 있으면 둘 다 (정상 묶음이 커져 함께 들어옴)
+                cands.append({"유형": "관계 위험", "대리점": me,
+                              "근거": f"{nm.b if me == nm.a else nm.a}와 {'·'.join(nm.matched)}만 같음(그룹 아님), "
+                                      f"합산 200만원 초과 {len(over)}개월"})
         # 근처 신호 거르기 (11/23): 시점 '근접'과 규모는 혼자면 후보로 올리지 않는다(수치는 AI에 그대로 간다)
         # - 근접: 관계 후보·지난 회차 반려·마스터 변경 또는 강한 규모(NEAR_AR_LARGE배 이상, 회수율 기준 미만)와 겹칠 때만
         # - 규모: 시점(초과·근접 후보)·관계·반려·마스터 변경과 겹치거나 NEAR_AR_LARGE배 이상일 때만
@@ -2610,10 +2913,15 @@ class Processor:
             kinds = set()
             for w in works:
                 k = WorkKind(w["kind"])
+                if k == WorkKind.채권협의 and is_hold_check(w):
+                    continue  # 12/07 B+: 보류 확인은 지급을 막지 않는다 (보류는 이체 때 자동)
                 if k == WorkKind.소명요청 and self.s.detail(w["work_id"]).get("조건"):
                     k = WorkKind.조건이행  # 11/30 조건 '소명 회신 제출'의 소명 → 조건이행대기
                 if k == WorkKind.에스컬레이션 and w["parent_work_id"]:
-                    k = WorkKind(self.s.work(w["parent_work_id"])["kind"])
+                    parent = self.s.work(w["parent_work_id"])
+                    if parent["kind"] == WorkKind.채권협의 and is_hold_check(parent):
+                        continue  # 보류 확인 기한경과도 지급을 막지 않는다
+                    k = WorkKind(parent["kind"])
                 kinds.add(k)
             names = ", ".join(w["work_id"] for w in works)
             if st in PAID:

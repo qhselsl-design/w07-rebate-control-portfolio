@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/33d959b8-f706-4d98-b330-c423c5c3e5c2
 | 부서 신호 결합 | 채권·마스터·영업·회계 신호를 대리점 단위로 모아 AI가 종합. 결재 화면에 "다른 부서만 아는 사실" 표시 |
 | 업무 흐름 | 결재(전결·임원·그룹 상신), 채권 검토, 소명 요청·회신, 사후검토, 지급·은행 회신. 상태는 사건 목록으로 계산하고 이력은 수정·삭제 불가(SQLite 트리거) |
 | AI 초안 | 결재 브리핑, 소명 요청서 PDF, 사후검토 보고서, 채권 브리핑, 정책 메모 (Gemini) |
-| 정책 화면 | 새 지급 기준 선택지 비교, What-If, 민감도, 목표 역산, 이번 달 효과 |
+| 정책 화면 | 채널 진단, AI가 조합한 지급 기준 후보 비교, 선택지 비교, What-If, 시나리오 분석(목표 역산), AI에게 묻기 |
 | 규칙 백테스트 | 지난 기간으로 기준값을 정하고 다음 달에 적용해 검증 |
 
 ## 규칙 백테스트
@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/33d959b8-f706-4d98-b330-c423c5c3e5c2
 
 ## 기술 스택
 
-Python · Flask · Streamlit · SQLite · Google Gemini (google-genai) · PyMuPDF
+Python · Flask · SQLite · Google Gemini (google-genai) · PyMuPDF
 
 ## 실행
 
@@ -71,7 +71,6 @@ $env:PYTHONUTF8='1'; python -m web.server        # http://127.0.0.1:8507
 |---|---|
 | `w07/` | 규칙 엔진, 사건 처리, 상태 저장, AI, 정책 계산 |
 | `web/` | Flask 화면 |
-| `app.py` | 이전 Streamlit 화면 |
 | `tools/` | 백테스트, 정책 계산, 화면 점검 |
 | `data/` | 원본 CSV(가상 데이터), 모의 입력, 7~12월 가정 데이터 |
 

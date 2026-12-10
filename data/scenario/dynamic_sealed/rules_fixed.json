@@ -1,0 +1,239 @@
+{
+ "policy": "C 이익 연동 55.7%",
+ "spec_key": "a30681f492972284",
+ "fixed_at": "2026-12-07T21:03:41",
+ "answer_sha256": "72c4ded18db7ee8062375b9725296512319aa4105b173ff41b52c726b1d20527",
+ "rules": [
+  {
+   "hole": "M2",
+   "pick": "1순위",
+   "rule": {
+    "id": "C001",
+    "name": "분기 성장",
+    "unit": "agency",
+    "all": [
+     {
+      "value": [
+       "div",
+       [
+        "mat",
+        "sales",
+        "Q2"
+       ],
+       [
+        "mat",
+        "sales",
+        "Q1"
+       ]
+      ],
+      "cmp": ">",
+      "threshold": {
+       "dist": "p95"
+      }
+     }
+    ],
+    "for": [
+     "M2"
+    ]
+   },
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 상위 5% 선 넘음"
+  },
+  {
+   "hole": "M2",
+   "pick": "잘못 0곳",
+   "rule": {
+    "id": "C013",
+    "name": "4월÷3월",
+    "unit": "agency",
+    "all": [
+     {
+      "value": [
+       "div",
+       [
+        "mat",
+        "sales",
+        "2026-04"
+       ],
+       [
+        "mat",
+        "sales",
+        "2026-03"
+       ]
+      ],
+      "cmp": ">",
+      "threshold": {
+       "fixed": 1.5
+      }
+     }
+    ],
+    "for": [
+     "M2"
+    ]
+   },
+   "say": "대리점마다 4월 매출 ÷ 3월 매출이 1.5 넘음"
+  },
+  {
+   "hole": "M3",
+   "pick": "1순위",
+   "rule": {
+    "id": "C001",
+    "name": "분기 성장",
+    "unit": "agency",
+    "all": [
+     {
+      "value": [
+       "div",
+       [
+        "mat",
+        "sales",
+        "Q2"
+       ],
+       [
+        "mat",
+        "sales",
+        "Q1"
+       ]
+      ],
+      "cmp": ">",
+      "threshold": {
+       "dist": "p95"
+      }
+     }
+    ],
+    "for": [
+     "M3"
+    ]
+   },
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 상위 5% 선 넘음"
+  },
+  {
+   "hole": "M3",
+   "pick": "잘못 0곳",
+   "rule": {
+    "id": "C005",
+    "name": "분기 성장",
+    "unit": "agency",
+    "all": [
+     {
+      "value": [
+       "div",
+       [
+        "mat",
+        "sales",
+        "Q2"
+       ],
+       [
+        "mat",
+        "sales",
+        "Q1"
+       ]
+      ],
+      "cmp": ">",
+      "threshold": {
+       "fixed": 1.3
+      }
+     }
+    ],
+    "for": [
+     "M3"
+    ]
+   },
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 1.3 넘음"
+  },
+  {
+   "hole": "M4",
+   "pick": "1순위",
+   "rule": {
+    "id": "C016",
+    "name": "1분기 실적 없음",
+    "unit": "agency",
+    "all": [
+     {
+      "value": [
+       "mat",
+       "sales",
+       "Q1"
+      ],
+      "cmp": "<=",
+      "threshold": {
+       "fixed": 0
+      }
+     }
+    ],
+    "for": [
+     "M4"
+    ]
+   },
+   "say": "대리점마다 1분기 매출 없음"
+  },
+  {
+   "hole": "M7",
+   "pick": "1순위",
+   "rule": {
+    "id": "C001",
+    "name": "분기 성장",
+    "unit": "agency",
+    "all": [
+     {
+      "value": [
+       "div",
+       [
+        "mat",
+        "sales",
+        "Q2"
+       ],
+       [
+        "mat",
+        "sales",
+        "Q1"
+       ]
+      ],
+      "cmp": ">",
+      "threshold": {
+       "dist": "p95"
+      }
+     }
+    ],
+    "for": [
+     "M7"
+    ]
+   },
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 상위 5% 선 넘음"
+  },
+  {
+   "hole": "M7",
+   "pick": "잘못 0곳",
+   "rule": {
+    "id": "C005",
+    "name": "분기 성장",
+    "unit": "agency",
+    "all": [
+     {
+      "value": [
+       "div",
+       [
+        "mat",
+        "sales",
+        "Q2"
+       ],
+       [
+        "mat",
+        "sales",
+        "Q1"
+       ]
+      ],
+      "cmp": ">",
+      "threshold": {
+       "fixed": 1.3
+      }
+     }
+    ],
+    "for": [
+     "M7"
+    ]
+   },
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 1.3 넘음"
+  }
+ ],
+ "note": "1~6월 실제 데이터로 고른 규칙. 분포 문턱은 시험 데이터 자체로 다시 긋고, 고정 문턱은 그대로."
+}

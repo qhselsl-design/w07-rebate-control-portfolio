@@ -245,9 +245,9 @@ def run_line(d: dict, today: date) -> str:
         return ""
     start, cutoff = date.fromisoformat(d["지급 회차"]), d["회차 마감"]
     if today > date.fromisoformat(cutoff):
-        return (f"{start.month}월 지급 회차 마감({_md(cutoff)})이 지났습니다 — 회신·검토가 끝나면 다음 회차에 지급됩니다 (G43)")
+        return (f"{start.month}월 지급 회차 마감({_md(cutoff)})이 지났습니다 — 회신·검토가 끝나면 다음 회차에 지급됩니다")
     return (f"기한까지 회신·검토가 끝나면 **{start.month}월 지급 회차** ({_md(d['지급 회차'])})에 지급 · "
-            f"회차 마감 {_md(cutoff)}, 넘기면 다음 회차 (G43)")
+            f"회차 마감 {_md(cutoff)}, 넘기면 다음 회차")
 
 
 def due_chip(due: str | None, today: date, is_open: bool = True) -> str:
@@ -373,13 +373,15 @@ def short_title(w, names: dict | None = None) -> str:
     if kind == WorkKind.소명요청:
         state = "회신 검토" if replied(d) else "회신 대기"
         return f"{who} 소명 {state}".strip()
+    if kind == WorkKind.사후검토 and d.get("type") == "규칙신호":
+        return f"{who} 규칙 신호 확인".strip()
     if kind == WorkKind.사후검토:
         return f"{grp(d.get('group')) or '지급분'} 사후검토{cnt}".strip()
     if kind == WorkKind.조건이행:
         c = (w["condition"] or "").replace("채권관리팀 ", "")
         return f"조건 확인: {c if len(c) <= 14 else c[:13].rstrip() + '…'}"
     if kind == WorkKind.채권협의:
-        return f"{mon}채권 검토{cnt}".strip()
+        return f"{mon}{'연체 보류 확인' if d.get('유형') == '보류확인' else '채권 검토'}{cnt}".strip()
     return f"기한 경과 처리: {who}".strip() if d.get("type") != "관계해소" else f"{who} 관계 해소 확인".strip()
 
 
@@ -413,7 +415,7 @@ def todo(w) -> str:
     if kind == WorkKind.소명요청:
         return "인정할지 결정" if replied(d) else "회신 기다림 · 기한 관리"
     if kind == WorkKind.채권협의:
-        return "상계 후 지급할지 결정"
+        return "이번 달 보류 대상 확인" if d.get("유형") == "보류확인" else "채권 검토 (상계 흐름 꺼짐)"
     if kind == WorkKind.조건이행:
         return "조건 이행 확인"
     if kind == WorkKind.사후검토 and d.get("type") == "권한미달":
@@ -421,6 +423,8 @@ def todo(w) -> str:
                 "결정": "사후 승인 / 회수 협의 / 추가 확인 결정"}.get(d.get("단계"), "사후검토")
     if kind == WorkKind.사후검토 and d.get("type") == "회수협의":
         return "회수 협의 결과 기록"
+    if kind == WorkKind.사후검토 and d.get("type") == "규칙신호":
+        return f"새 규칙 묶음({d.get('rule_set', '')})으로 걸린 정황 확인"
     if kind == WorkKind.사후검토:
         return "지급 완료 건 재판정 변화 확인"
     if d.get("type") == "관계해소":
@@ -461,10 +465,13 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
                     "관계가 끊겼다는 주장이면 '관계 해소 상신'으로 영업임원 확인을 받습니다.")
         return (f"{who}의 {typ} 회신을 인정할까요?",
                 "추가자료 요청은 새 기한으로 소명을 다시 요청합니다. 인정·불인정에는 사유가 필요합니다.")
+    if kind == WorkKind.채권협의 and d.get("유형") == "보류확인":  # 12/07 B+ (상계 대신 30일 보류)
+        return ("이번 달 연체 보류 대상을 확인했나요?",
+                "약정일 지나 30일 넘게 연체한 곳은 그 달 장려금을 연체액 한도로 자동 보류하고, 완납되면 다음 정산에 지급합니다. "
+                "채권관리팀은 결정하지 않고 확인만 합니다. 기록이 틀리면 '기록 정정 요청'. 지급을 막지 않습니다.")
     if kind == WorkKind.채권협의:
-        return ("90일 초과 연체 대리점의 장려금을 상계 후 지급할까요?",
-                "상계 후 지급이면 대리점별 계산대로 연체 채권과 상계합니다. '건별로 다르게 처리'에서 보류로 고른 건은 재협의 작업이 생깁니다. "
-                "검토가 끝나야 지급예정이 됩니다.")
+        return ("채권 검토 (상계 흐름 · 2단계에서 삭제)",
+                "12/07 평가자 지적으로 상계는 걷어냈습니다. 연체는 이체 때 30일 보류로 처리합니다.")
     if kind == WorkKind.조건이행:
         return (f"조건 '{w['condition'] or ''}'이(가) 이행됐나요?",
                 "이행이면 조건이 풀립니다. 미이행에는 사유가 필요합니다.")
@@ -486,6 +493,10 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
     if kind == WorkKind.사후검토 and d.get("type") == "회수협의":
         return (f"{d.get('group') or ''} 지급분 {n}건 {man(amt)}의 회수 협의 결과를 기록할까요?".strip(),
                 "회수 방법(다음 장려금 차감, 반환 요청 등)과 금액을 사유에 적습니다. 원본에 회수 절차가 없어 교육용 가정입니다.")
+    if kind == WorkKind.사후검토 and d.get("type") == "규칙신호":
+        sig = ", ".join(x["규칙"] for x in d.get("signals", []))
+        return (f"{d.get('agency', '')}가 {d.get('rule_set', '')} 규칙으로 의심 후보가 됐습니다 ({sig}). 확인했나요?",
+                "정황이지 부정 판단이 아닙니다. 소명이 필요하면 사유에 적고, 문제가 없으면 그 이유를 적습니다 — 다음 규칙 검증의 정답으로 쓰입니다.")
     if kind == WorkKind.사후검토:
         return ("이미 지급한 건의 판정이 바뀌었습니다. 확인했나요?", "확인하면 작업이 닫힙니다. 회수 등 후속 조치는 사유에 적습니다.")
     if d.get("type") == "관계해소":
@@ -515,7 +526,7 @@ STATUS_COLOR = {"승인대기": "blu", "소명대기": "yel", "채권협의대�
                 "사후검토필요": "yel", "사후승인완료": "grn", "회수협의중": "yel", "회수협의완료": "gry"}
 
 STATUS_WHY = {"승인대기": "결재를 기다리는 중입니다", "소명대기": "대리점 소명을 기다리는 중이라 지급이 막혀 있습니다",
-              "채권협의대기": "90일 초과 연체 채권 검토가 끝나야 지급예정이 됩니다",
+              "채권협의대기": "채권 검토가 끝나야 지급예정이 됩니다 (상계 흐름, 12/07부터 생기지 않음)",
               "조건이행대기": "조건부 승인의 조건이 이행되어야 지급됩니다", "지급예정": "승인이 끝나 은행 이체를 기다립니다",
               "지급완료": "지급이 끝났습니다", "지급실패": "은행 이체가 실패해 다시 처리해야 합니다", "반려": "반려되어 지급하지 않습니다",
               "사후검토필요": "이미 지급됐지만 현재 기준으로 결재 권한이 맞지 않아 사후검토 중입니다",
@@ -530,7 +541,7 @@ def status_chip(status: str) -> str:
 
 def page_head(crumb: str, title: str, right: str = "") -> str:
     """11/29 시연 영상 틀: 경로(작게) + 큰 제목 + 오른쪽 보조 (HTML 그대로)."""
-    return (f'<div class="v-crumb">{esc(crumb)}</div><div class="v-head"><div class="v-title">{esc(title)}</div>'
+    return ((f'<div class="v-crumb">{esc(crumb)}</div>' if crumb else "") + f'<div class="v-head"><div class="v-title">{esc(title)}</div>'
             f'<div class="v-right">{right}</div></div>')
 
 
@@ -806,7 +817,7 @@ def rule_situation(facts: dict) -> list[str]:
         out.append(f"다른 대리점 계좌로 입금한 정황 {len(facts['deposits'])}건")
     if "채권협의필요" in flags:
         ar = facts.get("ar") or {}
-        out.append(f"90일 초과 연체 채권 {man(ar['over_amount'])}" if ar.get("over_amount") else "90일 초과 연체 채권 있음")
+        out.append(f"장기 연체(90일 초과) 채권 {man(ar['over_amount'])}" if ar.get("over_amount") else "장기 연체(90일 초과) 채권 있음")
     dis = facts.get("disallowed") or []
     if dis:
         out.append(f"소명 불인정 {len(dis)}건 ({', '.join(x['rebate_id'] for x in dis)}) — 정보변경 건은 반려 또는 회사 직접 확인 조건부 승인만")
@@ -822,10 +833,10 @@ def rule_short(line: str) -> str:
     m = re.match(r"관련자 그룹 \S+ 합산 (\S+)", line)
     if m:
         return f"관련자 합산 {m.group(1)}"
-    for head, short in (("다른 대리점 계좌로 입금한 정황", "입금 정황"), ("90일 초과 연체 채권", "90일 초과 연체"),
+    for head, short in (("다른 대리점 계좌로 입금한 정황", "입금 정황"), ("장기 연체(90일 초과) 채권", "장기 연체"),
                         ("1~5월 같은 그룹 권한 미달", "1~5월 권한 미달 지급"), ("대리점 정보 변경 후 소명 전", "정보 변경 소명 전")):
         if line.startswith(head):
-            return short + line[len(head):] if head.startswith(("다른", "90일")) else short
+            return short + line[len(head):] if head.startswith(("다른", "장기")) else short
     m = re.match(r"소명 불인정 (\d+건)", line)
     return f"소명 불인정 {m.group(1)}" if m else line
 

@@ -18,3 +18,18 @@ data/ai_cache/
 
 # 소명 증빙 첨부 파일 보관함 (시연 중 올린 파일)
 data/attachments/
+
+# 2 규칙 검증 구멍·흔적 규칙 계산 저장 (확정 정책 조합식마다, 다시 계산 가능)
+data/hole_cache/
+
+# 화면 개발 모드 계산 저장 (W07_DEV=1, 다시 계산 가능)
+data/dev_cache/
+
+# 제출용 저장소 밖에 두는 작업 자료 (발표 PPT·시연 화면·원본 데이터 사본·작업 그림, Claude 작업 폴더)
+ppt/
+rawdata/
+시연화면(샘플_세로)/
+시연화면(원본_세로)/
+/13가지 케이스별 업무흐름.png
+/시각화용 브랜치.png
+.claude/worktrees/

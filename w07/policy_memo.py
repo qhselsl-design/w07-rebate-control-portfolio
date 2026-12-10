@@ -83,8 +83,12 @@ def pct(x: float, nd: int = 1, sign: bool = False) -> str:
 
 
 def man(won: float) -> str:
-    """원 → 'n,nnn만원' (1억 이상은 'n.nn억')."""
-    if abs(won) >= 1e8:
+    """원 → 'n,nnn만원' (1억 이상은 'n.nn억', 0은 '0원', 0이 아닌데 반올림하면 0만원인 금액은 '1만원 미만' — 12/09 '0원'·'0만원' 섞임)."""
+    if won == 0:
+        return "0원"
+    if round(won / 1e4) == 0:
+        return "1만원 미만"
+    if abs(round(won / 1e4)) >= 10_000:  # 반올림해서 1억이 되는 금액(99,999,979원)도 억으로
         return f"{won / 1e8:.2f}".rstrip("0").rstrip(".") + "억원"
     return f"{round(won / 1e4):,}만원"
 
@@ -158,12 +162,32 @@ def _numbers(obj: Any) -> Iterable[float]:
             yield v / 100 if m.group(2) in ("%", "%p") else v
 
 
+_N = r"\d[\d,]*(?:\.\d+)?"
+_MIX_EOK = re.compile(rf"({_N})\s*억\s*({_N})\s*만(?:\s*({_N}))?\s*원?")   # 4억 3,260만 원 / 4억 3,260만 1,825원
+_MIX_MAN = re.compile(rf"({_N})\s*만\s*(\d[\d,]*)\s*원")                    # 6,406만 1,825원
+_DEC_MAN = re.compile(r"(\d[\d,]*\.\d+)\s*만\s*원")                          # 1,807.89만원
+_BIG_WON = re.compile(r"(?<![\d,.만억])(\d{1,3}(?:,\d{3})+|\d{5,})\s*원")             # 99,999,979원 (1만원 이상만)
+
+
+def _f(x: str) -> float:
+    return float(x.replace(",", "")) if x else 0.0
+
+
+def one_unit(text: str) -> str:
+    """금액을 한 단위로 고쳐 쓴다 (12/07): '4억 3,260만 원' → '4.33억원', '6,406만 1,825원' → '6,406만원', '1,807.89만원' → '1,808만원', '99,999,979원' → '1억원'(1만원 이상).
+    화면 표기를 통일하고, 숫자 대조가 섞어 쓴 금액을 반쪽씩 읽어 오탐하는 것을 막는다."""
+    text = _MIX_EOK.sub(lambda m: man(_f(m.group(1)) * 1e8 + _f(m.group(2)) * 1e4 + _f(m.group(3))), text)
+    text = _MIX_MAN.sub(lambda m: man(_f(m.group(1)) * 1e4 + _f(m.group(2))), text)
+    text = _DEC_MAN.sub(lambda m: man(_f(m.group(1)) * 1e4), text)
+    return _BIG_WON.sub(lambda m: man(_f(m.group(1))) if _f(m.group(1)) >= 1e4 else m.group(0), text)
+
+
 def check_numbers(memo: dict, f: dict) -> dict:
     """메모의 숫자를 계산 결과(f)와 대조한다. 결과: checked(대조한 수), unknown(결과에 없는 숫자 글).
     표시 자릿수만큼의 반올림 차이는 같은 숫자로 본다. 연·월·분기 같은 날짜 숫자와 ①②③ 번호는 대조하지 않는다."""
     vals = [abs(v) for v in _numbers(f)]
     checked, unknown = 0, []
-    for line in (x for k in KEYS for x in memo.get(k, [])):
+    for line in (one_unit(x) for k in KEYS for x in memo.get(k, [])):  # 섞어 쓴 금액은 한 숫자로 읽음
         for m in _NUM.finditer(line):
             raw, unit = m.group(1), m.group(2) or ""
             tail = line[m.end(1):m.end(1) + 3].lstrip()

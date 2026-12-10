@@ -1,0 +1,149 @@
+{
+ "normal": 152,
+ "traps": 13,
+ "cases": 29,
+ "rows": [
+  {
+   "hole": "M2",
+   "pick": "1순위",
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 상위 5% 선 넘음",
+   "caught": 3,
+   "cases": 7,
+   "other": 2,
+   "traps": 6,
+   "wrong": 0,
+   "flagged": 11
+  },
+  {
+   "hole": "M2",
+   "pick": "잘못 0곳",
+   "say": "대리점마다 4월 매출 ÷ 3월 매출이 1.5 넘음",
+   "caught": 4,
+   "cases": 7,
+   "other": 1,
+   "traps": 2,
+   "wrong": 0,
+   "flagged": 7
+  },
+  {
+   "hole": "M3",
+   "pick": "1순위",
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 상위 5% 선 넘음",
+   "caught": 2,
+   "cases": 6,
+   "other": 3,
+   "traps": 6,
+   "wrong": 0,
+   "flagged": 11
+  },
+  {
+   "hole": "M3",
+   "pick": "잘못 0곳",
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 1.3 넘음",
+   "caught": 2,
+   "cases": 6,
+   "other": 2,
+   "traps": 4,
+   "wrong": 0,
+   "flagged": 8
+  },
+  {
+   "hole": "M4",
+   "pick": "1순위",
+   "say": "대리점마다 1분기 매출 없음",
+   "caught": 5,
+   "cases": 5,
+   "other": 0,
+   "traps": 2,
+   "wrong": 0,
+   "flagged": 7
+  },
+  {
+   "hole": "M7",
+   "pick": "1순위",
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 상위 5% 선 넘음",
+   "caught": 0,
+   "cases": 6,
+   "other": 5,
+   "traps": 6,
+   "wrong": 0,
+   "flagged": 11
+  },
+  {
+   "hole": "M7",
+   "pick": "잘못 0곳",
+   "say": "대리점마다 2분기 매출 ÷ 1분기 매출이 1.3 넘음",
+   "caught": 0,
+   "cases": 6,
+   "other": 4,
+   "traps": 4,
+   "wrong": 0,
+   "flagged": 8
+  },
+  {
+   "hole": "묶음",
+   "pick": "1순위",
+   "say": "1순위 규칙 4개 중 하나라도",
+   "by_kind": {
+    "A": [
+     3,
+     7
+    ],
+    "B": [
+     2,
+     6
+    ],
+    "C": [
+     5,
+     5
+    ],
+    "D": [
+     0,
+     5
+    ],
+    "E": [
+     0,
+     6
+    ]
+   },
+   "caught": 10,
+   "cases": 29,
+   "traps": 8,
+   "wrong": 0,
+   "flagged": 18
+  },
+  {
+   "hole": "묶음",
+   "pick": "잘못 0곳",
+   "say": "잘못 0곳 규칙 4개 중 하나라도",
+   "by_kind": {
+    "A": [
+     4,
+     7
+    ],
+    "B": [
+     2,
+     6
+    ],
+    "C": [
+     5,
+     5
+    ],
+    "D": [
+     0,
+     5
+    ],
+    "E": [
+     0,
+     6
+    ]
+   },
+   "caught": 11,
+   "cases": 29,
+   "traps": 6,
+   "wrong": 0,
+   "flagged": 17
+  }
+ ],
+ "scored_at": "2026-12-07T21:03:47"
+}

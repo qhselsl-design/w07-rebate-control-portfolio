@@ -8,17 +8,17 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
 from datetime import date
 from functools import wraps
 from urllib.parse import unquote
 
-import pandas  # noqa: F401  (app.py와 같은 의존성 — 표 만들기에 쓸 수 있게)
-from flask import Flask, Response, abort, redirect, render_template, request, session as fsession, url_for
+from flask import Flask, Response, abort, redirect, render_template, request, session as fsession
 from markupsafe import Markup
 
-from w07 import config, session, ui
-from w07.enums import ClaimStatus, EventType, WorkKind, WorkStatus
+from w07 import config, item_view, session, ui
+from w07.enums import ClaimStatus, EventType, WorkStatus
 from w07.workflow import add_bdays
 
 from . import inq as inqv, pages as pagesv, shell, state, stx
@@ -29,6 +29,27 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("W07_WEB_SECRET") or "w07-demo"  # 역할·장면 기억용 (서버를 다시 켜도 유지)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.globals.update(colw=shell.colw)
+
+# 12/10 연결 받기는 여러 스레드(threaded=True)로, 요청 처리는 한 번에 하나씩.
+# 한 줄 서버는 크롬이 미리 열어 두는 빈 연결(요청 없음)을 붙잡고 기다리느라 첫 화면이 멈췄다. 처리 순서는 예전과 같아 SQLite·Store를 동시에 쓰지 않는다.
+_one = threading.Lock()
+_wsgi = app.wsgi_app
+
+
+def _one_at_a_time(environ, start_response):
+    with _one:
+        return list(_wsgi(environ, start_response))
+
+
+app.wsgi_app = _one_at_a_time
+
+
+def _rule_text(rule):
+    from . import cycle
+    return cycle.rule_text(rule)
+
+
+app.jinja_env.filters.update(rule_text=_rule_text)
 app.jinja_env.filters.update(nm=lambda t: Markup(shell.nm(t)), md=shell.md, mdi=shell.mdi, esc=shell.esc, man=ui.man)
 app.register_blueprint(policy_bp)  # 경영진 화면 /policy (web/policy_view.py)
 
@@ -214,7 +235,8 @@ def _work_amount(s, wid: str) -> tuple[int, int]:
 
 def _ai_count(s, wid: str) -> int:
     pt = s.one("SELECT status, findings_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))
-    return len(json.loads(pt["findings_json"])) if pt and pt["status"] in ("AI", "저장한 답") else 0
+    # 12/10 건별 화면처럼 정산 지표·부정 진단 신호와 겹치는 점은 세지 않는다 (적재 화면과 같은 숫자)
+    return len(item_view.brief_points(json.loads(pt["findings_json"]))) if pt and pt["status"] in ("AI", "저장한 답") else 0
 
 
 def _dday(due, today: date) -> str:
@@ -478,7 +500,7 @@ for _p, _kind, _top in [("/inquiries", "list", "소명"), ("/inquiries/reply", "
     app.add_url_rule(_p, "inq_" + _kind, gate(lambda _kind=_kind, _top=_top: _inq_page(_kind, _top)), methods=["GET", "POST"])
 
 for _p, _kind, _top in [("/pay", "pay", "지급"), ("/history", "history", "이력"), ("/history/claims", "claims", "이력"),
-                        ("/history/rollforward", "rollforward", "이력"), ("/history/raw", "raw", "이력")]:
+                        ("/history/rollforward", "rollforward", "이력")]:  # 12/09 원천 데이터 화면 삭제
     app.add_url_rule(_p, "pg_" + _kind, gate(lambda _kind=_kind, _top=_top: _inq_page(_kind, _top, pagesv)),
                      methods=["GET", "POST"])
 
@@ -499,32 +521,76 @@ def _work_of(agency_ids) -> dict:
 @gate
 def diag():
     from . import cycle
-    m = cycle.month(cycle.REAL_LAST)
-    return page("diag.html", None, stage="1 부정 진단", m=m, overdue=cycle.overdue(),
-                work=_work_of({r["id"] for r in m["rows"] if r["n"] >= 2}))
+    rs = cycle.adopted()
+    m = cycle.month_rs(cycle.REAL_LAST, rs)
+    return page("diag.html", None, stage="1 부정 진단", m=m, rs=rs, overdue=cycle.overdue(), hh=cycle.hole_hits(),
+                work=_work_of({r["id"] for r in m["rows"] if r["hit"]}))
 
 
 @app.get("/rules")
 @gate
 def rules():
     from . import cycle
-    t = request.args.get("m") if request.args.get("m") in cycle.TEST_MONTHS else cycle.REAL_LAST
-    adopted = fsession.get("adopted")
-    return page("rules.html", None, stage="2 규칙 검증", m=cycle.month(t), months=cycle.TEST_MONTHS, adopted=adopted,
-                can_adopt=role() == config.TEAM_MASTER)
+    return page("rules.html", None, stage="2 규칙 검증", can_adopt=role() == config.TEAM_MASTER,
+                pc=cycle.confirmed_policy(), hv=cycle.hole_view())
 
 
-@app.post("/rules/adopt")
+@app.post("/rules/hole_adopt")
 @gate
-def rules_adopt():
+def rules_hole_adopt():
+    """동적 구조 5단계: 확정 정책의 구멍 하나에 흔적 규칙 후보 하나를 채택 (마스터관리담당)."""
     from . import cycle
-    t = request.form.get("m") if request.form.get("m") in cycle.TEST_MONTHS else cycle.REAL_LAST
     if role() != config.TEAM_MASTER:
-        fsession["flash"] = shell.flash_err("기준 채택은 마스터관리담당만 할 수 있습니다", "기준 채택")
-    else:
-        m = cycle.month(t)
-        fsession["adopted"] = {"line": round(m["line"], 2), "train": m["train"], "by": role(), "on": state.today().isoformat()}
-    return redirect(f"/rules?m={t}")
+        fsession["flash"] = shell.flash_err("흔적 규칙 채택은 마스터관리담당만 할 수 있습니다", "흔적 규칙 채택")
+        return redirect("/rules#holes")
+    try:
+        item = cycle.hole_item(request.form.get("hole", ""), int(request.form.get("i", "-1")))
+    except ValueError:
+        item = None
+    if item is None:
+        fsession["flash"] = shell.flash_err("채택할 후보를 찾지 못했습니다 (계산이 끝난 뒤 다시 눌러 주세요)", "흔적 규칙 채택")
+        return redirect("/rules#holes")
+    sc = item["score"]
+    submit(EventType.흔적규칙채택, {"item": json.dumps(item, ensure_ascii=False), "policy": cycle.hole_view()["policy"],
+                                 "summary": f"{item['hole_name']} — 넣은 조작 {sc['caught']}/{sc['n']} 잡음, "
+                                            f"실제 대리점 잘못 잡음 {len(sc['wrong'])}곳",
+                                 "by": role()},
+           "-", f"2 규칙 검증 흔적 규칙 채택 ({item['hole']})", head_word="채택됨")
+    return redirect("/rules#holes")
+
+
+@app.post("/rules/bundle_adopt")
+@gate
+def rules_bundle_adopt():
+    """12/09: AI(또는 코드)가 낸 규칙 묶음 하나를 통째로 채택 (마스터관리담당)."""
+    from . import cycle
+    if role() != config.TEAM_MASTER:
+        fsession["flash"] = shell.flash_err("규칙 묶음 채택은 마스터관리담당만 할 수 있습니다", "흔적 규칙 채택")
+        return redirect("/rules#bundles")
+    try:
+        got = cycle.bundle_items(int(request.form.get("i", "-1")))
+    except ValueError:
+        got = None
+    if not got or not got[1]:
+        fsession["flash"] = shell.flash_err("채택할 묶음을 찾지 못했습니다 (계산이 끝난 뒤 다시 눌러 주세요)", "흔적 규칙 채택")
+        return redirect("/rules#bundles")
+    b, items = got
+    summary = f"{b['name']}({b['kind']}{', AI 추천' if b['recommend'] else ''}) — 규칙 {len(items)}개, 실제 대리점 잘못 잡음 {len(b['wrong'])}곳"
+    submit(EventType.흔적규칙채택, {"items": json.dumps(items, ensure_ascii=False), "policy": cycle.hole_view()["policy"],
+                                 "bundle": f"{b['name']} ({b['kind']})", "summary": summary, "by": role()},
+           "-", f"2 규칙 검증 규칙 묶음 채택 ({b['kind']})", head_word="채택됨")
+    return redirect("/rules#bundles")
+
+
+@app.post("/rules/agent_retry")
+@gate
+def rules_agent_retry():
+    """AI 묶음 계산이 실패했을 때 다시 시작."""
+    from w07 import hole_rules as HR
+    from w07 import policy_spec as PS
+    from . import cycle
+    HR.ensure_agent(cycle.confirmed_policy().get("spec") or PS.SPEC_A, retry=True)
+    return redirect("/rules#bundles")
 
 
 @app.errorhandler(404)
@@ -532,11 +598,45 @@ def nf(_):
     return "찾을 수 없습니다. 주소를 확인해 주세요.", 404
 
 
+# 화면 개발 모드 (W07_DEV=1, 12/09) — web/devmode.py. 시연(시연시작.bat)은 이 값을 안 켜므로 그대로.
+from . import devmode  # noqa: E402
+
+DEV = devmode.DEV
+_DEV_JS = ("<script>(function(){var b=null;function t(){fetch('/__dev/boot',{cache:'no-store'}).then(function(r){return r.text()})"
+           ".then(function(v){if(b===null)b=v;else if(v!==b){location.reload();return}setTimeout(t,500)})"
+           ".catch(function(){setTimeout(t,500)})}t()})();</script>")
+
+if DEV:
+    import logging
+    app.config["TEMPLATES_AUTO_RELOAD"] = True
+    logging.getLogger("werkzeug").addFilter(lambda r: "/__dev/boot" not in r.getMessage())  # 0.5초마다 묻는 줄은 로그에서 숨김
+
+    @app.get("/__dev/boot")
+    def _dev_boot():
+        return Response(devmode.token, mimetype="text/plain")
+
+    @app.after_request
+    def _dev_inject(resp):
+        if resp.mimetype == "text/html" and not resp.direct_passthrough:
+            body = resp.get_data(as_text=True)
+            if "</body>" in body:
+                resp.set_data(body.replace("</body>", _DEV_JS + "</body>", 1))
+        return resp
+
+
 def main():
     port = int(os.environ.get("W07_PORT", "8507"))
-    state.store()
-    print(f"W07 화면: http://localhost:{port}", flush=True)
-    app.run(host="127.0.0.1", port=port, debug=False, threaded=False)
+    if not DEV:  # 개발 모드는 서버가 다른 스레드에서 돌아 DB 연결을 첫 요청 때 연다 (SQLite는 만든 스레드에서만 씀)
+        state.store()
+    print(f"W07 화면: http://localhost:{port}{' (개발 모드: 저장하면 자동 새로고침)' if DEV else ''}", flush=True)
+    if DEV:
+        if os.environ.get("WERKZEUG_RUN_MAIN") == "true":  # 다시 켜지는 쪽(실제 서버)에서만 화면 파일을 지켜봄
+            devmode.start_watch()
+        skip = [str(f) for f in devmode.screen_files()]
+        app.run(host="127.0.0.1", port=port, debug=False, threaded=True, use_reloader=True,
+                extra_files=devmode.restart_files(), exclude_patterns=skip)
+    else:
+        app.run(host="127.0.0.1", port=port, debug=False, threaded=True)
 
 
 if __name__ == "__main__":

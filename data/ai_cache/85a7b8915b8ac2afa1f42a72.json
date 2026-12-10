@@ -1,0 +1,54 @@
+{
+ "kind": "정책 질문",
+ "model": "Gemini gemini-3.5-flash-lite",
+ "prompt": "q8-20261207",
+ "answer": {
+  "question": "장려금 몫을 50%로 하면?",
+  "in_scope": true,
+  "answer": [
+   "장려금 몫을 50%로 설정하면 연 장려금은 3.61억원, 연 회사 이익은 3.58억원으로 예상됩니다.",
+   "현행 대비 연 절감액은 1.05억원이며, 장려금은 매출총이익의 50.2%를 차지합니다.",
+   "6월분 지급 예정액은 2,938만원이며 이 중 1,623만원이 보류됩니다.",
+   "보류는 지급 시점 이동."
+  ],
+  "insight": [],
+  "calls": [
+   {
+    "tool": "what_if",
+    "args": {
+     "share_pct": 50.0,
+     "hold_days": 90
+    },
+    "result": {
+     "label": "이익 연동 50%",
+     "base_rate": 0.0963,
+     "avg_rate": 0.09655589506100837,
+     "rebate_to_gp": 0.5015752038666629,
+     "company_share": 0.4984247961333371,
+     "annual_rebate": 360662399,
+     "annual_profit": 358397068,
+     "annual_saving": 105068373,
+     "june_before": 29375555,
+     "hold": 16228800,
+     "hold_count": 21,
+     "june_after": 13146756,
+     "조건": {
+      "share": 0.5,
+      "hold_days": 90,
+      "bonus_rate": 0.1,
+      "ch_gpm": 0.1926
+     }
+    }
+   }
+  ],
+  "check": {
+   "checked": 7,
+   "unknown": [],
+   "ok": true
+  },
+  "source": "Gemini",
+  "note": "",
+  "model": "Gemini gemini-3.5-flash-lite",
+  "prompt": "q8-20261207"
+ }
+}

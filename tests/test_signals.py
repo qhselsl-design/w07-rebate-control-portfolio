@@ -45,10 +45,12 @@ class TestCollect(unittest.TestCase):
         self.assertIn(("G-01", "채권관리팀"), co)
 
     def test_single_signal_has_no_task(self):
-        res = json.loads(latest(self.s, "AP-0002")["result_json"])
-        lone = [u for u in res if not u["tasks"]]
+        res = json.loads(latest(self.s, "AP-0001")["result_json"])  # 12/07 연체 단독 건은 정상 묶음으로
+        lone = [u for u in res if not u["tasks"]
+                and any("채권협의필요" in self.s.claim_eval(r["rebate_id"])["flags"]
+                        for r in self.s.q("SELECT rebate_id FROM claim WHERE agency_id=? AND period_ym='2026-06'", (u["unit"],)))]
         self.assertTrue(lone)
-        self.assertTrue(all(u["level"] == "주의" for u in lone))  # 채권 협의 대상은 바닥선 '주의'
+        self.assertTrue(all(u["level"] == "주의" for u in lone))  # 90일 초과 연체(신호) 단독은 바닥선 '주의'
 
     def test_original_cannot_be_changed(self):
         with self.assertRaises(Exception):

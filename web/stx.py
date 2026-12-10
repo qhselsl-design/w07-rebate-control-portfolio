@@ -147,7 +147,11 @@ class Block:
         """누르면 같은 화면으로 act=key를 보내고, 다시 그릴 때 이 단추만 True (st.button과 같다)."""
         cls = "st-btn" + (" pri" if pri else "") + (" wide" if wide else "") + (" ter" if ter else "")
         if disabled:
-            self.html(f'<button class="{cls}" disabled>{_e(label)}</button>')
+            if key and not url:  # 12/10 글 칸에 쓰는 중이면 Enter 없이도 눌리게(base.html이 풀어 줌) — 값은 서버가 다시 검사
+                self.html(f'<form class="st-inline" method="post" action="{self.p.action}"{" data-busy=1" if busy else ""}>'
+                          f'<input type="hidden" name="act" value="{_e(key)}"><button class="{cls}" disabled data-unlock>{_e(label)}</button></form>')
+            else:
+                self.html(f'<button class="{cls}" disabled>{_e(label)}</button>')
             return False
         if url:
             self.html(f'<a class="{cls}" href="{_e(url)}">{_e(label)}</a>')

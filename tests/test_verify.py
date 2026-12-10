@@ -168,7 +168,7 @@ class TestErrorInjection(unittest.TestCase):
         self.assertEqual(missed, [])
 
     def test_no_false_alarm_on_good_answers(self):
-        for wid in ("AP-0001", "AP-0002", "AP-0003"):
+        for wid in ("AP-0001", "AP-0003"):  # 12/07 AP-0002(예외 묶음)는 빈 번호
             r = row(wid)
             v = verify.verify("승인", json.loads(r["facts_json"]), json.loads(r["raw_json"]))
             self.assertEqual(v["verdict"], "통과", wid)

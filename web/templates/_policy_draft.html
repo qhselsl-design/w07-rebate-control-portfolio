@@ -1,16 +1,14 @@
-{% import "_st.html" as st %}{# 확정 알림·초안 칸 (policy.html과 fetch 응답이 함께 씀) #}
-{% if msg %}{{ st.alert(msg[1], "ok" if msg[0] == "ok" else "err") }}{% endif %}
+{% import "_st.html" as st %}{# 확정 결과 칸 (policy.html과 fetch 응답이 함께 씀). 12/10: 성공 알림은 아래 칸과 같은 말이라 뺌 · 사건 번호 뺌 · '표시 지우기' 뺌 #}
+{% if msg and msg[0] != "ok" %}{{ st.alert(msg[1], "err") }}{% endif %}
 {% if draft %}
-<div class="pv-draft"><b>확정 초안 — 다음 정산부터 적용 예정</b>
-  <table class="pv-kv" style="margin-top:6px;max-width:640px">
-    <tr><td>선택안</td><td>{{ draft.label }}</td></tr>
+<div class="pv-draft"><b>확정 · 다음 정산부터 적용</b>
+  <table class="pv-kv pv-kv-l" style="margin-top:6px;max-width:640px">
+    <tr><td style="width:150px">선택안</td><td>{{ draft.label }}</td></tr>
     <tr><td>AI 추천과 같은가</td><td>{{ "예 (추천 " ~ draft.recommended ~ ")" if draft.follows_ai else "아니요 (AI 추천 " ~ draft.recommended ~ ", 경영진이 다르게 선택)" }}</td></tr>
-    <tr><td>장려금 몫 · 보류 기준</td><td>{% if draft.policy.current %}현행(재량){% elif draft.policy.base_rate %}매출 정률 {{ pct(draft.policy.base_rate, 2) }}{% else %}{{ pct(draft.policy.share) }}{% endif %} · {{ "연체 시 모두" if draft.policy.hold_days == 0 else draft.policy.hold_days ~ "일 초과" }}</td></tr>
-    <tr><td>이유</td><td style="white-space:normal;text-align:left">{{ draft.reason }}</td></tr>
+    <tr><td>장려금 몫 · 보류 기준</td><td>{% if draft.policy.current %}현행(재량){% elif draft.policy.base_rate %}매출 정률 {{ pct(draft.policy.base_rate, 2) }}{% else %}{{ pct(draft.policy.share) }}{% endif %} · {{ "연체 시 모두" if draft.policy.hold_days == 0 else ("보류 없음" if draft.policy.hold_days >= 1000000 else draft.policy.hold_days ~ "일 초과") }}</td></tr>
+    <tr><td>이유</td><td>{{ draft.reason }}</td></tr>
     <tr><td>누가 · 언제</td><td>{{ draft.by }} · {{ draft.at }}</td></tr>
   </table>
-  <div class="pv-note">세션에만 저장한 초안입니다. 정책확정 사건(이력)은 팀원과 사건 구조를 맞춘 뒤 넣습니다.</div>
-  {% if can_confirm %}<form method="post" action="/policy/confirm" class="st-inline" data-ajax="confirm" style="margin-top:8px"><input type="hidden" name="act" value="clear">
-    {% for x in ["share", "bonus", "cap", "hold", "gpm", "resp"] %}<input type="hidden" name="{{ x }}" value="{{ k[x] }}">{% endfor %}<button class="st-btn">초안 지우기</button></form>{% endif %}
+  <div class="pv-note">{% if draft.event_id %}2 규칙 검증이 이 기준에서 통하는 수법과 감시 규칙을 계산합니다 (약 1분) · <a href="/rules">2 규칙 검증 열기</a>{% else %}세션에만 저장한 초안입니다.{% endif %}</div>
 </div>
 {% endif %}

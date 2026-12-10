@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from html import escape as _e
 
+from . import config
 from .ui import named, risk_chip, risk_chips, same_fact
 
 PASS, COND, HOLD, REJ = "통과", "건별 조건", "건별 보류", "반려"
@@ -18,7 +19,8 @@ def header_html(title: str, tiles: list[tuple[str, str, str]], crumb: str = "결
                 box: str = "결재 요약", note: str = "") -> str:
     """결재 화면 머리 (시연 영상 04·07): 경로 + 제목 + 단계(앞 단계 ✓, 마지막이 지금) + 요약 3칸."""
     parts = [f'<span class="on">✓ {_e(x)}</span><span class="ln"></span>' for x in steps[:-1]]
-    steps_h = f'<div class="w-steps">{"".join(parts)}<span class="cur">{len(steps)} {_e(steps[-1])}</span></div>'
+    steps_h = (f'<div class="w-steps">{"".join(parts)}<span class="cur">{len(steps)} {_e(steps[-1])}</span></div>'
+               if steps else "")
     th = "".join(f'<div class="w-tile"><div class="w-small">{_e(a)}</div><div class="w-tnum">{_e(str(b))}</div>'
                  f'<div class="w-small">{_e(str(x))}</div></div>' for a, b, x in tiles)
     return ((f'<div class="v-crumb">{_e(crumb)}</div>' if crumb else "")
@@ -115,9 +117,29 @@ BUNDLE = "__묶음__"
 LIST_COLS = [2.2, 3.4, 1.0]  # 12/02 건별 목록 줄: 대리점+금액 · AI 추천·위험·판정 · 버튼 (좁은 2단 탭에서도 겹치지 않게)
 
 
+# 12/09 사용자: AI 브리핑에서 '부정 진단 신호'(장려율 이탈·한도 근접·식별정보 일치·대납)나 '정산 지표'(장려율·장려금 후 이익·
+# ÷매출총이익·30일 초과 보류·주문÷실적)에 이미 나오는 내용은 뺀다 — 같은 사실을 두 칸에서 보지 않게.
+OVERLAP_KIND = {"관계 위험"}                                      # = 부정 진단 신호 '식별정보 일치'
+OVERLAP_WORDS = ("한도 바로 아래", "한도 근접", "장려율", "식별정보 2개", "식별정보 일치", "만 같음", "(그룹 아님)", "대납", "다른 대리점 계좌", "계좌에서", "연체 보류", "30일 초과",
+                 "보류 예정", "주문 ÷ 실적", "주문÷실적", "매출총이익", "장려금 후 이익")
+
+
+def overlaps_panels(text: str, kind: str | None = None) -> bool:
+    """이 문장(또는 AI 확인할 점 종류)이 부정 진단 신호·정산 지표 칸에 이미 나오는 내용인가."""
+    return (kind in OVERLAP_KIND) or any(w in (text or "") for w in OVERLAP_WORDS)
+
+
+def brief_points(points: list[dict]) -> list[dict]:
+    """AI 확인할 점 중 부정 진단 신호·정산 지표와 겹치지 않는 것만."""
+    return [x for x in points or [] if not overlaps_panels(f"{x.get('point', '')} {x.get('evidence', '')}", x.get("kind"))]
+
+
 def _check_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, flags_fn, won_fn) -> str:
     """한 건에서 확인할 것 (시스템 판정 → AI 확인할 점 → AI 처리 추천 → 부서 신호). 사실만 모아 보여 준다."""
     rows = []
+    if f and not brief_points([f]):                                # 겹치는 AI 확인할 점은 브리핑에서 뺌 (12/09)
+        f = None
+    dept = [(d, x) for d, x in dept or [] if not overlaps_panels(x)]
     fl = flags_fn(ev.get("flags") or "")
     rows.append(("시스템 판정", "w-blu", (fl or "표시 없음") + (f' · 필요 승인권자 {_e(ev.get("required_approver") or "-")}'
                                                               f' · 그룹 합산 {won_fn(ev.get("group_sum") or 0)}' if ev else "")))
@@ -126,7 +148,7 @@ def _check_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, flag
                      f'<div class="w-small">근거: {_e(f.get("evidence", ""))}</div>'
                      f'<div class="w-small">확인 필요: {_e(f.get("check", ""))}</div>'))
     else:
-        rows.append(("AI 확인할 점", "w-gry", '<span class="w-small">없음</span>'))
+        rows.append(("AI 확인할 점", "w-gry", '<span class="w-small">없음 (부정 진단 신호·정산 지표에 나온 내용은 그 칸에서 봄)</span>'))
     if item:
         st_word = {1: "확인 표시", 2: "건별 조건", 3: "건별 보류"}.get(item.get("stage"), "-")
         rows.append(("AI 처리 추천", "w-grn", f'<b>{st_word}</b>' + (f' — {_e(item["condition"])}' if item.get("condition") else "")
@@ -227,7 +249,7 @@ def _render_items(st, wid, lines, evals, names, finds, want2, want3, allow_cond,
             why = ""
             if need_why:
                 why = st.text_input("이 건 사유 (필수 — 이력에 남음)", value=whys.get(rid, ""), key=f"itwhy-{wid}-{rid}",
-                                    placeholder="예: 회수 계획 이미 받음 / 반려 사유 확인 필요")
+                                    placeholder="예: 대표자 확인 완료 / 반려 사유 확인 필요")
 
             def _save():
                 stt["sel"][rid] = pick
@@ -443,7 +465,7 @@ CLS = {"변경 사유 확인": ("grn", "일치", "인정"), "관계 해소 주�
        "불충분": ("red", "불일치·부족", "추가자료 요청")}
 
 
-def reply_panel(st, title: str, d: dict, ai_items: dict, display, crumb: str = "소명 › 소명 회신 › 회신 검토") -> None:
+def reply_panel(st, title: str, d: dict, ai_items: dict, display, crumb: str = "") -> None:  # 12/10 경로·단계 줄 뺌
     """소명 회신 확인 (시연 영상 11): 회신 요약 3칸 → 질문별 대조 표(질문·증빙·AI 대조·AI 추천)."""
     qs = d.get("questions") or []
     reps = d.get("replies") or []
@@ -456,7 +478,7 @@ def reply_panel(st, title: str, d: dict, ai_items: dict, display, crumb: str = "
         ("회신", (last.get("date") or "-")[5:] or "아직 없음",
          ("기한 후 회신" if last.get("late") else "기한 안에 회신") + f" · 증빙 {n_files}건" if reps else "회신 기다리는 중"),
         ("AI 대조 · 일치", f"{ok}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c == "변경 사유 확인") or "-"),
-        ("AI 대조 · 불일치·부족", f"{bad}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c != "변경 사유 확인") or "-")], crumb=crumb).replace(
+        ("AI 대조 · 불일치·부족", f"{bad}개", ", ".join(q["id"] for q, c in zip(qs, cls) if c != "변경 사유 확인") or "-")], crumb=crumb, steps=()).replace(
         "<b>결재 요약</b>", "<b>회신 요약</b>").replace(
         '<span class="cur">3 결재</span>', '<span class="cur">3 회신 확인</span>'), unsafe_allow_html=True)
     rows = ""
@@ -467,7 +489,7 @@ def reply_panel(st, title: str, d: dict, ai_items: dict, display, crumb: str = "
                  f'<td class="w-small">{_e(", ".join(display(f) for f in q["files"]) or "없음")}</td>'
                  f'<td><span class="w-{col}" style="background:none;font-weight:700">● {_e(word)}</span><div class="w-small">{_e(note)}</div></td>'
                  f'<td><span class="w-chip w-{col}">{_e(rec)}</span></td></tr>')
-    st.markdown('<div class="w-card"><div class="w-card-hd"><b>질문별 대조</b> <span class="w-small">AI가 회신 증빙을 질문에 배정하고 원본과 대조 · 불일치는 부정 판단이 아님 (M6)</span></div>'
+    st.markdown('<div class="w-card"><div class="w-card-hd"><b>질문별 대조</b> <span class="w-small">AI가 회신 증빙을 질문에 배정하고 원본과 대조 · 불일치는 부정 판단이 아님</span></div>'
                 f'<table class="g-tbl"><tr><th>질문</th><th>증빙</th><th>AI 대조</th><th>AI 추천</th></tr>{rows}</table></div>',
                 unsafe_allow_html=True)
 
@@ -520,14 +542,19 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
     done = [c for c in pay if c["status"] == "지급완료"]
     fail = [c for c in pay if c["status"] == "지급실패"]
     out = [c for c in cl if c not in pay and c["status"] != "반려"]
-    # 12/01 송금액 = payment 테이블의 실제 송금액(지급완료·실패), 지급예정은 장려금 − 채권 검토에서 정한 상계액
+    # 12/01 송금액 = payment 테이블의 실제 송금액(지급완료·실패). 12/07 B+: 지급예정은 장려금 − 30일 연체 보류 + 완납 해제
     proc = getattr(s, "processor", None)
-    sent = {}
+    sent, _hp = {}, None
     for c in pay:
         p_ = (s.one("SELECT amount FROM payment WHERE rebate_id=? ORDER BY payment_id DESC LIMIT 1", (c["rebate_id"],))
               if c["status"] != "지급예정" else None)
-        sent[c["rebate_id"]] = (int(p_["amount"]) if p_ else
-                                int(c["amount"] or 0) - (proc._offset_of(c["rebate_id"]) if proc else 0))
+        if p_:
+            sent[c["rebate_id"]] = int(p_["amount"])
+        else:
+            if proc and _hp is None:
+                _hp = proc.hold_plan(period)
+            h_ = proc.hold_of(c["rebate_id"], _hp) if proc else (0, 0, "")
+            sent[c["rebate_id"]] = int(c["amount"] or 0) - h_[0] + h_[1]
 
     def _sent(xs) -> int:
         return sum(sent[c["rebate_id"]] for c in xs)
@@ -536,35 +563,41 @@ def pay_panel(st, s, names: dict, period: str = "2026-06") -> None:
         return sum(int(c["amount"] or 0) for c in xs) - _sent(xs)
 
     def _money(xs) -> str:
-        return f"송금 {_sent(xs):,}원" + (f" · 상계 {_off(xs):,}원" if _off(xs) else "")
+        return f"송금 {_sent(xs):,}원" + (f" · 보류 {_off(xs):,}원" if _off(xs) > 0 else f" · 보류 해제 {-_off(xs):,}원" if _off(xs) else "")
     tiles = [("결재 승인 · 이체 대상", f"{len(pay)}건", f"장려금 {_won(pay)} · " + _money(pay)),
              ("지급완료", f"{len(done)}건", _money(done) if done else "-"),
              ("지급실패", f"{len(fail)}건", _won(fail) if fail else "-"),
              ("회차 제외", f"{len(out)}건", _won(out) + " · 확인 끝나면 다음 회차")]
     body = "".join(f'<div class="w-tile"><div class="w-small">{a}</div><div class="w-tnum">{b}</div><div class="w-small">{x}</div></div>'
                    for a, b, x in tiles)
-    st.markdown('<div class="v-crumb">지급 › 이체 결과</div><div class="w-head"><div class="w-title">지급 회차 이체 결과</div></div>'
+    st.markdown('<div class="w-head"><div class="w-title">지급 회차 이체 결과</div></div>'  # 12/09 경로는 위쪽 메뉴와 겹쳐 뺌
                 f'<div class="w-card"><div class="w-card-hd"><b>지급 회차 요약</b></div><div class="w-tiles">{body}</div></div>',
                 unsafe_allow_html=True)
     cnt = {k: sum(1 for c in cl if c["status"] in sts) for k, sts in PAY_STEPS}
     steps = "".join(f'<div class="p-step{" on" if cnt[k] else ""}"><div class="p-dot">{"✓" if cnt[k] else i + 1}</div>'
                     f'<div><b>{k}</b></div><div class="w-small">{cnt[k]}건</div></div>' for i, (k, _) in enumerate(PAY_STEPS))
-    st.markdown('<div class="w-card"><div class="w-card-hd"><b>진행 단계</b> <span class="w-small">승인 → 조건 확인 → 지급예정 → 송금 → 완료</span></div>'
-                f'<div class="p-steps">{steps}</div></div>', unsafe_allow_html=True)
+    st.markdown('<div class="w-card"><details><summary><b>진행 단계</b> <span class="w-small">'  # 12/09 요약 칸과 겹쳐 접어 둠
+                + " → ".join(f"{k} {cnt[k]}" for k, _ in PAY_STEPS) + ' ▸</span></summary>'
+                f'<div class="p-steps" style="margin-top:10px">{steps}</div></details></div>', unsafe_allow_html=True)
     if pay:
         def chip(stt):
             col = "grn" if stt == "지급완료" else "red" if stt == "지급실패" else "blu"
             return f'<span class="w-chip w-{col}">{_e(stt)}</span>'
-        rows = "".join(f'<tr><td>{_e(names.get(c["agency_id"], c["agency_id"]))} '
-                       f'<span class="w-small">{c["agency_id"].replace("-", "‑")}</span></td>'  # ‑: 번호가 상호로 다시 바뀌지 않게
-                       f'<td style="text-align:right">{int(c["amount"] or 0):,}</td>'
-                       f'<td style="text-align:right">{(int(c["amount"] or 0) - sent[c["rebate_id"]]):,}</td>'
-                       f'<td style="text-align:right"><b>{sent[c["rebate_id"]]:,}</b></td><td>{chip(c["status"])}</td></tr>' for c in pay)
-        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>이체 목록</b> <span class="w-small">{len(pay)}건 · '
-                    f'송금 = 장려금 − 상계(채권 검토에서 정한 연체 채권 상계) · 원</span></div>'
-                    f'<table class="g-tbl"><tr><th>대리점</th><th style="text-align:right">장려금</th><th style="text-align:right">상계</th>'
-                    f'<th style="text-align:right">송금</th><th>상태</th></tr>{rows}</table></div>',
-                    unsafe_allow_html=True)
+        def rows(xs):
+            return "".join(f'<tr><td>{_e(names.get(c["agency_id"], c["agency_id"]))} '
+                           f'<span class="w-small">{c["agency_id"].replace("-", "‑")}</span></td>'  # ‑: 번호가 상호로 다시 바뀌지 않게
+                           f'<td style="text-align:right">{int(c["amount"] or 0):,}</td>'
+                           f'<td style="text-align:right">{(int(c["amount"] or 0) - sent[c["rebate_id"]]):,}</td>'
+                           f'<td style="text-align:right"><b>{sent[c["rebate_id"]]:,}</b></td><td>{chip(c["status"])}</td></tr>' for c in xs)
+        head = ('<tr><th>대리점</th><th style="text-align:right">장려금</th><th style="text-align:right">보류(−)·해제(+)</th>'
+                '<th style="text-align:right">송금</th><th>상태</th></tr>')
+        todo = [c for c in pay if c["status"] != "지급완료"]  # 12/09 회신을 넣을 건만 펼치고, 끝난 지급완료는 접음
+        st.markdown(f'<div class="w-card"><div class="w-card-hd"><b>이체 목록</b> <span class="w-small">{len(pay)}건 · 원 · '
+                    f'보류 = {config.HOLD_DAYS}일 초과 연체분</span></div>'
+                    + (f'<table class="g-tbl">{head}{rows(todo)}</table>' if todo else "")
+                    + (f'<details style="margin-top:8px"><summary><b>지급완료 {len(done)}건</b> <span class="w-small">{_money(done)} · 펼쳐서 보기 ▸</span>'
+                       f'</summary><table class="g-tbl">{head}{rows(done)}</table></details>' if done else "")
+                    + '</div>', unsafe_allow_html=True)
     if out:
         by = {}
         for c in out:
