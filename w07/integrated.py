@@ -14,7 +14,7 @@
   ⑫ qual_docs.csv             정성 문서 1개 : 회의록·메모·입찰 요청서·보도 등 — 주제·관련 제품·관련도·확정 여부·한 줄 요지(w07/qual_sources.json)·지문
   manifest.json               원본 파일 지문(sha256)·행 수·만든 시각 (감사 증적, 핵심 확장 ④)
 
-원칙: 원본에 없는 값은 만들지 않는다. 통제용 판정(관련자 묶음, 계좌 일치 등)은 넣지 않는다(사용자 12/08).
+원칙: 원본에 없는 값은 만들지 않는다. 통제용 판정(관련자 묶음, 계좌 일치 등)은 넣지 않는다.
 사용: python -m w07.integrated   (다시 만들기)  ·  from w07 import integrated as it; it.build()
 """
 from __future__ import annotations

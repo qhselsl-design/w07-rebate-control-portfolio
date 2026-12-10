@@ -3,7 +3,7 @@
     python -m w07.criteria_candidates [출력 폴더]                 → 지급기준후보_예상화면_YYYYMMDD.html
     python -m w07.criteria_candidates step 상태.json [답.json]     → 밖의 AI가 한 차례씩 진행 (블라인드 시험)
 
-사용자 12/08: '진단을 조각내서 지급 기준을 만든다' · '사용자는 기존 안을 모르므로 화면에 기존 안 이야기가 나오면 안 된다'.
+원칙: '진단을 조각내서 지급 기준을 만든다' · '경영진은 기존 안을 모르므로 화면에 기존 안 이야기가 나오면 안 된다'.
 1) 진단 조각: 진단 결과(카드) 하나하나에서 규칙 조각을 만든다 — 예: '장려율이 매출에 고정돼 원가가 오르면 부담이 커짐'
    → '기본율을 매출총이익에 연동'. 조각마다 근거 카드·규칙·정할 값이 있고, 근거 카드 등급으로 쓸 수 있는지가 정해진다
    (확정 → 근거 확실, 가설만 → 근거 약함, 그 밖 → 못 씀).
@@ -30,7 +30,7 @@ BANNED = ("승인자", "계좌", "관련자", "인계 누락", "부정행위", "
 GRADE_OK = ("확정", "가설")
 NO_CAP, NO_HOLD = 10.0, 10 ** 6            # 조각을 안 고르면: 상한 없음 (NO_HOLD는 옛 후보 호환용 — 12/09부터 보류는 늘 들어감)
 MAX_CUT = 0.20                             # 대리점 장려금 평균 감소 20% 이내 (12/09 팀원 — 제약이 회사 쪽만 있어 깊게 깎을수록 유리했음)
-# 12/09 사용자: 20%는 자료 근거가 없는 정책 판단이라 고정 제약이 아니라 '경영진 목표'의 기본값으로 둠 (화면에서 바꾸거나 지울 수 있음)
+# 20%는 자료 근거가 없는 정책 판단이라 고정 제약이 아니라 '경영진 목표'의 기본값으로 둠 (화면에서 바꾸거나 지울 수 있음)
 HOLD_DEFAULT = 30                          # 12/06 결정: 약정일 지나 30일 초과 연체
 
 # ---------------------------------------------------------------- 진단 조각
@@ -186,7 +186,7 @@ def template(cards: dict) -> list[dict]:
 
 SOFT = re.compile(r"다소|조금|약간|온화|완화|완만|부드러")       # 크게 줄어드는 안을 낮춰 부르는 말 (12/09 실제 Gemini 점검)
 BANMAL = re.compile(r"(있어|해|야|거든|지)\s*[.!]?\s*$")
-NOW_WORD = re.compile(r"현행|지금|기존")                       # 지금 지급은 늘 비교 기준으로 따로 들어감 (12/09 사용자)
+NOW_WORD = re.compile(r"현행|지금|기존")                       # 지금 지급은 늘 비교 기준으로 따로 들어감
 SAME_GAP = 0.015                                                 # 결과가 이만큼도 안 다르면 '거의 같은 후보' (12/09 실제 Gemini 점검)
 NAME_BAD = re.compile(r"후보\s*\d|[-_/]|^[A-Za-z0-9]")
 
@@ -311,7 +311,7 @@ def agent_system(blind: bool = True) -> str:
 
 
 def share_band() -> tuple[float, float]:
-    """몫 기준점: 반기별 '지금 장려율일 때 장려금 ÷ 매출총이익'의 범위 (원가 상승 전 ~ 지금). 정보로만 씀 (사용자 12/08)."""
+    """몫 기준점: 반기별 '지금 장려율일 때 장려금 ÷ 매출총이익'의 범위 (원가 상승 전 ~ 지금). 정보로만 씀."""
     hs = [h["fixed_rebate_to_gp"] for h in policy.diagnosis()["burden"]["halves"]]
     return min(hs), max(hs)
 
@@ -451,7 +451,7 @@ TRY_VALUES = {"성장 가산": [{"가산율": 0.05, "가산 총액 상한": 0.03
 
 
 def retry_dropped(c: dict, cards: dict, x: dict, goals: dict) -> list[dict]:
-    """빠진 '근거 확실' 조각 다시 넣어 보기 (12/09 사용자): AI가 확실한 조각을 빼며 '넣으면 목표를 못 맞춘다'고 써도
+    """빠진 '근거 확실' 조각 다시 넣어 보기: AI가 확실한 조각을 빼며 '넣으면 목표를 못 맞춘다'고 써도
     엔진이 그 조각을 넣고 몫을 역산해(상한 몫도 두 가지) 목표를 맞추는 조합이 있는지 본다. 돌려줌: 조각마다 맞춘 후보(없으면 빈 목록)."""
     out = []
     for p in PIECES:
@@ -745,7 +745,7 @@ def run(cards: Optional[dict] = None, call: Optional[Callable[..., Any]] = None,
     goals = {k: v for k, v in (goals or {}).items() if v is not None and k in GOALS} or None
     pr = agent(cards, ps, call, goals=goals)
     x = ca.inputs(cards)
-    cur = ca.measure(x, [(dict(key="현행", name="현행 유지 (지금 재량 지급) — 비교 기준"), policy.Policy(current=True, label="현행"))])   # 12/09 사용자: 현행은 무조건 넣음
+    cur = ca.measure(x, [(dict(key="현행", name="현행 유지 (지금 재량 지급) — 비교 기준"), policy.Policy(current=True, label="현행"))])   # 현행은 무조건 넣음
     return dict(제안=pr, 결과=cur + pr["rows"], 입력=x, 카드=cards, 목표=goals,
                 원칙="AI는 진단 조각을 골라 후보를 만들고 계산 도구로 다듬어 추천할 뿐, 숫자는 계산 엔진, 확정은 경영진(M1). G-01은 정황, 소명 필요(M6).")
 
@@ -753,7 +753,7 @@ def run(cards: Optional[dict] = None, call: Optional[Callable[..., Any]] = None,
 # ---------------------------------------------------------------- 화면 판 (진단 화면과 같은 모양) — 카드 코드 없이 글로
 
 def card_label(card: dict, n: int = 34) -> str:
-    """화면용 카드 이름 (12/08 사용자: 'T0-1'은 무슨 뜻인지 알기 어려움 → 질문 글로). 코드는 AI·검증·문서에만."""
+    """화면용 카드 이름 ('T0-1'은 무슨 뜻인지 알기 어려움 → 질문 글로). 코드는 AI·검증·문서에만."""
     q = re.sub(r"\s*\(.*?\)", "", card["질문"]).strip()
     return q if len(q) <= n else q[:n].rsplit(" ", 1)[0] + "…"
 
@@ -846,7 +846,7 @@ def panels(r: dict) -> list[dict]:
 
 
 def screen_html(r: dict) -> dict:
-    """지급 기준안 화면 조각 (사용자 12/10): 순서는 템플릿이 정함 — 목표 → 추천 카드 → 후보 비교 → 근거 → 다음 단계.
+    """지급 기준안 화면 조각: 순서는 템플릿이 정함 — 목표 → 추천 카드 → 후보 비교 → 근거 → 다음 단계.
     돌려줌: style · rec(추천 카드) · compare(후보 비교 + 접은 'AI가 조합한 후보') · evidence(조각 칩 + 접은 조각 표) · principle(원칙 한 줄).
     숫자는 모두 계산 결과(r['결과']) 그대로 — '볼 점' 글도 같은 숫자를 옮겨 쓴 것."""
     import html as _h
@@ -901,7 +901,7 @@ def screen_html(r: dict) -> dict:
             f'<th>총 혜택 ÷ 매출총이익</th><th>실질 공헌이익률</th><th>대리점 평균 증감</th><th>20% 넘게 줄어드는 곳</th>{"<th>경영진 목표</th>" if goals else ""}</tr>'
             + "".join(trs) + "</table></div>"
             f'<div class="cr-line"><div class="cr-note">{E("경영진 목표: " + g_txt + " · ") if g_txt else ""}보류는 지급 시점 이동이라 절감이 아님 · 숫자는 모두 계산 엔진, AI가 쓴 숫자 없음</div>'
-            f'<a class="st-btn pri" href="/policy#options">선택지 상세 비교 →</a></div>'   # 12/10 사용자: 비교 표 구역 우측 하단
+            f'<a class="st-btn pri" href="/policy#options">선택지 상세 비교 →</a></div>'   # 비교 표 구역 우측 하단
             f'<details class="cr-fx"><summary>후보마다 AI가 고른 조각과 생각 ▸</summary><div class="w">{H.panel_html(ps[1])}</div></details>')
     chips = "".join(f'<span class="cr-chip {"ok" if piece_status(p, cards) == "근거 확실" else ("hy" if piece_status(p, cards).startswith("근거 약함") else "no")}" '
                     f'title="{E(p["진단"])}">{E(p["이름"])}{" · " + E(" / ".join(_range(f, v) for f, v in p["값"].items())) if p["값"] else ""}'

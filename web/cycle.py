@@ -48,7 +48,7 @@ def overdue() -> set:
     return {r.agency_id for r in load_original().receivables if r.outstanding > 0 and r.aging_days > 90}
 
 
-# ------------------------------------------------------------------ 12/07 규칙 묶음 (docs/규칙조합_설계.md)
+# ------------------------------------------------------------------ 12/07 규칙 묶음
 def adopted() -> dict:
     """화면이 쓰는 부정 정황 규칙 묶음: RS-001 고정 규칙 (12/10 기준선 채택 화면 삭제 — 장려율 기준선은 매달 앞 달 전부로 다시 긋는다)."""
     from w07 import rules_spec as R
@@ -90,7 +90,7 @@ def month_rs(test: str, rs: dict) -> dict:
             "rules": rules, "rows": rows, "gasang": test > REAL_LAST, "min": rs["combine"]["min_signals"]}
 
 
-# ------------------------------------------------------------------ 12/07 확정 지급 기준 (docs/동적구조_설계.md §3)
+# ------------------------------------------------------------------ 12/07 확정 지급 기준
 def confirmed_policy() -> dict:
     """5 정책 선택에서 가장 최근에 확정한 지급 기준. 없으면 현행(재량) = 첫 바퀴."""
     from w07 import policy_spec as PS

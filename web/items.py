@@ -49,7 +49,7 @@ def _metric_html(aid: str, ctx: dict) -> str:
 
 
 def _brief_html(l, ev: dict, f: dict | None, item: dict | None, dept: list, ctx: dict, flags_fn, won_fn) -> str:
-    """12/09 건별 확인 한 칸 (docs/화면개선시안_결재건별_20261209.html 애프터).
+    """12/09 건별 확인 한 칸.
     순서: 결정을 바꾸는 사실(자동 보류) → AI 추천 → 지표(경고만 색) · 부정 진단 신호 수 → 다른 부서 사실 → 더 보기(증감·시스템 판정).
     같은 숫자는 한 번만 — 금액·승인권자·대리점 이름은 오른쪽 결정 칸에만."""
     aid, rid, amt = l["agency_id"], l["rebate_id"], int(l["amount"] or 0)
@@ -232,7 +232,7 @@ def _render(st, wid, lines, evals, names, finds, want2, want3, allow_cond, allow
         if st.button("← 건별 목록으로", key=f"itback-{wid}"):
             stt["open"] = None
             raise Rerun
-        # 12/09 애프터안 (docs/화면개선시안_결재묶음_보류5건_20261209.html): 칸 표 대신
+        # 12/09 애프터안: 칸 표 대신
         # 머리 1줄 → 채권 말고 다른 부서 사실(열기) → 이체 때 자동 보류(장려금 큰 순 5곳 + 나머지 펼치기) → 그대로 지급(접기)
         import re as _re
         tot = sum(int(l["amount"] or 0) for l in bundle)

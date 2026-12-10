@@ -1,6 +1,6 @@
-"""소명 요청 목록 · 소명 회신(정보변경과 같은 입력 화면) · 소명 완료 (app.py를 순서 그대로 옮김, 12/06).
+"""소명 요청 목록 · 소명 회신(정보변경과 같은 입력 화면) · 소명 완료.
 
-app.py 위치: 소명 요청 목록 541~576 · 소명 회신/정보변경 1554~1811 · 소명 완료 1813~1853.
+이전 Streamlit 화면을 같은 순서로 Flask로 옮겼다 (12/06).
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def render(kind: str, S: dict, role: str, action: str, click: str = "") -> str:
     return root.render()
 
 
-# ------------------------------------------------------------------ 소명 요청 목록 (app.py 541)
+# ------------------------------------------------------------------ 소명 요청 목록
 def _list(st, S, s, role, today, _k):
     iqs_ = [w_ for w_ in s.open_works() if w_["kind"] == WorkKind.소명요청]
     st.markdown(ui.page_head("", "소명 요청"))
@@ -74,7 +74,7 @@ def _list(st, S, s, role, today, _k):
                 go_work(S, w_["work_id"], iq_pick=w_["work_id"])
 
 
-# ------------------------------------------------------------------ 소명 회신 / 대리점 정보변경 (app.py 1554)
+# ------------------------------------------------------------------ 소명 회신 / 대리점 정보변경
 def _reply(st, S, s, role, today, kind):
     iqs = [w for w in s.open_works() if w["kind"] == WorkKind.소명요청]
     on_fix = kind == "fix"
@@ -306,7 +306,7 @@ def _reply_box(st, S, s, today, iqs):
                 raise Rerun
 
 
-# ------------------------------------------------------------------ 소명 완료 (app.py 1813)
+# ------------------------------------------------------------------ 소명 완료
 def _done(st, S, s, role, today, _k):
     closed = s.q("SELECT * FROM work_item WHERE kind='소명요청' AND status NOT IN ('열림','검토중','기한경과') ORDER BY work_id DESC")
     st.markdown(ui.page_head("", "소명 완료"))

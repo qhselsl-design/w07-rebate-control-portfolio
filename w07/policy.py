@@ -1,6 +1,6 @@
 """장려금 정책 계산 함수 (경영진 화면·통제 절차가 함께 쓰는 순수 계산).
 
-규칙: docs/장려금지급기준_안.md. 계산 원본: tools/rebate_policy_sim.py (card_policy·hold_rule·what_if·sensitivity·
+계산 원본: tools/rebate_policy_sim.py (card_policy·hold_rule·what_if·sensitivity·
 goal_seek). 이 모듈은 스크립트와 같은 숫자를 낸다 (tests/test_policy.py).
 
 - 화면·AI 호출 없음. 원본 데이터(04_원본데이터/01_corevia)는 읽기만 한다.
@@ -28,7 +28,7 @@ from typing import Callable, Iterable, Optional
 from . import engine
 from .loader import BUNDLED_DIR, find_original_dir, load_original
 
-# ---------------------------------------------------------------- 기준 숫자 (docs/장려금지급기준_안.md)
+# ---------------------------------------------------------------- 기준 숫자
 PERIODS = tuple(f"2026-{m:02d}" for m in range(1, 7))
 Q1, Q2 = PERIODS[:3], PERIODS[3:]
 LAST = PERIODS[-1]
@@ -624,7 +624,7 @@ def goal_seek(target: float, var: str = "share", metric: str = "annual_saving", 
     return res
 
 
-# ---------------------------------------------------------------- 시나리오 분석 (12/10 사용자)
+# ---------------------------------------------------------------- 시나리오 분석
 # 정책 선택 '시나리오 분석' 탭: ① 조정 항목별 대리점 영향 ② 원가 전망 ③ 대리점이 덜 팔면(손익분기) ④ 첫 반기 감소 상한.
 # ①②③은 goal_seek·what_if 그대로, ④만 새 식. 대리점 영향은 지급 기준안(w07.criteria_candidates.impact)과 같은 기준:
 # 후보 규칙의 반기 지급액(_card, 보류 전) vs 지금 받은 장려금.
@@ -738,7 +738,7 @@ def _trend(d: dict, ms: Iterable[str]) -> float:
 
 
 def diagnosis(data: Optional[dict] = None) -> dict:
-    """진단 카드와 그래프 3개 데이터 (근거: docs/경영진보고_장려금정책.md 1·2절). 정황은 부정 판단이 아님(M6)."""
+    """진단 카드와 그래프 3개 데이터 정황은 부정 판단이 아님(M6)."""
     d = _d(data)
     A, P = d["agencies"], PERIODS
     g01 = _g01(d)

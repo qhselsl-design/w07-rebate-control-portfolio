@@ -31,7 +31,7 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(re.findall(r'class="pill[^"]*"[^>]*>T\d', self.html), [])   # 배지에 카드 코드 없음 (12/08)
 
     def test_cards_with_detail_buttons(self):
-        """12/08 사용자: 진단 요약 = 정책 선택 진단 카드처럼 제목 + 굵은 한 줄, '세부 확인'을 누르면 그 판(표·그래프)이 열림."""
+        """진단 요약 = 정책 선택 진단 카드처럼 제목 + 굵은 한 줄, '세부 확인'을 누르면 그 판(표·그래프)이 열림."""
         self.assertEqual(self.html.count('class="rw '), len(self.ps))      # 12/10: 결론 줄 (확정 → 가설 → 판단 보류)
         self.assertEqual(self.html.count(">세부 확인 ▾</button>"), len(self.ps))
         for p in self.ps:
@@ -69,7 +69,7 @@ class ScreenTest(unittest.TestCase):
             json.dumps(c, ensure_ascii=False)
 
     def test_summary_result_then_ai_read(self):
-        """12/08 사용자: 진단 요약 = 판마다 '분석 결과' → 'AI 해석'(무슨 뜻 → 대응). 예: 장려율을 올려도 실적이 늘지 않음 → 실적 증가율 연동."""
+        """진단 요약 = 판마다 '분석 결과' → 'AI 해석'(무슨 뜻 → 대응). 예: 장려율을 올려도 실적이 늘지 않음 → 실적 증가율 연동."""
         from w07 import diag_interpret as di
         self.assertTrue(all(p.get("요약") for p in self.ps))
         r = di.read_panels(self.ps)
@@ -97,7 +97,7 @@ class ScreenTest(unittest.TestCase):
         self.assertTrue(any("제품 이야기가 아님" in p for p in probs))          # 12/09: G-01 판에 '특정 제품군'
 
     def test_ai_read_plus_rule_response(self):
-        """12/09 사용자: 해석은 AI(판의 숫자 포함), 대응은 규칙 문장(READ_RULES). 숫자 없는 대응을 AI가 쓰지 않음."""
+        """해석은 AI(판의 숫자 포함), 대응은 규칙 문장(READ_RULES). 숫자 없는 대응을 AI가 쓰지 않음."""
         import tempfile
         from pathlib import Path
         from unittest import mock

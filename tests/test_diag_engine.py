@@ -1,6 +1,6 @@
 """경영진 진단 비교 엔진 (w07/diag_engine.py) — 정답지 시험.
 
-손으로 찾은 진단(D1~D11, docs/진단축_설정표 §8 · 경영진질문표 v1.1)을 엔진이 같은 숫자로 다시 내는지 본다.
+손으로 찾은 진단(D1~D11)을 엔진이 같은 숫자로 다시 내는지 본다.
 """
 import unittest
 from unittest import mock
@@ -155,7 +155,7 @@ class DiagEngineTest(unittest.TestCase):
 
     @unittest.skipUnless(_has("industry", "approval"), "업계 비교·승인 권한 자료가 원본 폴더에 없음 (데이터룸 04_원본데이터 전체가 필요)")
     def test_v2_sector_answers(self):
-        """질문표 v2 신규 질문: 원본으로 직접 계산한 값과 같은지 (docs/진단질문표_경영진기준근거·통제_20261207.md)."""
+        """질문표 v2 신규 질문: 원본으로 직접 계산한 값과 같은지."""
         c = {q["code"]: q for q in self.res["questions"]}
         self.assertAlmostEqual(c["A0-3"]["값"]["회사"], 0.189, places=3)
         self.assertAlmostEqual(c["A0-3"]["값"]["업계"], 0.23, places=3)
@@ -193,7 +193,7 @@ class DiagEngineTest(unittest.TestCase):
         self.assertIn("B1-8", next(x for x in s["통제"] if x["섹터"] == "B1")["확인할거리"])
 
     def test_diagnose_has_no_control(self):
-        """진단 에이전트 출력(diagnose)은 섹터 A만 — 통제 질문·겹침·관련자 묶음 비교가 없다 (사용자 12/08)."""
+        """진단 에이전트 출력(diagnose)은 섹터 A만 — 통제 질문·겹침·관련자 묶음 비교가 없다."""
         r = de.diagnose()
         self.assertTrue(r["questions"])
         self.assertTrue(all(q["sector"].startswith("A") for q in r["questions"]))

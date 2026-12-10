@@ -101,7 +101,7 @@ class TestPage(unittest.TestCase):
         for s in ("후보 비교", "진단에서 나온 지급 규칙 항목", "AI가 조합한 후보", "후보마다 AI가 고른 항목과 생각", "AI 추천", "20% 넘게 줄어드는 곳"):   # 12/10: 추천 카드 → 비교 → 근거(접음)
             self.assertIn(s, crit)
         self.assertNotIn("C안", crit)
-        self.assertNotIn("에이전트가 일한 기록", crit)                       # 12/08 사용자: 기록 판 없앰
+        self.assertNotIn("에이전트가 일한 기록", crit)                       # 기록 판 없앰
         self.assertNotIn("현업", crit)                                       # 사용자는 기존 안을 모름 (12/08)
         import re
         body = re.sub(r"<style>.*?</style>", "", crit, flags=re.S)
@@ -115,7 +115,7 @@ class TestPage(unittest.TestCase):
         self.assertEqual(f, {"g_save": "5000", "g_down": "5"})
         self.assertEqual(PV.goals_form({"평균감소": 0.2, "연절감": 50_000_000}), {"g_save": "5000", "g_cut": "20"})
         c = self._client("경영진")
-        first = c.get("/policy/criteria").get_data(as_text=True)          # 12/09 사용자: 평균 감소 20%는 고정 제약이 아니라 목표 처음 값
+        first = c.get("/policy/criteria").get_data(as_text=True)          # 평균 감소 20%는 고정 제약이 아니라 목표 처음 값
         for s in ("목표에 맞춰 다시 찾기", 'name="g_cut" value="20"', "대리점 장려금 평균 감소 최대 20.0%"):
             self.assertIn(s, first)
         crit = c.get("/policy/criteria?g_set=1&g_save=5000&g_cut=").get_data(as_text=True)
@@ -127,7 +127,7 @@ class TestPage(unittest.TestCase):
 
     def test_tabs(self):
         html = self._client("경영진").get("/policy").get_data(as_text=True)
-        keys = ("options", "whatif", "sens", "ask")   # 12/10 이번 달 효과·AI 메모·확정 탭 뺌 (사용자)
+        keys = ("options", "whatif", "sens", "ask")   # 12/10 이번 달 효과·AI 메모·확정 탭 뺌
           # 12/10 진단 탭 뺌 (채널 진단과 겹침), 민감도 탭은 팀원 ①~④
         for key in keys:
             self.assertIn(f'data-tab="{key}"', html)

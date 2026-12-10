@@ -1,6 +1,6 @@
 """경영진 화면 /policy — 장려금 정책 선택지 비교 (12/06, Flask Blueprint).
 
-구조: 통제 절차는 기준 하나, 경영진은 선택지를 비교해 고른다 (docs/경영진보고_장려금정책.md 3-0, 앱 명세 6절).
+구조: 통제 절차는 기준 하나, 경영진은 선택지를 비교해 고른다.
 - 모든 숫자는 w07.policy 계산 결과에서만 가져온다 (화면은 계산하지 않고 고르고 모양만 낸다).
 - AI 정책 메모는 w07.policy_memo (기존 AI 호출부 재사용, 가짜 모드 지원, 메모 숫자 자동 대조).
 - 확정(초안 표시)은 경영진 역할만. 세션 상태에만 저장하고 사건 기록(w07/enums.py, replay)은 건드리지 않는다.
@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 from flask import Blueprint, jsonify, redirect, render_template, request, session as fsession
 
 from w07 import policy, policy_ask, policy_memo
-from w07.terms import apply as _T   # 12/10 사용자: 정책 화면(지급 기준안·정책 선택) 글을 실무 용어로 — 채널 진단은 안 씀
+from w07.terms import apply as _T   # 정책 화면(지급 기준안·정책 선택) 글을 실무 용어로 — 채널 진단은 안 씀
 
 from . import shell
 
@@ -28,7 +28,7 @@ TOP = "장려금 정책"
 STAGE = "5 정책 선택"  # 순환 띠의 5번 (web/shell.py STAGES)
 EXEC_ROLE = "경영진"
 SUBS = [("채널 진단", "/policy/diag"), ("지급 기준안", "/policy/criteria"),  # 12/08: 진단 → 기준안 → 선택
-        ("선택지 비교", "/policy#options"), ("What-If", "/policy#whatif"), ("시나리오 분석", "/policy#sens"), ("AI에게 묻기", "/policy#ask")]  # 12/10 사용자: 정책 선택 탭을 없애고 그 안의 탭을 같은 줄로
+        ("선택지 비교", "/policy#options"), ("What-If", "/policy#whatif"), ("시나리오 분석", "/policy#sens"), ("AI에게 묻기", "/policy#ask")]  # 정책 선택 탭을 없애고 그 안의 탭을 같은 줄로
 NO_HOLD = 10 ** 6  # 연체 보류 조각을 안 고른 후보 (w07.criteria_candidates.NO_HOLD와 같은 값)
 NO_CAP = 10.0      # 이익 상한 조각을 안 고른 후보 (w07.criteria_candidates.NO_CAP)
 HOLD_DEFAULT = policy.Policy().hold_days  # 30 (12/06 변경)
@@ -135,7 +135,7 @@ def to_policy(k: dict, opts: dict | None = None) -> policy.Policy:
 
 # What-If 슬라이더별 변화 그림 (12/10): 슬라이더 하나만 범위 끝에서 끝까지 움직이고 나머지는 지금 값 그대로일 때의 결과 곡선.
 # (key, 이름, 결과 지표, 지표 이름) — 보류는 지급 시점 이동이라 절감이 안 바뀌므로 6월분 보류액을 그림.
-# 12/10 사용자: 상한·채널 이익률·실적 반응률은 곡선이 거의 직선·평평해 읽을 것이 없어 뺌 (슬라이더는 그대로).
+# 상한·채널 이익률·실적 반응률은 곡선이 거의 직선·평평해 읽을 것이 없어 뺌 (슬라이더는 그대로).
 CURVES = [("share", "장려금 몫", "annual_saving", "연 절감"), ("bonus", "성장 가산율", "annual_saving", "연 절감"),
           ("hold", "연체 보류 기준", "hold", "6월분 보류액")]
 
@@ -275,7 +275,7 @@ def _cand_label(i: int, name: str, used: set) -> str:
 
 
 def ai_options() -> dict:
-    """정책 선택 탭 선택지 = A 현행 + 지급 기준안 탭의 AI 후보 (12/08 사용자).
+    """정책 선택 탭 선택지 = A 현행 + 지급 기준안 탭의 AI 후보.
     후보 Policy는 w07.criteria_candidates.policy_of 그대로. 이익 연동인데 기본율이 고정값으로 나온 후보(할인 반영·총 혜택 기준)는
     같은 기본율이 되는 '할인 전 매출총이익 기준 몫'으로 바꿔 둔다 → 숫자는 같고, What-If·민감도·목표 역산에서 몫을 움직일 수 있음."""
     if "opts" in _DIAG and "cr" in _DIAG:
@@ -341,7 +341,7 @@ def compare_now(opts: dict | None = None) -> dict:
 
 
 def _grades(n: dict) -> dict:
-    """화면 등급 수 — '현업 질문'은 판단 보류에 합침 (사용자 12/08)."""
+    """화면 등급 수 — '현업 질문'은 판단 보류에 합침."""
     out = {k: v for k, v in n.items() if k != "현업 질문"}
     out["판단 보류"] = out.get("판단 보류", 0) + n.get("현업 질문", 0)
     return out
@@ -384,7 +384,7 @@ def _with_relation(panels: list) -> list:
 @bp.get("/policy/criteria")
 def criteria_view():
     """지급 기준안 (12/08): 후보 에이전트(w07.criteria_candidates — 진단 결과를 규칙 조각으로, 계산 도구를 써 가며 조합).
-    사용자 12/08: 화면에 카드 코드 대신 질문 글, 기존 안 이야기 없음."""
+    화면에 카드 코드 대신 질문 글, 기존 안 이야기 없음."""
     r = _gate()
     ctx = dict(top=TOP, subs=SUBS, sub="지급 기준안", stage=STAGE, stages=shell.STAGES, view="policy_criteria", role=r)
     if not policy.available():
@@ -530,7 +530,7 @@ def confirm():
         return _confirm_reply(k, "err", "선택안을 골라 주세요.")
     if not reason:
         return _confirm_reply(k, "err", "선택 이유를 적어 주세요. 이유는 결정 근거로 남습니다.")
-    # 12/07 정책확정 사건: 기준을 조합식으로 남겨 2 규칙 검증이 읽는다 (docs/동적구조_설계.md §3 ④)
+    # 12/07 정책확정 사건: 기준을 조합식으로 남겨 2 규칙 검증이 읽는다
     from w07 import policy_spec, session
     from w07.enums import EventType
 

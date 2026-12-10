@@ -140,11 +140,11 @@ def _clean(got: Any) -> Optional[dict]:
 
 # ---------------------------------------------------------------- 실행
 
-# ---------------------------------------------------------------- 판별 해석 (사용자 12/08)
+# ---------------------------------------------------------------- 판별 해석
 # 화면 맨 위 '진단 요약': 판마다 분석 결과 한 줄 → AI 해석(무슨 뜻인지) → 대응(기준을 어떻게 고칠지).
 # 예: '장려율을 올려도 실적이 늘지 않음' → '장려율에 실적 증가율 연동 필요'. 입력은 판의 결과 줄과 등급뿐.
 
-READ_PROMPT = "r2-20261209"   # 12/09 사용자: 해석은 AI, 대응은 규칙 문장(READ_RULES)
+READ_PROMPT = "r2-20261209"   # 해석은 AI, 대응은 규칙 문장(READ_RULES)
 READ_SYSTEM = """당신은 화장품 제조사 대리점 판매장려금 진단의 분석 결과를 경영진에게 풀어 주는 보조자입니다. 쉬운 한국어 합쇼체로 씁니다.
 받은 '판' 목록의 판마다 '해석' 한 문장을 씁니다: 그 결과가 장려금 지급 기준에 무슨 뜻인지. (대응은 따로 정해져 있으니 쓰지 않습니다.)
 규칙:
@@ -228,7 +228,7 @@ def read_panels(ps: list[dict]) -> dict:
                 ai.clear_pause()  # 앞의 진단 해석(write)이 실패해 쉬는 중이어도 요약 카드 호출은 따로 시도 (12/08)
                 got, source = ai._call(READ_SYSTEM, json.dumps({"판": inp}, ensure_ascii=False), READ_SCHEMA), "Gemini"
             reads = [dict(번호=int(r["번호"]), 해석=str(r["해석"]).strip(), 대응=READ_RULES.get(int(r["번호"]), ("", ""))[1])
-                     for r in got["reads"]]                                     # 대응은 규칙 문장 (12/09 사용자)
+                     for r in got["reads"]]                                     # 대응은 규칙 문장
         except Exception as e:  # noqa: BLE001 — 실패하면 규칙 문장으로
             note, reads = f"AI 호출 실패({type(e).__name__}) → 규칙 문장으로 대신", None
         if reads is not None:
@@ -249,7 +249,7 @@ def read_panels(ps: list[dict]) -> dict:
     return dict(reads=rd, short=short_reads(rd, ps), source=source, note=note, check=check_reads(reads, inp))
 
 
-# 카드용 요약 (사용자 12/09: 두 줄로 자르지 말고 요약해서). 원래 해석·대응은 그대로 두고 짧은 판을 따로 만든다.
+# 카드용 요약 (두 줄로 자르지 말고 요약해서). 원래 해석·대응은 그대로 두고 짧은 판을 따로 만든다.
 SHORT_PROMPT = "s2-20261209"
 SHORT_MAX = 32   # 카드 한 줄 반 정도 (4열 카드에서 1~2줄)
 SHORT_SYSTEM = f"""당신은 경영진용 화면의 카드 문구를 줄이는 편집자입니다. 받은 판마다 '해석'과 '대응' 문장을 각각 {SHORT_MAX}자 이내로 줄입니다.

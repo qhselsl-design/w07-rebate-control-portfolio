@@ -1,6 +1,6 @@
 """Streamlit 모양 HTML 조립기 (12/06 Flask 전환).
 
-결재 화면처럼 조건이 많은 화면은 app.py 순서를 그대로 따라 쓰는 편이 같은 결과를 내기 쉽다.
+결재 화면처럼 조건이 많은 화면은 이전 Streamlit 코드 순서를 그대로 따라 쓰는 편이 같은 결과를 내기 쉽다.
 그래서 st.markdown · st.columns · st.container(border) · st.expander · 위젯을 흉내 낸 작은 조립기를 둔다.
 만드는 HTML은 templates/_st.html 매크로와 같은 모양(같은 이름표)이라 st.css · ui.CSS가 그대로 칠한다.
 
@@ -30,7 +30,7 @@ class Rerun(Exception):
 
 
 class Go(Exception):
-    """화면 이동 (app.py go): 다른 주소로."""
+    """화면 이동: 다른 주소로."""
 
     def __init__(self, url: str):
         super().__init__(url)
@@ -106,7 +106,7 @@ class Block:
 
     # ---------------- 칸
     def container(self, border: bool = False, key: str = "", card: bool = False) -> "Block":
-        """card: app.py가 st.container(border=True)에만 'wcard-N' key를 붙여 흰 카드로 그린다.
+        """card: 이전 화면은 st.container(border=True)에만 'wcard-N' key를 붙여 흰 카드로 그린다.
         칸.container(border=True)(칸의 메서드)에는 붙지 않아 Streamlit 기본 테두리 상자다."""
         if border:
             if not key and card:

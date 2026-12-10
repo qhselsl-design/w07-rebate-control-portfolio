@@ -1,4 +1,4 @@
-"""진단 판 → 화면 HTML (사용자 12/08: '예상 화면 이런 식으로' — diag_seven_panels_expected_screen.html 모양).
+"""진단 판 → 화면 HTML ('예상 화면 이런 식으로' — diag_seven_panels_expected_screen.html 모양).
 
 판마다: 제목 + 근거 등급 배지 → 작은 표 → 핵심 1~3줄 → 보조 표/막대 → 흐린 주의 한 줄.
 숫자는 모두 diag_panels 결과 그대로 — 이 파일은 모양만 낸다. 금액은 '3.93억'처럼 한 단위로 줄여 쓴다.
@@ -110,7 +110,7 @@ def _e(x) -> str:
     return html.escape(short(x))
 
 
-# 사용자 12/09: 세부 표 컬럼·줄 이름을 짧게, 한 줄로. 원래 이름은 마우스를 올리면 보임.
+# 세부 표 컬럼·줄 이름을 짧게, 한 줄로. 원래 이름은 마우스를 올리면 보임.
 LABELS = {
     "장려율 중앙(2026H1)": "장려율 중앙", "30일 넘은 연체 있는 곳": "30일+ 연체 곳",
     "묶음 (취급 제품 주문, 2024H2 = 100)": "묶음 (24H2=100)", "주문 금액 2026H1": "주문액", "전년비 2026H1": "전년비",
@@ -184,17 +184,17 @@ def _bars(items: list[tuple[str, float, str, bool]], cols: int = 2) -> str:
 
 def panel_html(p: dict, charts: Optional[list] = None) -> str:
     seen, pl = set(), []
-    for e in p["근거"][:3]:                              # 카드 코드(T4-2) 대신 등급만, 질문은 마우스를 올리면 (사용자 12/08)
+    for e in p["근거"][:3]:                              # 카드 코드(T4-2) 대신 등급만, 질문은 마우스를 올리면
         if e["등급"] not in seen:
             seen.add(e["등급"])
             pl.append(f'<span class="pill {GRADE_CLS.get(e["등급"], "ho")}" title="{html.escape(e.get("질문", ""))}">{html.escape(e["등급"])}</span>')
     pills = "".join(pl)
     diag = p.get("종류", "진단") == "진단"               # 판 3·7 특별 모양은 진단 판에만 (지급기준 판은 표만)
     key = p.get("강조", diag and p["번호"] in KEY_PANELS)
-    num = f'{p["번호"]} ' if diag else ""                 # 지급 기준안 판은 번호 없이 (사용자 12/10)
+    num = f'{p["번호"]} ' if diag else ""                 # 지급 기준안 판은 번호 없이
     out = [f'<div class="pn{" key" if key else ""}"><div class="hd"><span class="tt">{num}{html.escape(p["제목"])}</span>'
            f"<span>{pills}</span></div>", f'<div class="q">{html.escape(p["답하는질문"])}</div>']
-    if charts:                                           # 세부내역 그래프 (사용자 12/08) — 표 위에
+    if charts:                                           # 세부내역 그래프 — 표 위에
         out.append(chart_grid(charts, f"dc-{p['번호']}"))
     if diag and p["번호"] == 7:                          # 장려율 구간별 곳 수 막대, G-01 구간 강조
         items = [(r[0], int(r[1]), f"{r[1]}곳", "G-01" in r[2]) for r in p["표"]["행"]]
@@ -305,7 +305,7 @@ def _why(p: dict) -> str:
 
 
 def detail_html(p: dict, charts: Optional[list], read: Optional[tuple]) -> str:
-    """세부 확인 (사용자 12/10): 묻는 것 → 그래프 2개 → AI 해석·대응 → 핵심 → 표·근거는 접음. 결론 줄 바로 아래 펼침."""
+    """세부 확인: 묻는 것 → 그래프 2개 → AI 해석·대응 → 핵심 → 표·근거는 접음. 결론 줄 바로 아래 펼침."""
     key = p.get("강조", p["번호"] in KEY_PANELS)
     out = [f'<div class="pn{" key" if key else ""}"><div class="q"><b>묻는 것</b> {html.escape(p["답하는질문"])}</div>']
     if charts:
@@ -325,7 +325,7 @@ def detail_html(p: dict, charts: Optional[list], read: Optional[tuple]) -> str:
 
 
 def list_html(ps: list[dict], reads: Optional[dict] = None, link: str = "/policy/criteria") -> str:
-    """채널 진단 목록 (사용자 12/10): 확정 → 가설 → 판단 보류 순, 판마다 결론 한 줄 + 세부 확인(바로 아래 펼침, 한 번에 하나).
+    """채널 진단 목록: 확정 → 가설 → 판단 보류 순, 판마다 결론 한 줄 + 세부 확인(바로 아래 펼침, 한 번에 하나).
     판단 보류도 접지 않음 — 사람이 세부를 보고 직접 판단할 수 있게."""
     from . import diag_charts
     det = diag_charts.by_panel(ps)

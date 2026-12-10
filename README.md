@@ -63,6 +63,7 @@ python -m pip install -r requirements.txt
 $env:PYTHONUTF8='1'; python -m web.server        # http://127.0.0.1:8507
 ```
 
+- AI는 Gemini를 씁니다. `.env`에 `GEMINI_API_KEY=…`를 넣으세요(저장소에 올리지 않음). 키 없이 보려면 `.env`에 `W07_AI_MODE=가짜`를 넣으면 정해진 예시 답으로 동작합니다.
 - 테스트: `$env:PYTHONUTF8='1'; python -m unittest discover -s tests -t .`
 
 ## 폴더

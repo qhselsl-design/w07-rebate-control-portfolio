@@ -8,7 +8,6 @@
 2) 부정 진단: w07.rules_spec.run(RS001) — 검증 달마다 신호·의심 대리점 (7~12월은 가정 데이터)
 
 실행: OPENBLAS_NUM_THREADS=1 python -X utf8 tools/policy_backtest.py
-결과 문서: docs/발표/정책백테스트_결과.md
 """
 from __future__ import annotations
 

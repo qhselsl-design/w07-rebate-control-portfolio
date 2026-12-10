@@ -30,7 +30,7 @@ class DiagAgentTest(unittest.TestCase):
             self.assertIn("승인 전", c["판정상태"])
 
     def test_no_control_content(self):
-        """통제 항목(승인 점검·관련자 판정·계좌·인계 누락)을 묻지 않는다 (사용자 12/08)."""
+        """통제 항목(승인 점검·관련자 판정·계좌·인계 누락)을 묻지 않는다."""
         text = json.dumps([q["q"] for q in da.config()["questions"]], ensure_ascii=False)
         for w in ("승인자", "계좌", "관련자 그룹 판정", "인계 누락", "출고 연결", "정보 변경"):
             self.assertNotIn(w, text)
@@ -62,7 +62,7 @@ class DiagAgentTest(unittest.TestCase):
         self.assertEqual(self.c["T3-3"]["방향"], "판단 보류")
 
     def test_design_questions_left_to_design_agent(self):
-        """정률 대 이익 연동 비교(T7-1)는 기준 설계 에이전트 몫 — 진단에서 뺌 (사용자 12/08)."""
+        """정률 대 이익 연동 비교(T7-1)는 기준 설계 에이전트 몫 — 진단에서 뺌."""
         self.assertNotIn("T7-1", self.c)
 
     def test_concentration_compared_with_performance(self):
@@ -102,7 +102,7 @@ class DiagAgentTest(unittest.TestCase):
         self.assertGreater(fx["0.1"]["burden"] if "0.1" in fx else fx[0.1]["burden"], 0.648)
 
     def test_field_questions_unknown(self):
-        """현업 질문은 '모름'으로 두고 가정을 붙인다 (사용자 12/08)."""
+        """현업 질문은 '모름'으로 두고 가정을 붙인다."""
         fq = da.config()["field_questions"]
         for k in ("cost_other", "agency_season", "order_vs_perf"):
             self.assertEqual(fq[k]["답"], "모름")

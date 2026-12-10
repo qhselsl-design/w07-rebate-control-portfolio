@@ -1,7 +1,7 @@
-"""결재·작업 화면 (app.py `elif page == PAGES[1]` 부분을 순서 그대로 옮김, 12/06).
+"""결재·작업 화면.
 
 지금 옮긴 범위: 위쪽 메뉴 '결재'·'채권 검토'의 작업. 소명·사후검토는 다음 차례.
-st 대신 stx.Proxy를 쓰므로 app.py와 줄 단위로 맞대어 볼 수 있다. 단추는 누른 뒤 다시 그릴 때 True (Streamlit과 같다).
+st 대신 stx.Proxy를 쓰므로 이전 Streamlit 코드와 줄 단위로 맞대어 볼 수 있다. 단추는 누른 뒤 다시 그릴 때 True (Streamlit과 같다).
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def ai_of(s, wid: str):
 
 
 def reset_open(S: dict) -> None:
-    """app.py _reset_open: 열어 둔 건 상세(2단)를 모두 닫는다."""
+    """열어 둔 건 상세(2단)를 모두 닫는다."""
     for k_, v_ in list(S.items()):
         if str(k_).startswith(("arst-", "itst-", "pcst-")) and isinstance(v_, dict):
             v_["open"] = None
@@ -44,7 +44,7 @@ def next_open(s, role_: str, skip: str | None = None):
 
 
 def go(S: dict, url: str, **state):
-    """app.py go(page, **state): 이동할 곳과 넘길 상태(iq_review·reply_iq 등)를 적어 두고 그 주소로.
+    """이동할 곳과 넘길 상태(iq_review·reply_iq 등)를 적어 두고 그 주소로.
     서버가 이동한 화면을 그리기 전에 기본값(열린 건 닫기 · iq_review 끔 …)을 먼저 놓고 이 상태를 덮는다."""
     reset_open(S)
     S["_goto"] = state
@@ -52,12 +52,12 @@ def go(S: dict, url: str, **state):
 
 
 def go_work(S: dict, wid_: str | None, **state):
-    """app.py go(PAGES[1], work=…) / open_home."""
+    """업무 화면으로 이동."""
     go(S, f"/work/{wid_}" if wid_ else "/", **state)
 
 
 def go_reply(S: dict, iq: str):
-    """app.py go_reply: 소명 회신 화면을 그 소명으로 (영업지원팀)."""
+    """소명 회신 화면을 그 소명으로 (영업지원팀)."""
     go(S, "/inquiries/reply", reply_iq=iq, reply_focus=True, role=config.TEAM_SALES_SUPPORT)
 
 
@@ -75,7 +75,7 @@ def cond_of_iq(s, iq: str) -> str | None:
 
 
 class Submit(Exception):
-    """결정 제출 (app.py do_submit): 서버가 사건을 넘기고 결과 알림을 남긴 뒤 같은 화면으로.
+    """결정 제출: 서버가 사건을 넘기고 결과 알림을 남긴 뒤 같은 화면으로.
     then: 성공하면 갈 곳 {"url": …, 상태…} · event: 사건 종류 · kw: 날짜 등."""
 
     def __init__(self, payload: dict, ref: str, reason: str, then: dict | None = None, event=None, **kw):
@@ -86,7 +86,7 @@ class Submit(Exception):
 
 
 def first_of_top(s, role_: str, top: str):
-    """위쪽 메뉴를 누르면 열리는 업무 (app.py: 선택 상자 첫 번째)."""
+    """위쪽 메뉴를 누르면 열리는 업무."""
     ids = _menu_ids(s, role_, top)
     return ids[0] if ids else None
 
@@ -117,7 +117,7 @@ class _Stop(Exception):
     """st.stop()"""
 
 
-def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩어리를 그대로 옮김
+def _render(st, s, S, role, top, cur, today):  # noqa: C901 — 이전 Streamlit 화면 한 덩어리를 그대로 옮김
     works = s.q("SELECT * FROM work_item ORDER BY CASE WHEN status IN ('열림','검토중','기한경과') THEN 0 ELSE 1 END, work_id")
     if not works:
         st.info("작업이 없습니다.")
@@ -1105,7 +1105,7 @@ def _diag_signals(lines: list) -> dict[str, list[str]]:
 
 
 def _settle(s, lines: list) -> dict | None:
-    """12/07 영업지원팀 정산 지표 (docs/영업지원팀_정산지표.md §5). 원본이 없으면 None (화면은 카드를 빼고 그대로)."""
+    """12/07 영업지원팀 정산 지표. 원본이 없으면 None (화면은 카드를 빼고 그대로)."""
     from w07 import settle_metrics as sm
     if not lines or not sm.available():
         return None

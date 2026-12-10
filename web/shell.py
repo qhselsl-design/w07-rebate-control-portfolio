@@ -1,6 +1,6 @@
-"""화면 공통 틀의 값 (12/06 Flask 전환: 기준 화면 1202_streamlit의 app.py 위쪽 띠·사이드바·알림을 그대로 옮김).
+"""화면 공통 틀의 값 (위쪽 띠·사이드바·알림).
 
-판단하지 않는다. 메뉴 이름·장면·알림 글은 app.py와 같은 값을 쓴다.
+판단하지 않는다. 메뉴 이름·장면·알림 글을 한곳에 둔다.
 """
 from __future__ import annotations
 
@@ -16,12 +16,12 @@ from w07.enums import WorkKind
 
 ROLES = ["영업지원팀", "영업임원", "채권관리팀", "회계팀", "마스터관리담당", "내부통제담당", "경영진"]  # 경영진: 장려금 정책 확정(초안)만
 # 12/06 최상위 메뉴 = 발표 장 순서 (3장 AI는 메뉴 없음, 12/07 삭제). 4번 안에 기존 메뉴(TOP)를 그대로 둔다
-# 12/10 사용자: '1 부정 진단' 화면은 메뉴에서 뺌 (신호는 결재 화면의 '부정 진단 신호'로 그대로 보임, /diag 주소는 남김)
+# '1 부정 진단' 화면은 메뉴에서 뺌 (신호는 결재 화면의 '부정 진단 신호'로 그대로 보임, /diag 주소는 남김)
 STAGES = [("2 규칙 검증", "/rules"), ("4 지급 통제", "/"),
           ("5 정책 선택", "/policy")]
 CONTROL = "4 지급 통제"
 TOP = ["업무 요약", "결재", "소명", "정보변경", "채권 검토", "사후검토", "지급", "이력"]
-# 위쪽 메뉴 → (하위 화면 이름, 주소). 하위 화면이 하나면 띠를 그리지 않는다 (app.py SUBS / TOP_PAGE)
+# 위쪽 메뉴 → (하위 화면 이름, 주소). 하위 화면이 하나면 띠를 그리지 않는다
 SUBS = {"업무 요약": [("오늘 업무", "/"), ("적재·판정", "/intake")],
         "소명": [("소명 요청", "/inquiries"), ("소명 회신", "/inquiries/reply"), ("소명 완료", "/inquiries/done")],
         "이력": [("이력", "/history"), ("장려금 조회", "/history/claims"), ("거래처 증감표", "/history/rollforward")]}
@@ -30,7 +30,7 @@ TOP_URL = {"업무 요약": "/", "결재": "/t/결재", "소명": "/inquiries", 
            "장려금 정책": "/policy"}
 WEEK = "월화수목금토일"
 
-# 1차 발표 시연 장면 (app.py SCENES 그대로). 바로가기: (메뉴 번호, 역할, 작업) — 메뉴 번호는 app.py PAGES 순서(1부터)
+# 1차 발표 시연 장면. 바로가기: (메뉴 번호, 역할, 작업) — 메뉴 번호는 1부터
 SCENES = [
     ("—", "", None),
     ("표지", "W07 판매장려금 지급통제 — 정상은 빠르게, 예외는 정확하게. 규칙은 코드가 판정하고, AI는 확인할 점과 추천을 내고, "
@@ -58,13 +58,13 @@ SCENES = [
 ]
 SCENE_TEXT = {n: t for n, t, _ in SCENES}
 SCENE_NAV = {n: v for n, _, v in SCENES}
-# app.py PAGES 번호(1부터) → 주소
+# 메뉴 번호(1부터) → 주소
 PAGE_URL = {1: "/", 3: "/inquiries/reply", 4: "/history/claims", 5: "/history", 7: "/pay", 8: "/intake",
             9: "/history/rollforward", 10: "/fix", 11: "/inquiries/done"}
 
 
 def top_of_work(w) -> str:
-    """작업이 어느 위쪽 메뉴에 속하나 (app.py top_of_work)."""
+    """작업이 어느 위쪽 메뉴에 속하나."""
     k = WorkKind(w["kind"])
     if k == WorkKind.채권협의 or (k == WorkKind.조건이행 and w["condition"] == config.AR_PLAN_CHECK):
         return "채권 검토"
@@ -81,7 +81,7 @@ def work_url(wid: str) -> str:
 
 
 def scene_url(nav) -> str:
-    """장면 바로가기 주소 (app.py scene_target)."""
+    """장면 바로가기 주소."""
     page, _, wid = nav
     if page == 2 and wid:
         return work_url(wid)
@@ -90,7 +90,7 @@ def scene_url(nav) -> str:
     return PAGE_URL.get(page, "/")
 
 
-# ------------------------------------------------------------------ 글 (app.py _nm: 번호 → 상호, 화면 말, ~ 그대로)
+# ------------------------------------------------------------------ 글
 def nm(text) -> str:
     if text is None:
         return ""
@@ -125,7 +125,7 @@ def esc(text) -> str:
     return html.escape(str(text or ""))
 
 
-# ------------------------------------------------------------------ 처리 결과 알림 (app.py do_submit · show_flash)
+# ------------------------------------------------------------------ 처리 결과 알림
 def flash_ok(fx, label: str, head_word: str = "처리됨") -> dict:
     return {"kind": "ok", "label": label, "head": head_word, "fx": asdict(fx) if not isinstance(fx, dict) else fx}
 
@@ -139,7 +139,7 @@ def _menu(wid: str) -> str:
 
 
 def flash_view(f: dict | None) -> dict | None:
-    """알림 상자에 그릴 글 (app.py show_flash와 같은 문장)."""
+    """알림 상자에 그릴 글."""
     if not f:
         return None
     if f["kind"] == "err":

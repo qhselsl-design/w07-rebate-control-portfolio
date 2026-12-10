@@ -556,7 +556,7 @@ class Processor:
 
     def _adopt_rules(self, ev: Event) -> None:
         """12/07 2 규칙 검증: 장려율 기준선을 고정한 규칙 묶음을 사람이 채택한다 (백테스트는 추천, 결정은 마스터관리담당 M1~M4).
-        지급 판정(engine.evaluate)은 바꾸지 않는다. 1 부정 진단이 채택한 묶음으로 신호를 센다 (docs/규칙조합_설계.md §6)."""
+        지급 판정(engine.evaluate)은 바꾸지 않는다. 1 부정 진단이 채택한 묶음으로 신호를 센다."""
         from . import rules_spec
         p = ev.payload
         try:
@@ -576,7 +576,7 @@ class Processor:
 
     def _confirm_policy(self, ev: Event) -> None:
         """12/07 5 정책 선택: 경영진이 지급 기준을 확정한다 (AI는 비교·추천, 결정은 경영진 M1).
-        기준은 조합식(w07/policy_spec.py)으로 남겨 2 규칙 검증이 읽는다 (docs/동적구조_설계.md §3 ④).
+        기준은 조합식(w07/policy_spec.py)으로 남겨 2 규칙 검증이 읽는다.
         지금 회차의 지급 판정(engine.evaluate)과 송금 계산은 바꾸지 않는다 — '다음 정산부터 적용 예정'."""
         from . import policy_spec
         p = ev.payload
@@ -1754,7 +1754,7 @@ class Processor:
             return next((w for w in self.s.open_works() if w["kind"] == WorkKind.승인 and w["decision"] is None
                          and json.loads(w["detail"]).get("묶음") == b_), None)
 
-        # 번호 유지(12/07 사용자 결정): 예전 규칙이면 새로 만들었을 묶음이 이제 비었고, 같은 귀속월에 그 자리를 대신하는 새 묶음도
+        # 번호 유지: 예전 규칙이면 새로 만들었을 묶음이 이제 비었고, 같은 귀속월에 그 자리를 대신하는 새 묶음도
         # 없으면 그 번호를 건너뛴다(예: 6월 예외 묶음 AP-0002 빈 번호, G-01은 AP-0003 그대로). 번호는 화면에서 쓰지 않는다.
         made_new = {k for k in buckets if open_of(k) is None}
         made_old = {k for k in legacy if open_of(k) is None}
@@ -2124,7 +2124,7 @@ class Processor:
             return
         if decision == Decision.상신:
             # 11/22: 동의/수정/반대 의견은 받지 않는다.
-            # 11/23 (사용자 결정): 위험 조건 건의 직접 판단 30자 필수(G32)를 없앴다. 의견은 선택이고, 위험 조건은
+            # 11/23: 위험 조건 건의 직접 판단 30자 필수(G32)를 없앴다. 의견은 선택이고, 위험 조건은
             # 상신 기록(audit)과 영업임원 화면에 그대로 남는다. 사후검토 상신의 직접 판단(G36 이해충돌 보완책)은 유지.
             self.pending_opinion = None
             return

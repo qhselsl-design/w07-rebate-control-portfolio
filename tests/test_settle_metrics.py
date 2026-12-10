@@ -1,4 +1,4 @@
-"""영업지원팀 정산 지표 (w07/settle_metrics.py, docs/영업지원팀_정산지표.md §5) — 6월 원본 숫자로 확인."""
+"""영업지원팀 정산 지표 (w07/settle_metrics.py) — 6월 원본 숫자로 확인."""
 import unittest
 
 from w07 import policy, settle_metrics as sm

@@ -1,6 +1,6 @@
 """화면이 쓰는 현재 상태 (사건 목록 → 다시 만든 Store).
 
-화면은 판단하지 않는다. 사건을 session.submit으로 넘기고, 다시 만든 Store를 읽기만 한다 (app.py와 같은 원칙).
+화면은 판단하지 않는다. 사건을 session.submit으로 넘기고, 다시 만든 Store를 읽기만 한다.
 Store는 사건이 바뀔 때만 다시 만들고, 그 사이에는 메모리에 둔다.
 서버는 연결 받기만 여러 스레드로 나누고 요청 처리는 한 번에 하나씩(web/server.py 잠금)이라 sqlite 연결을 동시에 쓰지 않는다.
 """
@@ -45,7 +45,7 @@ def _index(s) -> None:
     for w in s.q("SELECT * FROM work_item"):
         ui.WORKS[w["work_id"]] = ui.ref_label(w, names)
     from w07 import rollforward
-    rollforward.set_live(s)  # 증감표에 7월 이후 시연 중 생긴 일(지급·상계·입금)을 넣는다 (app.py와 같게)
+    rollforward.set_live(s)  # 증감표에 7월 이후 시연 중 생긴 일(지급·상계·입금)을 넣는다
     _cache["names"], _cache["agencies"] = names, agencies
 
 

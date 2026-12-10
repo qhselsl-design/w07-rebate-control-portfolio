@@ -10,7 +10,7 @@
 {% block head %}{% endblock %}
 </head>
 <body>
-{# ---------- 위쪽 띠 (app.py 'topbar': 메뉴 · 날짜 · 역할) #}
+{# ---------- 위쪽 띠 #}
 {% set tw = colw(8.6, 1.0, 1.5) %}<div class="st-key-topbar">
   <div class="tb-menu" data-testid="stColumn" style="{{ tw[0] }}"><div class="st-seg" role="radiogroup">
     {% for label, u in stages %}<button type="button" data-href="{{ u }}" role="radio" aria-checked="{{ 'true' if label == stage else 'false' }}"><p>{{ label }}</p></button>{% endfor %}

@@ -1,4 +1,4 @@
-"""정책 계산 함수 테스트. 기대값 = docs/장려금기준_시뮬레이션.md 12·13장, docs/경영진보고_장려금정책.md 1·2절.
+"""정책 계산 함수 테스트. 기대값은 tools/rebate_policy_sim.py로 원본에서 직접 계산한 숫자.
 
 원본 데이터룸(04_원본데이터: 손익계산서·주문·제품 마스터)이 있어야 돈다. 저장소 사본(data/original)만 있으면 건너뛴다.
 실행: python -m unittest tests.test_policy

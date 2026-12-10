@@ -1,4 +1,4 @@
-"""지급 기준 후보 에이전트 (w07/criteria_candidates.py) — 진단 결과를 규칙 조각으로, 조각을 골라 후보, 계산 도구를 쓰는 반복 (사용자 12/08)."""
+"""지급 기준 후보 에이전트 (w07/criteria_candidates.py) — 진단 결과를 규칙 조각으로, 조각을 골라 후보, 계산 도구를 쓰는 반복."""
 import copy
 import json
 import re
@@ -204,7 +204,7 @@ class AgentLoopTest(unittest.TestCase):
         self.assertIn("낮춰 말함", r["기록"][2]["결과"])
 
     def test_current_always_and_distinct(self):
-        """12/09 사용자: 현행은 무조건 비교 기준으로 넣음, 새 후보 이름에 '현행' 금지, 결과가 거의 같은 후보는 돌려보냄."""
+        """현행은 무조건 비교 기준으로 넣음, 새 후보 이름에 '현행' 금지, 결과가 거의 같은 후보는 돌려보냄."""
         c = self._cands(0.557)
         c[1]["이름"] = "현행 정률 유지안"
         self.assertTrue(any("비교 기준" in p for p in K.check(c, self.cards)["problems"]))
@@ -258,7 +258,7 @@ class AgentLoopTest(unittest.TestCase):
         self.assertIn("할인 합산", r["기록"][5]["결과"])                     # 가.는 할인 합산을 뺌 → 엔진이 넣어 보고 돌려보냄 (12/09)
 
     def test_dropped_sure_piece_is_retried(self):
-        """12/09 사용자: AI가 '성장 가산을 넣으면 목표를 못 맞춘다'며 빼도, 엔진이 넣어 역산해 보고 맞추면 돌려보냄.
+        """AI가 '성장 가산을 넣으면 목표를 못 맞춘다'며 빼도, 엔진이 넣어 역산해 보고 맞추면 돌려보냄.
         같은 추천안으로 다시 끝내면 받아 주되 '엔진 확인'을 화면에 남김."""
         goals = {"연절감": 80_000_000, "줄어드는곳": 5}
         x = K.ca.inputs(self.cards)

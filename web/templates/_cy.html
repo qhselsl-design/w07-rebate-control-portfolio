@@ -8,7 +8,7 @@
 </table></div>
 {%- endmacro %}
 
-{# 12/07 규칙 묶음 표: 칸 = 묶음의 규칙마다 (docs/규칙조합_설계.md). ◐ = 묶기로 켜진 신호, '유지' = 앞 달에 올라가 소명 전까지 유지 #}
+{# 12/07 규칙 묶음 표: 칸 = 묶음의 규칙마다. ◐ = 묶기로 켜진 신호, '유지' = 앞 달에 올라가 소명 전까지 유지 #}
 {% macro rule_table(m, overdue=None, work=None, only_hit=False) -%}
 <div class="cy-wrap"><table class="cy-t"><tr><th>대리점</th>{% for r in m.rules %}<th title="{{ r.say }}">{{ r.name }}{% if r.skip %}<br><small>자료 없음</small>{% endif %}</th>{% endfor %}<th>신호</th>{% if overdue is not none %}<th>장기 연체(90일+)</th>{% endif %}{% if work is not none %}<th>관련 업무</th>{% endif %}</tr>
 {% for r in m.rows if (r.hit or not only_hit) %}<tr class="{{ 'hit' if r.hit }}"><td>{{ r.id }} {{ r.name }}{% if r.held %} <small>(유지)</small>{% endif %}</td>

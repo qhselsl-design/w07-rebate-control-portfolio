@@ -1,6 +1,6 @@
 """설정 값 한곳 (판단사항 J13 S12). 값은 언제든 바꿀 수 있고, 바꾼 뒤 `rebuild`로 다시 만든다.
 
-[가정] 표시는 원본에 근거가 없어 우리 팀이 정한 임시값이다 (docs/결정목록.md T1~T11).
+[가정] 표시는 원본에 근거가 없어 우리 팀이 정한 임시값이다.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ BASIS = engine.BASIS_PERIOD_END  # T1 판정 기준 시점: 귀속월 말일 (R8
 # 날짜·기한
 BASE_DATE = date(2026, 7, 1)  # T7 [가정] 원본 기록의 접수일 = 기준일
 INQUIRY_DAYS = 5  # T4 [가정] 소명 기한 = 접수일 + 5영업일 (당일 미포함)
-# G43 지급 회차 연동 (11/23 사용자 확정, 숫자는 임시): 소명 기한 = 5영업일과 '다음 회차 마감' 중 빠른 날
+# G43 지급 회차 연동 (숫자는 임시): 소명 기한 = 5영업일과 '다음 회차 마감' 중 빠른 날
 PAY_DAY = 4  # [가정] 매월 지급 회차 시작일, 주말·공휴일이면 다음 영업일 (원본 지급일 2/4·3/9·4/6·5/5·6/4)
 PAY_CUTOFF_DAYS = 2  # [가정] 회차 마감 = 회차 시작 2영업일 전 (승인·지급 준비 여유)
 MIN_REPLY_DAYS = 2  # [가정] 마감까지 2영업일도 안 남은 회차는 이미 놓친 것으로 보고 다음 회차 기준
@@ -83,7 +83,7 @@ def _setting(name: str, default: str = "") -> str:
         return default
 
 
-AI_MODE = _setting("W07_AI_MODE", "gemini")  # 'gemini' 또는 '가짜'. 12/09 사용자: 앱 기본은 진짜(gemini). 테스트는 tests/__init__.py가 '가짜'로 고정
+AI_MODE = _setting("W07_AI_MODE", "gemini")  # 'gemini' 또는 '가짜'. 앱 기본은 진짜(gemini). 테스트는 tests/__init__.py가 '가짜'로 고정
 # C14 입력 권한 (11/23): 사건 종류별로 입력할 수 있는 역할. 표에 없는 사건(작업 결정·날짜 진행 등)은 제한 없음.
 # 개발 중이라 검사는 꺼 둔다 → 켜려면 환경변수·.env에 W07_ENFORCE_INPUT_ROLES=1
 INPUT_ROLES = {"마스터정정": {TEAM_MASTER}, "소명회신": {TEAM_SALES_SUPPORT}, "은행회신": {"회계팀"}, "기준채택": {TEAM_MASTER}, "정책확정": {"경영진"}, "흔적규칙채택": {TEAM_MASTER}}

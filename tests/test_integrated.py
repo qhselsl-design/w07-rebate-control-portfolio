@@ -73,7 +73,7 @@ class IntegratedTest(unittest.TestCase):
         self.assertIn("승인 전", c["BONUS_RATE"]["status"])
 
     def test_no_control_columns(self):
-        """통제용 판정 열(관련자 묶음·계좌 일치·승인자)은 통합표에 없다 (사용자 12/08)."""
+        """통제용 판정 열(관련자 묶음·계좌 일치·승인자)은 통합표에 없다."""
         cols = set().union(*(set(rows[0]) for rows in self.t.values()))
         banned = {"group", "group_id", "related_party", "related_group", "bank_account", "bank_account_no", "account_match",
                   "approver", "unit", "unit_id", "unit_of", "judge_unit"}

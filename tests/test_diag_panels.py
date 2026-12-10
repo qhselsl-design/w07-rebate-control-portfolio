@@ -1,4 +1,4 @@
-"""진단 판 7개 (w07/diag_panels.py) — 사용자 12/08: 주제별 판, 생산 내용 없음, 취급 제품만."""
+"""진단 판 7개 (w07/diag_panels.py) — 주제별 판, 생산 내용 없음, 취급 제품만."""
 import json
 import unittest
 
@@ -48,7 +48,7 @@ class PanelsTest(unittest.TestCase):
             self.assertTrue(any("소명 필요" in w for w in p["주의"]), p["제목"])
 
     def test_rate_bands_group_similar_rates(self):
-        """판 7: 대리점별이 아니라 비슷한 장려율끼리 묶은 구간 (사용자 12/08). 3곳 미만 구간 없음, 빈 틈은 한 줄."""
+        """판 7: 대리점별이 아니라 비슷한 장려율끼리 묶은 구간. 3곳 미만 구간 없음, 빈 틈은 한 줄."""
         from w07 import diag_panels as dp
         rows = self.ps[6]["표"]["행"]
         self.assertEqual(sum(int(r[1]) for r in rows), 40)
@@ -63,7 +63,7 @@ class PanelsTest(unittest.TestCase):
         self.assertAlmostEqual(b[1]["hi"], .160)
 
     def test_real_contribution_with_opex_scenarios(self):
-        """실질 공헌이익 (원본 정의 §1.4 구조): 단가 할인 반영, 판관비는 가정 4줄 + 손익 0이 되는 비율 (사용자 12/08)."""
+        """실질 공헌이익 (원본 정의 §1.4 구조): 단가 할인 반영, 판관비는 가정 4줄 + 손익 0이 되는 비율."""
         p = self.ps[2]
         self.assertIn("실질 공헌이익", p["제목"])
         self.assertTrue(any("실질 공헌이익 = 매출 − 매출원가 − 단가 할인 − 장려금" in w for w in p["주의"]))

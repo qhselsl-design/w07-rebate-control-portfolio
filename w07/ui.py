@@ -182,8 +182,8 @@ YELLOW = {"조건부승인", "추가자료요청", "관계해소상신"}
 RED = {"반려", "불인정", "미이행", "보류", "관계해소불인정"}
 
 
-NAMES: dict = {}  # 11/24: 화면에 쓰는 대리점 상호 (app.py가 채움). 비어 있으면 번호 그대로
-# 11/24: 다른 번호도 화면에서만 이름으로 (app.py가 채움). 저장값·AI 원문·내려받는 문서·표는 번호 그대로
+NAMES: dict = {}  # 11/24: 화면에 쓰는 대리점 상호. 비어 있으면 번호 그대로
+# 11/24: 다른 번호도 화면에서만 이름으로. 저장값·AI 원문·내려받는 문서·표는 번호 그대로
 GROUPS: dict = {}    # G-01 → "금강상사11 외 2곳"
 REBATES: dict = {}   # RB-00221 → "대륙상사37 5월분(133만원)"
 DEPOSITS: dict = {}  # DP-00013 → "5/12 130만원"
@@ -453,7 +453,7 @@ def question(w, n: int, amt: int) -> tuple[str, str]:
         who, typ = d.get("agency", ""), d.get("type", "")
         if d.get("group"):
             g = d["group"]
-            who, typ = f"관련자 그룹({', '.join(d.get('members', []))})", "합본"  # 화면에서 번호 → 상호 (app.py named)
+            who, typ = f"관련자 그룹({', '.join(d.get('members', []))})", "합본"  # 화면에서 번호 → 상호
         typ = plain(typ)
         if not replied(d):
             return (f"{who}에 보낸 {typ} 소명 요청 — 회신을 기다리는 중입니다",

@@ -105,7 +105,7 @@
 <div id="draft-top-box">{% include "_policy_draft_top.html" %}</div>
 <div class="pv-role">지금 역할: <b>{{ role }}</b> · {{ "확정할 수 있습니다" if can_confirm else "모든 화면을 볼 수 있고, 확정은 '" ~ exec_role ~ "' 역할만 합니다" }}</div>
 
-{# 12/10 사용자: 안쪽 탭 줄 없앰 — 선택지 비교·What-If·시나리오 분석·AI에게 묻기는 위쪽 하위 화면 띠(채널 진단·지급 기준안 옆)에서 고른다 #}
+{# 안쪽 탭 줄 없앰 — 선택지 비교·What-If·시나리오 분석·AI에게 묻기는 위쪽 하위 화면 띠(채널 진단·지급 기준안 옆)에서 고른다 #}
 
 {# ---------------- 선택지 #}
 <section class="pv-pane" id="pane-options" role="tabpanel" data-tab="options">
@@ -226,7 +226,7 @@
 <section class="pv-pane" id="pane-sens" role="tabpanel" data-tab="sens" hidden>
 <div class="pv-sec">시나리오 분석 — 지금 What-If 값({{ wi.label }}) 기준</div>
 <div class="pv-note" style="margin:-4px 0 10px">고른 후보로 <b>정해진 상황(목표, 원가 상승, 매출 감소, 경과 조치)별 결과</b>를 비교합니다. What-If는 숫자를 직접 움직여 보는 곳, 지급 기준안은 AI가 목표에 맞는 후보를 찾는 곳입니다. 숫자는 계산 엔진, AI는 쓰지 않습니다.</div>
-{# 12/10 토네이도 카드는 뺌 — 사용자: 와닿지 않음, What-If 슬라이더별 곡선으로 대신 #}
+{# 12/10 토네이도 카드는 뺌 — 와닿지 않음, What-If 슬라이더별 곡선으로 대신 #}
 
 <div class="pv-card" id="w4">
   <div class="w4-tabs" role="tablist">{% for key, name in [("lever", "① 목표별 조정 항목 비교"), ("cost", "② 원가 상승 시나리오"), ("even", "③ 손익분기 (매출 감소)"), ("trans", "④ 경과 조치 (첫 반기 감소 상한)")] %}<button type="button" class="w4-t" data-w4="{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ name }}</button>{% endfor %}</div>
@@ -320,7 +320,7 @@
 </script>
 </section>
 
-{# 12/10 '이번 달 효과' 탭 뺌 (사용자) — 6월분 지급·보류는 선택지 비교 표에 있음 #}
+{# 12/10 '이번 달 효과' 탭 뺌 — 6월분 지급·보류는 선택지 비교 표에 있음 #}
 
 {# ---------------- AI에게 묻기 (채팅창, 12/07) #}
 <section class="pv-pane" id="pane-ask" role="tabpanel" data-tab="ask" hidden>

@@ -1,4 +1,4 @@
-"""진단 에이전트 한 번에 실행 — 질문 카드 → 주제별 판 → AI 해석 → 화면·문서 (사용자 12/08: 명령 하나로).
+"""진단 에이전트 한 번에 실행 — 질문 카드 → 주제별 판 → AI 해석 → 화면·문서 (명령 하나로).
 
     python -m w07.diag_run [출력 폴더]      (기본: docs)
 
@@ -33,7 +33,7 @@ def run(out_dir: Optional[Path] = None, day: Optional[str] = None) -> dict:
     cards = {c["코드"]: c for c in out["카드"]}
     ps = diag_panels.panels(cards)
     interp = diag_interpret.write(out)
-    reads = diag_interpret.read_panels(ps)          # 화면 맨 위 진단 요약: 판별 결과 → AI 해석·대응 (사용자 12/08)
+    reads = diag_interpret.read_panels(ps)          # 화면 맨 위 진단 요약: 판별 결과 → AI 해석·대응
     files = {
         "화면": out_dir / f"진단화면_{day}.html",
         "문서": out_dir / f"진단에이전트_결과_{day}.md",

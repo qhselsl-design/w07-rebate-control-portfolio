@@ -1,6 +1,6 @@
 """W07 판매장려금 지급통제 화면 (12/06, Flask + HTML).
 
-기준: 1202_streamlit 폴더의 Streamlit 화면(app.py). 구현은 달라도 보이는 결과와 조작 경험은 같게 한다 (docs/flask전환_대조표.md).
+이전 Streamlit 화면을 옮겼다. 구현은 달라도 보이는 결과와 조작 경험은 같게 했다.
 실행: python -m web.server   (또는 시연시작.bat — 서버 + Cloudflare 터널)
 원칙: 화면은 판단하지 않는다. 사건을 session.submit으로 넘기고 결과를 보여 줄 뿐이다.
 """
@@ -60,7 +60,7 @@ def gate(fn):
     def inner(*a, **k):
         fsession.setdefault("role", shell.ROLES[0])
         fsession.setdefault("scene", "—")
-        if request.method == "GET":  # app.py 주소 ?role=…&scene=… (녹화 도구가 화면을 바로 연다)
+        if request.method == "GET":  # 주소 ?role=…&scene=…로 역할·장면을 바로 연다
             if request.args.get("role") in shell.ROLES:
                 fsession["role"] = request.args["role"]
             if request.args.get("scene") in [x[0] for x in shell.SCENES]:
@@ -83,7 +83,7 @@ def uis() -> dict:
 
 
 def submit(event_type: EventType, payload: dict, ref: str, reason: str, head_word: str = "처리됨", **kw):
-    """사건 접수 (app.py do_submit). 결과는 다음 화면 맨 위 알림으로 보인다. 성공하면 사건, 거부되면 None."""
+    """사건 접수. 결과는 다음 화면 맨 위 알림으로 보인다. 성공하면 사건, 거부되면 None."""
     try:
         s, ev = state.submit(event_type, payload, ref, reason, role(), **kw)
         fsession["flash"] = shell.flash_ok(session.effects(s, ev.event_id), f"{ev.event_id} {ev.event_type}", head_word)
@@ -183,7 +183,7 @@ def advance():
 @app.post("/scene")
 @gate
 def scene_set():
-    """장면 고르기 · 이 장면 화면 · 다음 장면 (app.py 사이드바 🎬 시연)."""
+    """장면 고르기 · 이 장면 화면 · 다음 장면."""
     names = [x[0] for x in shell.SCENES]
     act = request.form.get("act")
     sc = request.form.get("scene") if request.form.get("scene") in names else fsession.get("scene", "—")
@@ -358,7 +358,7 @@ def intake_filter():
 
 # ------------------------------------------------------------------ 결재·작업 (web/work.py)
 def _work_view(S: dict, wid: str | None) -> str:
-    """app.py _last_view: 화면이 바뀌면(업무·건 상세 열고 닫기) 맨 위부터, 위젯만 바뀌면 제자리."""
+    """화면이 바뀌면(업무·건 상세 열고 닫기) 맨 위부터, 위젯만 바뀌면 제자리."""
     return repr((wid, bool(S.get("iq_review")), sorted((str(k), str(v.get("open"))) for k, v in S.items()
                              if str(k).startswith(("itst-", "arst-", "pcst-")) and isinstance(v, dict))))
 
@@ -367,7 +367,7 @@ REPLY_PATHS = ("/inquiries/reply", "/fix")
 
 
 def _apply_nav(S: dict, wid: str | None = None) -> None:
-    """app.py go(): 다른 화면에서 왔거나 단추가 이동을 적어 뒀으면(_goto) 기본값(열린 건 닫기 · iq_review 끔 …)을 놓고
+    """다른 화면에서 왔거나 단추가 이동을 적어 뒀으면(_goto) 기본값(열린 건 닫기 · iq_review 끔 …)을 놓고
     넘긴 상태로 덮는다. 같은 화면 안의 다시 그리기는 그대로."""
     g = S.pop("_goto", None)
     ref = (request.referrer or "").split("?")[0]
@@ -396,7 +396,7 @@ def _stx_run(fn, after_post: str):
     except stx.Rerun:
         return redirect(after_post)
     except workv.Submit as x:
-        dest = x.then["url"] if x.then else request.path  # 알림은 도착한 화면 기준 (app.py show_flash)
+        dest = x.then["url"] if x.then else request.path  # 알림은 도착한 화면 기준
         ok = submit(x.event, x.payload, x.ref, x.reason,
                     head_word="접수됨" if dest in REPLY_PATHS else "처리됨", **x.kw)
         if ok and x.then:
@@ -444,7 +444,7 @@ def download(key):
 @app.get("/t/<path:top>")
 @gate
 def top_menu(top):
-    """위쪽 메뉴 (app.py _top_changed): 열어 둔 업무를 비우고 그 메뉴의 첫 대기 업무."""
+    """위쪽 메뉴: 열어 둔 업무를 비우고 그 메뉴의 첫 대기 업무."""
     top = unquote(top)
     if top not in shell.TOP:
         abort(404)

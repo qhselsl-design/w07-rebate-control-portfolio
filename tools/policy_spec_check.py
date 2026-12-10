@@ -1,6 +1,6 @@
 """동적 구조 1단계 확인 — 조합식으로 적은 A·B·C·D가 지금 계산(policy._card·_current)과 원 단위까지 같은지.
 
-설계: docs/동적구조_설계.md §2.3·§9. 이어서 새 구조(구간제)를 코드 수정 없이 계산하고, 목록 밖 조합식은 거부되는지 본다.
+새 구조(구간제)를 코드 수정 없이 계산하고, 목록 밖 조합식은 거부되는지 본다.
 실행: python -X utf8 tools/policy_spec_check.py
 """
 from __future__ import annotations
