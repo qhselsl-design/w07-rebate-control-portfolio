@@ -55,10 +55,13 @@ def heat(v: int) -> str:
 def load(s, names: dict) -> dict:
     """화면에 필요한 값을 모은다 (판정·AI는 이미 저장된 결과를 읽기만)."""
     claims = s.q("SELECT * FROM claim WHERE period_ym=? ORDER BY rebate_id", (PERIOD,))
+    # 12/10 홈·건별 화면과 같은 기준: 작업마다 마지막 AI 기록, 정산 지표·부정 진단 신호와 겹치는 점은 뺌 (item_view.brief_points)
+    from . import item_view
     findings = {}
     for r in s.q("SELECT f.findings_json FROM ai_finding f JOIN work_item w ON w.work_id=f.work_id "
-                 "WHERE w.title LIKE ? AND f.findings_json IS NOT NULL ORDER BY f.finding_id", (f"%{PERIOD}%",)):
-        for f in json.loads(r["findings_json"] or "[]"):
+                 "WHERE w.title LIKE ? AND f.findings_json IS NOT NULL AND f.status IN ('AI', '저장한 답') AND f.finding_id = "
+                 "(SELECT MAX(g.finding_id) FROM ai_finding g WHERE g.work_id=f.work_id) ORDER BY f.finding_id", (f"%{PERIOD}%",)):
+        for f in item_view.brief_points(json.loads(r["findings_json"] or "[]")):
             findings.setdefault(f.get("agency"), f)
     rows = []
     for c in claims:
@@ -71,7 +74,8 @@ def load(s, names: dict) -> dict:
                          deposit="입금계좌공유정황" in flags, ai=findings.get(c["agency_id"])))
     normal = [r for r in rows if not r["other"]]  # 12/07 B+: 장기 연체 신호만 있으면 정상 묶음 (workflow와 같게)
     run = s.one("SELECT * FROM eval_run ORDER BY run_id LIMIT 1")
-    works = s.one("SELECT COUNT(*) n FROM work_item WHERE title LIKE ?", (f"%{PERIOD}%",))["n"]
+    from . import home_view
+    works = sum(1 for w in s.q("SELECT kind FROM work_item") if w["kind"] in home_view.ROUTE_KINDS)  # 12/10 홈 '결재·작업 N건'과 같은 기준
     return dict(rows=rows, normal=normal, run=run, works=works)
 
 

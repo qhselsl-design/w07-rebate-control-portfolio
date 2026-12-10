@@ -692,7 +692,7 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             from . import ar as _ar
             _ar.render_plan_check(st, S, s, w, d, role, ag_names, _ar_submit, today)
         elif is_open and kind == WorkKind.소명요청 and post_only(d) and not allowed_decisions(w):
-            _prs = sorted({q_["사후검토"] for q_ in d.get("questions", [])})
+            _prs = sorted({q_["사후검토"] for q_ in d.get("questions", []) if q_.get("사후검토")})
             st.info(f"이 소명은 1~5월 사후검토({', '.join(_prs)})용입니다. 회신 판단은 **영업임원이 사후검토 결정에서 함께** 합니다. "
                     "영업지원팀은 요청서 발송과 회신 입력만 하고, 결정이 나면 이 소명은 자동으로 닫힙니다.")
         elif is_open and not allowed_decisions(w) and kind == WorkKind.사후검토:

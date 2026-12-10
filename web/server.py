@@ -17,7 +17,7 @@ from urllib.parse import unquote
 from flask import Flask, Response, abort, redirect, render_template, request, session as fsession
 from markupsafe import Markup
 
-from w07 import config, session, ui
+from w07 import config, item_view, session, ui
 from w07.enums import ClaimStatus, EventType, WorkStatus
 from w07.workflow import add_bdays
 
@@ -235,7 +235,8 @@ def _work_amount(s, wid: str) -> tuple[int, int]:
 
 def _ai_count(s, wid: str) -> int:
     pt = s.one("SELECT status, findings_json FROM ai_finding WHERE work_id=? ORDER BY finding_id DESC LIMIT 1", (wid,))
-    return len(json.loads(pt["findings_json"])) if pt and pt["status"] in ("AI", "저장한 답") else 0
+    # 12/10 건별 화면처럼 정산 지표·부정 진단 신호와 겹치는 점은 세지 않는다 (적재 화면과 같은 숫자)
+    return len(item_view.brief_points(json.loads(pt["findings_json"]))) if pt and pt["status"] in ("AI", "저장한 답") else 0
 
 
 def _dday(due, today: date) -> str:

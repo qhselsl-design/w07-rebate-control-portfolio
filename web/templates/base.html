@@ -129,6 +129,8 @@
       var v0 = x.value;
       x.dataset.v0 = v0;
       x.addEventListener('blur', function(){ if (x.value !== v0) window.__blurT = setTimeout(function(){ f.submit(); }, 150); });
+      // 12/10 쓰기 시작하면 글 칸 때문에 꺼져 있던 단추를 켠다 (누르면 쓴 값과 함께 보내고, 조건은 서버가 다시 봄)
+      x.addEventListener('input', function(){ if (x.value !== v0) document.querySelectorAll('form.st-inline button[data-unlock]').forEach(function(b){ b.disabled = false; }); });
       if (x.tagName === 'INPUT') x.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); f.submit(); } });
       else x.addEventListener('keydown', function(e){ if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); f.submit(); } });
     });

@@ -530,7 +530,31 @@ def run(kind: str, facts: dict) -> dict:
         checker=(lambda ans: _gemini_check(kind, facts, ans)) if important(kind, facts) and config.AI_L2 else None,
         produce_repeat=lambda: _gemini_produce(kind, facts, draft, None, temperature=0.7))
     res["source"] = {"AI": "Gemini", "저장한 답": "Gemini(저장한 답)"}.get(res["source"], res["source"])
+    if kind == "소명요청":
+        _mark_account_mismatch(facts, res["answer"])
     return res
+
+
+ACCOUNT_Q_TYPES = ("정보변경", "계좌확인")
+
+
+def _mark_account_mismatch(facts: dict, answer: dict) -> None:
+    """12/10 코드가 첨부 계좌번호를 정정 값과 대조해 다르면(verify.account_check) 최종 추천만 바뀌고
+    질문별 표는 AI가 붙인 '일치'로 남아 한 화면에서 앞뒤가 어긋났다. 계좌를 묻는 결정 항목을 '불충분'으로 맞춘다."""
+    items = answer.get("items")
+    want = {verify._digits(d["후"]) for d in facts.get("correction_detail", []) if d.get("항목") == "정산계좌"}
+    if not items or not want:
+        return
+    bad = [x for x in answer.get("extracted") or []
+           if x.get("항목") == "계좌번호" and verify._digits(x.get("값", "")) and verify._digits(x["값"]) not in want]
+    if not bad:
+        return
+    qtype = {q["id"]: q.get("type") for q in facts.get("questions") or []}
+    ok = [i for i in items if i.get("class") == "변경 사유 확인"]
+    acct = [i for i in ok if qtype.get(i["id"]) in ACCOUNT_Q_TYPES] or [i for i in ok if i.get("trigger")]
+    note = "첨부 계좌 " + ", ".join(str(x["값"]) for x in bad) + " ≠ 정정 값 (코드 대조)"
+    for i in acct:
+        i["class"], i["note"] = "불충분", note
 
 
 # ---------------------------------------------------------------- 승인 건: AI가 찾은 확인할 점 (11/22)
