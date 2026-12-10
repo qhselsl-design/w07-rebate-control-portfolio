@@ -923,7 +923,10 @@ def _render(st, s, S, role, top, cur, today):  # noqa: C901 — app.py 한 덩�
             go_label = ("결정 제출 — 영업임원에게 상신 →" if decision == "상신" else
                         f"결정 제출 (그룹 {len(lines)}건) →" if group_mode else
                         f"결정 제출 ({len(claim_ids)}건) →" if kind == WorkKind.승인 else "결정 제출 →")
-            if st.button(go_label, key=f"go-{wid}", pri=True, disabled=bool(why_blocked), busy=True):
+            auto_ = normal_batch and S.get("nb_auto") == wid
+            if auto_:
+                S["nb_auto"] = None  # 한 번만 (막히면 결정 칸이 그대로 보이고 사람이 단추로 제출)
+            if (auto_ and not why_blocked) or st.button(go_label, key=f"go-{wid}", pri=True, disabled=bool(why_blocked), busy=True):
                 items = ";".join([f"{x}=보류" for x in hold] + [f"{x}=반려" for x in reject])
                 if items and decision != "반려":
                     items += ";*=통과"
@@ -1246,8 +1249,11 @@ def _normal_list(st, S: dict, s, w, lines: list) -> None:
     st.markdown(f'<div class="w-small" style="margin:6px 0">확인 {done}/{total}'
                 + (f' · <b style="color:#b42318">{left}건 남음</b> — 모두 확인하면 결정을 제출할 수 있습니다' if left else ' · 모두 확인했습니다')
                 + '</div>')
-    if st.button(f"결정 제출로 → ({len(act)}건)", key=f"nb-go-{wid}", pri=not left, wide=True):
+    # 12/10 모두 확인했으면 이 단추가 곧 결정 제출 (결정 칸을 한 번 더 거치지 않음). 막히는 이유가 있으면 결정 칸에서 보여 줌
+    if st.button(f"결정 제출 ({len(act)}건) →" if not left else f"결정 칸으로 → ({len(act)}건)", key=f"nb-go-{wid}",
+                 pri=not left, wide=True, busy=not left):
         S["nb_pick"] = wid
+        S["nb_auto"] = wid if not left else None
         go_work(S, wid)
 
 
